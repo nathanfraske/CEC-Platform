@@ -160,9 +160,37 @@ def extract(board, specification):
     contour=polygon_from_native(outline)
     if contour.geom_type!='Polygon' or not contour.is_valid:
         raise ValueError('one valid laminate polygon required')
-    bodies=[];missing=[];holes=[]
+    bodies=[];missing=[];holes=[];nominal_bodies=[]
     for fp in board.GetFootprints():
         ref=fp.GetReference(); key=str(fp.GetFPID().GetLibItemName())
+        metadata={q.GetName():q.GetText() for q in fp.GetFields()}
+        if metadata.get('Height_nominal_mm'):
+            # Diagnostics only: native nominal metadata is NEVER a maximum
+            # envelope, inferred solid, or a waiver of missing qualified data.
+            nominal=dict(ref=ref,footprint=key,
+                height_nominal_mm=None,underside_nominal_mm=None,
+                metadata={k:v for k,v in metadata.items() if k in
+                    ('Height_nominal_mm','Underside_nominal_mm','Qualification',
+                     'Manufacturer','MPN','Datasheet') or k.startswith('Source_')},
+                qualification_unknown=True,used_for_clearance_admission=False,
+                coordinate_frame='native_board_mm',
+                pose_mm=[fp.GetPosition().x/1e6,fp.GetPosition().y/1e6,
+                         float(fp.GetOrientationDegrees())],
+                inward=fp.GetLayer()==pcbnew.F_Cu,xy=None,
+                geometry_source='unavailable_native_courtyard',invalid_fields=[])
+            for field,out in [('Height_nominal_mm','height_nominal_mm'),
+                              ('Underside_nominal_mm','underside_nominal_mm')]:
+                if field not in metadata:continue
+                try:
+                    value=float(metadata[field])
+                    if not math.isfinite(value) or value<0:raise ValueError()
+                    nominal[out]=value
+                except (ValueError,TypeError):nominal['invalid_fields'].append(field)
+            court=fp.GetCourtyard(fp.GetLayer())
+            if court.OutlineCount():
+                nominal.update(xy=mapping(polygon_from_native(court)),
+                    geometry_source='native_courtyard_not_nominal_solid')
+            nominal_bodies.append(nominal)
         row=specification.get(key)
         if row is None:
             missing.append(dict(ref=ref,footprint=key));continue
@@ -187,7 +215,22 @@ def extract(board, specification):
         geometry_source='native_courtyard'
         if 'diameter_max_mm' in row:
             geometry_source='declared_maximum_diameter'
-            shape=Point(x,y).buffer(float(row['diameter_max_mm'])/2,quad_segs=48)
+            cx,cy=x,y; radius=float(row['diameter_max_mm'])/2
+            if 'diameter_center_between_pads' in row:
+                # Radial footprints often use pin 1 as the origin, not the
+                # can centre. Native pad positions include rotation and side.
+                keys=row['diameter_center_between_pads']
+                if not isinstance(keys,list) or len(keys)!=2 or len(set(keys))!=2 or not all(isinstance(k,str) and k for k in keys):
+                    raise ValueError('two distinct numbered body-datum pads required')
+                pairs=[[pad for pad in fp.Pads() if pad.GetNumber()==k] for k in keys]
+                if any(len(group)!=1 for group in pairs) or not math.isfinite(radius) or radius<=0:
+                    raise ValueError('ambiguous pad-centred body or invalid maximum diameter: '+ref)
+                u,v=[group[0].GetPosition() for group in pairs]
+                cx,cy=(u.x+v.x)/2e6,(u.y+v.y)/2e6
+                # Circumscribe, rather than inscribe, the maximum permitted OD.
+                radius=radius/math.cos(math.pi/192)
+                geometry_source='declared_maximum_diameter_at_native_pad_midpoint'
+            shape=Point(cx,cy).buffer(radius,quad_segs=48)
         elif 'local_box_mm' in row:
             geometry_source='declared_local_envelope'
             shape=box(*row['local_box_mm'])
@@ -217,7 +260,75 @@ def extract(board, specification):
             pose_mm=[x,y,float(fp.GetOrientationDegrees())],
             drill_centres_mm=[[p.GetPosition().x/1e6,p.GetPosition().y/1e6] for p in fp.Pads() if p.GetDrillSize().x>0]))
     return dict(outline=mapping(contour),thickness_mm=board.GetDesignSettings().GetBoardThickness()/1e6,
-                bodies=bodies,holes=holes,missing=missing)
+                bodies=bodies,holes=holes,missing=missing,nominal_bodies=nominal_bodies)
+
+
+def component_body_envelopes(board, models):
+    """Observe exact-MPN part bodies separately from installed assemblies.
+
+    Explicitly centered rectangular bodies only. A footprint family is not a
+    height authority for all parts using that package. Source pins establish
+    reproducibility, not independent approval of the supplied interpretation.
+    Solder seating, tilt and installed bar bounds are deliberately not inferred.
+    This diagnostic does not replace ``extract`` or change its admission.
+    """
+    from shapely import affinity
+    from shapely.geometry import box, mapping
+    if type(models) is not list or not 1<=len(models)<=256:
+        raise ValueError('bounded_explicit_component_body_models_required')
+    def source_digest(pin):
+        if type(pin)is not dict or type(pin.get('path'))is not str:return None
+        try:
+            with Path(pin['path']).open('rb')as stream:data=stream.read(1024*1024+1)
+        except OSError:return None
+        return hashlib.sha256(data).hexdigest()if len(data)<=1024*1024 else None
+    selected={}
+    for model in models:
+        if type(model)is not dict:raise ValueError('explicit_component_body_model_required')
+        key=tuple(model.get(q)for q in('footprint','mpn'))
+        dims=model.get('body_max_mm')
+        if (any(type(q)is not str or not q for q in key)or key in selected
+                or model.get('datum')!='body_center_at_native_footprint_origin'
+                or type(dims)is not list or len(dims)!=3
+                or any(type(q)not in(int,float)or not math.isfinite(q)or q<=0 for q in dims)):
+            raise ValueError('unique_exact_part_positive_body_and_explicit_center_datum_required')
+        pin=model.get('source_record')or {}
+        observed=source_digest(pin)
+        if observed is None or observed!=pin.get('sha256'):
+            raise ValueError('component_body_source_record_changed_or_unbounded')
+        if not model.get('evidence'):
+            raise ValueError('component_body_interpretation_evidence_required')
+        selected[key]=model
+    rows=[];unmodeled=[];dnp=[]
+    for fp in board.GetFootprints():
+        uid=fp.m_Uuid.AsString();ref=fp.GetReference()
+        if fp.IsDNP():
+            dnp.append(dict(ref=ref,uuid=uid));continue
+        fields={q.GetName():q.GetText()for q in fp.GetFields()}
+        key=(fp.GetFPIDAsString(),fields.get('MPN'))
+        model=selected.get(key)
+        if model is None:
+            unmodeled.append(dict(ref=ref,uuid=uid,footprint=key[0],mpn=key[1]));continue
+        length,width,height=model['body_max_mm']
+        native=box(-length/2,-width/2,length/2,width/2)
+        native=affinity.rotate(native,-fp.GetOrientationDegrees(),origin=(0,0))
+        xy=[v/1e6 for v in fp.GetPosition()]
+        native=affinity.translate(native,*xy)
+        rows.append(dict(ref=ref,uuid=uid,footprint=key[0],mpn=key[1],
+            xy=mapping(native),body_max_mm=list(model['body_max_mm']),
+            body_height_max_mm=height,datum=model['datum'],
+            pose_mm=[*xy,float(fp.GetOrientationDegrees())],side='B'if fp.IsFlipped()else'F',
+            source_record=dict(model['source_record']),evidence=model['evidence'],
+            source_interpretation_independently_admitted=False,
+            solder_seating_tilt_and_installed_top_unknown=True))
+    # Detect a changing record during the native observation too.
+    for model in selected.values():
+        pin=model['source_record']
+        if source_digest(pin)!=pin['sha256']:
+            raise ValueError('component_body_source_record_changed_during_observation')
+    return dict(schema=1,component_bodies=rows,unmodeled=unmodeled,omitted_DNP=dnp,
+        scope='source-declared centered part bodies, not installed component envelopes',
+        used_for_installed_clearance_admission=False,release_authority=False)
 
 
 def screen(carrier, cover, *, transform, gap, xy_allowance_mm, clearance_mm,
@@ -289,6 +400,8 @@ def screen(carrier, cover, *, transform, gap, xy_allowance_mm, clearance_mm,
                         lateral_free_mm=lateral,vertical_free_mm=free,spatial_clearance_mm=distance)
     return dict(schema=1,ok=not missing and not violations,missing=missing,checks=rows,
         violations=violations,vents=vents,cover_in_carrier=transformed,
+        nominal_bodies=[dict(row,side=side) for side,data in
+            [('carrier',carrier),('cover',cover)] for row in data.get('nominal_bodies',[])],
         scope='placement under declared envelopes; not physical release',release_accepted=False,
         conditional_allocations=sorted({r['footprint'] for r in [*a.values(),*b.values()]
             if r['basis']=='design_allocation'}))

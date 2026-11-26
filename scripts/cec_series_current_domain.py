@@ -105,15 +105,48 @@ def derive(board, domains, authority_for_net):
     return out
 
 
+def _same_authority_values(left, right):
+    """Preserve numeric equivalence without bool/int provenance aliases."""
+    if type(left) in (int, float) and type(right) in (int, float):
+        try:
+            return math.isfinite(left) and math.isfinite(right) and left == right
+        except OverflowError:
+            return False
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return (left.keys() == right.keys()
+                and all(_same_authority_values(left[k], right[k]) for k in left))
+    if isinstance(left, (list, tuple)):
+        return (len(left) == len(right)
+                and all(_same_authority_values(a, b) for a, b in zip(left, right)))
+    return left == right
+
+
 def validate_existing_domain_authority(board, net, raw):
     """Caller assertions cannot promote an unknown current source into a bus."""
+    if not isinstance(raw, dict):
+        return False
+    for key in ('amps', 'geometry_margin'):
+        value = raw.get(key)
+        if type(value) not in (int, float):
+            return False
+        try:
+            if not math.isfinite(value) or value <= 0:
+                return False
+        except OverflowError:
+            return False
+    if (type(raw.get('margin_included')) is not bool
+            or raw['margin_included'] and raw['geometry_margin'] != 1
+            or raw.get('source') not in ('current_domain_authority',
+                                         'board_design_basis')):
+        return False
     import cec_current_topology as topology
     import os
     hint = os.environ.get('CEC_THERMAL_BOARD_HINT') or str(board.GetFileName() or '')
     domains = topology.board_current_domains(board, hint)
     actual = topology.current_contract_for_net(net, hint, domains)
     domain = domains.get(net) or {}
-    return (domain.get('complete') is True and raw == actual
-            and raw.get('source') == 'current_domain_authority'
-            and type(raw.get('amps')) in (int, float) and raw['amps'] > 0
+    return (domain.get('complete') is True
+            and _same_authority_values(raw, actual)
             and bool(domain.get('authority_refs')))

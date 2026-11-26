@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import hashlib
+import json
 import time
 
 import numpy as np
@@ -25,6 +26,75 @@ LIMITS = dict(max_attempts=3, min_pitch_mm=0.05, max_grid_cells=600_000,
 
 class PreflightRefusal(RuntimeError):
     pass
+
+
+def _json_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+                                    allow_nan=False).encode()).hexdigest()
+
+
+def make_receipt(board, report, *, parameters):
+    """Close one actual completed topology observation for a later solve leaf."""
+    import cec_force_current as force
+    if report.get('complete') is not True or report.get('native_board_sha256') != _native_epoch(board):
+        raise PreflightRefusal('complete_same_native_epoch_topology_required')
+    payload = dict(schema=1, native_board_sha256=report['native_board_sha256'],
+                   parameters=parameters, topology=report, observer_scripts=force._code_identity())
+    return dict(payload, receipt_sha256=_json_digest(payload))
+
+
+def receive_receipt(board, receipt, *, parameters, deadline=None):
+    """Receive a scalar work-unit receipt; rederive native terminal identities.
+
+    The enclosing worker ledger owns provenance and saved-family identity.
+    This layer additionally closes the current source/code/parameter epoch,
+    exact native terminal denominator and every unchanged hard work bound.
+    No geometry object, cached raster mask or electrical edge is received.
+    """
+    import cec_force_current as force
+    _check(deadline)
+    payload = {key: value for key, value in receipt.items() if key != 'receipt_sha256'}
+    if (type(receipt.get('schema')) is not int or receipt['schema'] != 1
+            or receipt.get('receipt_sha256') != _json_digest(payload)
+            or receipt.get('observer_scripts') != force._code_identity()
+            or receipt.get('native_board_sha256') != _native_epoch(board)
+            or _json_digest(receipt.get('parameters')) != _json_digest(parameters)):
+        raise PreflightRefusal('thermal_topology_receipt_epoch_or_parameters_changed')
+    report = receipt['topology']
+    bounds = _limits(report['limits'])
+    if (report.get('complete') is not True or report.get('native_identity_verified') is not True
+            or report.get('native_board_sha256') != receipt['native_board_sha256']
+            or report.get('refinement_changed_copper') is not False
+            or report.get('added_graph_shortcuts') is not False
+            or not 0 < report['selected_pitch_mm'] <= report['requested_pitch_mm']
+            or report['selected_pitch_mm'] < bounds['min_pitch_mm']
+            or not 1 <= len(report['attempts']) <= bounds['max_attempts']):
+        raise PreflightRefusal('complete_bounded_native_topology_receipt_required')
+    final = report['attempts'][-1]
+    if (final['pitch_mm'] != report['selected_pitch_mm'] or final['mismatched_nets']
+            or final['grid_cells'] > bounds['max_grid_cells']
+            or final['estimated_working_bytes'] > bounds['max_estimated_bytes']):
+        raise PreflightRefusal('thermal_topology_receipt_final_mesh_incomplete')
+    import cec_thermal2d as thermal
+    stds = thermal._enabled_std_layers(board, dict(thermal.STD_CU_LAYERS))
+    plans, legacy = _native_plan(board, parameters['currents'], parameters['overrides'],
+                                 stds, bounds, deadline)
+    if set(final['nets']) != set(plans) or report['legacy_unverified_nets'] != legacy:
+        raise PreflightRefusal('thermal_topology_receipt_native_denominator_changed')
+    for net, plan in plans.items():
+        row = final['nets'][net]
+        expected = {(side, p['uuid'], p['ref'], p['pad'], tuple(p['layers']),
+                     plan['component_by_id'][p['uuid']])
+                    for side in ('src', 'sink') for p in plan['sides'][side]}
+        actual = {(p['side'], p['uuid'], p['ref'], p['pad'], tuple(p['layers']), p['native_component'])
+                  for p in row['terminals']}
+        if (expected != actual or len(actual) != len(row['terminals'])
+                or row.get('raster_terminal_complete') is not True
+                or row.get('raster_merges_native_components') is not False):
+            raise PreflightRefusal('thermal_topology_receipt_terminal_identity_or_parity_changed:' + net)
+    _check(deadline)
+    return dict(report, exact_scalar_receipt_received=True,
+                native_terminal_identity_rederived=True, received_geometry_objects=False)
 
 
 def _check(deadline):
@@ -235,7 +305,86 @@ def _working_memory_reservation(grid, pairs, currents, enabled_layers, limits):
         total_bytes=sum(pieces.values()))
 
 
-def _recovery_witnesses(board, th, net, grid, labels, limits, deadline):
+def _physical_terminal_witness(board, net, plan, limits, deadline):
+    """Prove a real positive-material path before general mesh refinement.
+
+    Reuse the native conservative polygon/drill model without a shunt cut.
+    Its LOWER model must connect every actual declared terminal. This cannot
+    turn a native logical custom-pad island union, point contact, foreign net
+    bridge, unmodeled barrel or real hole into conducting material. Additional
+    copper graphics cannot invalidate a positive existence proof; they are
+    conservatively omitted, with clearance owned by independent native DRC.
+    The returned proof only authorizes retrying the unchanged rasterizer.
+    """
+    import cec_kelvin_copper_cut as copper
+
+    work = copper._Work(deadline)
+    pads, tracks, zones = [], [], []
+    count = 0
+    for fp in board.GetFootprints():
+        count += 1
+        for pad in fp.Pads():
+            work.tick()
+            pads.append(pad)
+            count += 1
+            if count > min(copper.MAX_ITEMS, limits['max_native_items']):
+                raise PreflightRefusal('physical_terminal_inventory_limit:' + net)
+    for collection, target in ((board.GetTracks(), tracks), (board.Zones(), zones)):
+        for item in collection:
+            work.tick()
+            count += 1
+            if count > min(copper.MAX_ITEMS, limits['max_native_items']):
+                raise PreflightRefusal('physical_terminal_inventory_limit:' + net)
+            if item.GetClass() != 'ZONE' or not item.GetIsRuleArea():
+                target.append(item)
+    enabled = tuple(board.GetEnabledLayers().CuStack())
+    if not enabled or len(enabled) > 64:
+        raise PreflightRefusal('physical_terminal_invalid_copper_stack:' + net)
+    items = [item for item in [*pads, *tracks] if str(item.GetNetname()) == net]
+    own_zones = [zone for zone in zones if str(zone.GetNetname()) == net]
+    if len(items) + len(own_zones) > copper.MAX_NET_ITEMS:
+        raise PreflightRefusal('physical_terminal_net_item_limit:' + net)
+    keys = [copper._key(item) for item in [*items, *own_zones]]
+    if len(keys) != len(set(keys)):
+        raise PreflightRefusal('physical_terminal_ambiguous_conductor_identity:' + net)
+    terminals = {}
+    for side in ('src', 'sink'):
+        for row in plan['sides'][side]:
+            terminals[row['uuid']] = row['native']
+    if not terminals or len(terminals) > limits['max_terminal_pads']:
+        raise PreflightRefusal('physical_terminal_inventory_required:' + net)
+    try:
+        drilled = {}
+        for item in [*pads, *tracks]:
+            work.tick()
+            if copper._simple_drill(item, enabled):
+                key = copper._key(item)
+                if key in drilled:
+                    raise copper.Unknown('ambiguous_physical_drill_identity')
+                drilled[key] = item
+        if len(drilled) > limits['max_drills']:
+            raise copper.Unknown('physical_terminal_drill_limit')
+        source = next(iter(terminals.values()))
+        proof = copper._model(items, drilled, own_zones, enabled, source, source,
+                              list(terminals.values()), False, work, cut_enabled=False)
+        copper._validate_linear_epochs(work)
+        expected = {copper._key(item) for item in terminals.values()}
+        import json
+        reached = {json.dumps(item, sort_keys=True) for item in proof['reached_authority']}
+        if reached != expected:
+            raise copper.Unknown('physical_terminal_lower_bound_disconnected')
+        return dict(kind='complete_native_lower_copper_terminal_connectivity',
+                    net=net, terminals=[copper.identity(item) for item in terminals.values()],
+                    complete_drill_inventory_count=len(drilled), native_items=count,
+                    approximation_error_nm=copper.ERROR_NM, numerical_guard_nm=copper.GUARD_NM,
+                    exact_linear_identity_verified=True, cut_enabled=False, native_lower_model=proof,
+                    geometry_only=True, conductance_or_ampacity_qualified=False,
+                    unmodeled_additional_graphic_copper_omitted_from_positive_existence_proof=True)
+    except copper.Unknown as exc:
+        raise PreflightRefusal('physical_terminal_connectivity_unproved:' + net + ':' + str(exc)) from exc
+
+
+def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=None):
     """Certify the supported lost-contact class without granting a shortcut.
 
     A shared integer endpoint of two straight tracks contains their minimum
@@ -304,6 +453,8 @@ def _recovery_witnesses(board, th, net, grid, labels, limits, deadline):
                     actual_hole_intersections=0, geometry_only=True,
                     conductance_or_ampacity_qualified=False))
     if not witnesses:
+        if plan is not None:
+            return [_physical_terminal_witness(board, net, plan, limits, deadline)]
         raise PreflightRefusal('unsupported_native_raster_contact_class:' + net)
     return witnesses
 
@@ -341,7 +492,7 @@ def _raster(board, th, grid, nets, stackup, include_traces, deadline):
     return masks, th._collect_vertical_connectors(board, grid, stds)
 
 
-def _compare(board, th, grid, plans, masks, vertical, limits, deadline):
+def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery_cache=None):
     total_nodes, results, mismatch = 0, {}, []
     for net, plan in plans.items():
         _check(deadline)
@@ -388,8 +539,17 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline):
         if not complete:
             if false_merge:
                 raise PreflightRefusal('raster_merges_native_terminal_components:' + net)
-            results[net]['recovery_contact_witnesses'] = _recovery_witnesses(
-                board, th, net, grid, labels, limits, deadline)
+            if recovery_cache is not None and net in recovery_cache:
+                witnesses = recovery_cache[net]
+            else:
+                witnesses = _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=plan)
+                if (recovery_cache is not None and all(w['kind'] ==
+                        'complete_native_lower_copper_terminal_connectivity' for w in witnesses)):
+                    # Only immutable geometry proofs are mesh-independent.
+                    # verify_epoch() brackets every attempt and the cache is
+                    # private to this single native board/process/deadline.
+                    recovery_cache[net] = witnesses
+            results[net]['recovery_contact_witnesses'] = witnesses
             mismatch.append(net)
     return results, mismatch, total_nodes
 
@@ -436,6 +596,7 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
         pairs = _geometry_pairs(board, th)
         bbox = th._board_geometry(board)
         pitch = grid_mm
+        recovery_cache = {}
         for attempt in range(int(bounds['max_attempts'])):
             _check(stop)
             grid = th.Grid(*bbox, pitch)
@@ -460,7 +621,7 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
                                       include_traces, stop)
             verify_epoch()
             results, mismatch, nodes = _compare(board, th, grid, plans, masks, vertical,
-                                                bounds, stop)
+                                                bounds, stop, recovery_cache)
             _check(stop)
             verify_epoch()
             report['attempts'].append(dict(index=attempt, pitch_mm=pitch,
@@ -474,7 +635,23 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
                     status='native_terminal_parity_at_refined_grid' if attempt
                     else 'native_terminal_parity_at_requested_grid')
                 break
-            pitch /= 2.0
+            # Halving is a convenient first proposal, not a physical law.
+            # On a larger board it can overshoot an unchanged hard resource
+            # limit although an intermediate finer mesh fits. Choose the first
+            # bounded bisection proposal that fits BOTH the cell and memory
+            # reservation. It still rerasterizes all source geometry and must
+            # pass the identical native-terminal parity test on the next turn.
+            proposed = pitch / 2.0
+            for _ in range(16):
+                _check(stop)
+                trial = th.Grid(*bbox, proposed)
+                trial_memory = _working_memory_reservation(trial, pairs, currents,
+                                                            stds.values(), bounds)
+                if (trial.n <= bounds['max_grid_cells'] and
+                        trial_memory['total_bytes'] <= bounds['max_estimated_bytes']):
+                    break
+                proposed = (proposed + pitch) / 2.0
+            pitch = proposed
         if not report['complete']:
             raise PreflightRefusal('topology_refinement_attempt_limit')
     except PreflightRefusal as exc:

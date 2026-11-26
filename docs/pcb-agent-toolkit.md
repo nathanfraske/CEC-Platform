@@ -1,0 +1,70 @@
+# Agent PCB toolkit
+
+Start at the repository root. Codex discovers the four task skills in `.agents/skills`. The MCP definitions are in `.codex/config.toml` for trusted Codex checkouts and `.mcp.json` for compatible clients. The same commands work directly in a terminal.
+
+| Service | Choose it for | Durable state |
+| --- | --- | --- |
+| `cec-board` | Any native KiCad board. Board-wide changes, schematic outputs, placement, planes, BGA, impedance, timing, inspection and independent native checks | `.cec/board-edits` and `.cec/board-runs` under the selected workspace |
+| `cec-schematic` | Schematic quality inspection, geometry and readability operations with before/after netlist comparison | Native schematics and the requested output paths |
+| `cec-bulk` | The registered CEC product suite, its private edit branches, and its electrical, thermal, fabrication and assembly receivers | `.cec/bulk` |
+| `cec-layout` | The original registered CEC layout interface, including connected placement, staged construction and existing campaign callers | `.cec/campaign` |
+
+The command-line launcher takes a service first. Use `node scripts/cec-mcp-host.mjs board list`, `list timing` or `describe bulk_checkpoint` to discover the live contract. For the two registered campaign interfaces use `--schemas`, or `--call TOOL --json-file request.json`. The generic CLI and MCP share one typed tool registry; schema rejects unknown arguments. To browse additional standalone tools and their source paths, use `tool_search`.
+
+## Set up a checkout
+
+Use KiCad 10 with its matching `pcbnew` bindings and `kicad-cli`, Git, Node.js and Python 3.10 or newer. On Windows the Node launcher selects WSL by default. Run the following in the KiCad Linux/WSL environment at the repository root. Other hosts can use a compatible native Python. An editable install keeps the scripts and their profiles beside the Python packages.
+
+```sh
+/usr/bin/python3 -c "import pcbnew; print(pcbnew.GetBuildVersion())"
+/usr/bin/python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -e '.[board-tools]'
+node scripts/cec-mcp-host.mjs board doctor
+```
+
+The host launcher finds the checkout's `.venv`. From Windows set `CEC_WSL_DISTRO` to choose a distribution, or `CEC_PYTHON` to select a native Windows interpreter with matching bindings. For Linux/WSL, `CEC_PYTHON` can select a local interpreter. Use `CEC_BOARD_WORKSPACE` or CLI `--workspace` to place private sessions outside the checkout. CLI input paths resolve against that workspace. Paths embedded in specialist manifests follow the relevant tool's format. Keep the emitted receipt and artifacts together.
+
+## Make a sweeping change to a routed board
+
+| Step | Operation | What it gives you |
+| --- | --- | --- |
+| Start | `bulk_begin` with `board` and `intent` | Session, original SHA-256, baseline revision, and any external dependencies |
+| Edit | `bulk_open`, then use KiCad, a bus router or your native board generator | Writable copy, including local project, rules, libraries and schematic hierarchy |
+| Save | `bulk_checkpoint` with `board`, `session`, `expected_revision` and `intent` | Atomic new head. Interim opens and incomplete zones are valid |
+| Alternatively, edit by ID | `bulk_apply` with `operations` (a JSON file), session, expected head and intent | One atomic revision for a coordinated sequence of typed moves, routes, rip-ups and zone edits |
+| Revisit or recover | `bulk_sessions`, `bulk_history`, `bulk_open` at any revision, and `bulk_restore` | Resume an interrupted edit or restore previous native bytes while retaining later revisions |
+| Review | `bulk_receive` on the chosen revision | Independent refill, saved checked-board hash, native DRC, uncapped connectivity, available schematic parity and ERC |
+
+External board edits can replace any amount of copper or the entire design. The default checkpoint replaces the board inside the saved family. Set `replace_family` when changing schematic, rules, libraries or project settings together. All files supplied as `extra_files` must be local to the native project. Library dependencies outside the project are listed for the reviewer. UUID operations use integer nanometres and retain native membership rules. For repairs that require several passes, checkpoint each coherent intermediate state and run the costly electrical checks when they inform a design decision. A failed batch leaves the previous head available. Concurrent writers must supply the revision they inspected.
+
+```sh
+node scripts/cec-mcp-host.mjs board run bulk_begin --json '{"board":"design/module.kicad_pcb","intent":"Rebuild the memory escape and relocate its termination row"}'
+node scripts/cec-mcp-host.mjs board describe bulk_apply
+```
+
+A successful invocation returns `ok: true` even when the engineering result contains findings. Read `state`, the DRC and pad counts, timing results and external dependency list. The independent receiver saves its checked board in the run directory. Fabrication, signal integrity, thermal, assembled current and mechanical claims require the appropriate evidence on the candidate actually being handed off. The product-specific receiving sequence is documented in [durable CEC layout edits](agentic-bulk-edits.md).
+
+## Try a forwarded-clock bus
+
+Run this at the repository root under Linux/WSL after setup. The fixture contains a four-channel converter bus, a sample clock, pad endpoints, endpoint delays and a via-bearing data path. Its example uses explicit modeled copper depths and section velocities in the profiles. The generated board has no fabrication stack or schematic.
+
+```sh
+ex=docs/examples/bus-timing
+.venv/bin/python "$ex/make_board.py" .cec/adc-demo/adc.kicad_pcb
+node scripts/cec-mcp-host.mjs board run bus_plan --json '{"board":".cec/adc-demo/adc.kicad_pcb","profile":"docs/examples/bus-timing/adc-profile.json","sections":"docs/examples/bus-timing/adc-sections.json"}'
+node scripts/cec-mcp-host.mjs board describe bus_allocate
+```
+
+Read `report.json` at the path in the receipt. The fixture's `adc-corridors.json` supplies actual tuning windows for `bus_allocate`. Run `bus_plan` again on its candidate and compare data to SAMPLE. The [timing reference](bus-timing.md) includes expected offsets and the [lane group reference](lane-groups.md) covers directional die-to-connector budgets.
+
+## Engineering modules
+
+| Capability | Native tools and instructions |
+| --- | --- |
+| Electrical, schematic and manufacturing | [General design skill](../.agents/skills/pcb-design/SKILL.md), KiCad ERC/DRC, netlist, BOM, STEP, render, Gerbers, drill and placement |
+| High-density escape and RF/digital channels | [BGA breakout](bga-breakout.md), [field sections and real pair geometry](hf-channel.md), [signed copper transfer](timed-copper.md) |
+| Bus routing and timing | [Spines, tuning windows and delay](bus-timing.md), [directional lane groups](lane-groups.md), `differential_chain` through series components, `route_bends` for native junction tangency |
+| Placement and planes | [Dense device/child placement](dense-placement.md), `passive_rows` for ordered chain alignment, [via placement and native field modeling](via-placement.md) |
+| CEC product workflows | [Original connected workbench](agent-directed-pcb-pipeline.md), [bulk editing and full receivers](agentic-bulk-edits.md), [thermal evidence](completed-thermal-leaves.md) |
+
+Product-specific pin maps, placement targets, delay limits and manufacturer stack assumptions belong in project profiles. The shared tools take these explicitly. The registry modules live under `src/cec_toolkit/ops_*.py`. Add each reusable operation with its schema, native implementation and a fixture that exercises its public entry point. The thin MCP and CLI adapters use the same registry. Keep single-board constructions in their projects until their inputs and results are portable.

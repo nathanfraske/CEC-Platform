@@ -139,3 +139,70 @@ def clone(board,deadline):
         if _identity(board,deadline)!=before:
             raise ValueError('construction_frame_changed_caller')
     return copied
+
+
+def write(board, path, deadline):
+    """Persist private authored IR. This is explicitly NOT a saved candidate.
+
+    The receipt records literal native serialization and the complete named
+    authorship table. It permits only the loader's known net inference to be
+    reversed on reopening; every other native property must roundtrip exactly.
+    The caller owns atomic publication of the path and receipt together.
+    """
+    path=Path(path)
+    raw,inventory,authored,table,name=_identity(board,deadline)
+    path.write_text(raw)
+    result=dict(schema=1,kind='cec-private-unfinished-native-ir',
+        sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        authored={key:list(value)for key,value in authored.items()},net_table=table,
+        saved_board_received=False,refill_required=True)
+    if _identity(board,deadline)!=(raw,inventory,authored,table,name):
+        raise ValueError('construction_frame_write_changed_caller')
+    return result
+
+
+def read(path, receipt, deadline, *, context_board=None):
+    """Reopen hash-bound unfinished IR, without claiming final save validity."""
+    path=Path(path)
+    if (receipt.get('schema')!=1 or receipt.get('kind')!='cec-private-unfinished-native-ir'
+            or hashlib.sha256(path.read_bytes()).hexdigest()!=receipt.get('sha256')):
+        raise ValueError('construction_frame_persistent_identity_changed')
+    raw=path.read_text();board=pcbnew.LoadBoard(str(path));_tick(deadline)
+    if board is None:
+        raise ValueError('construction_frame_persistent_net_table_changed')
+    expected=receipt['net_table'];actual=_table(board)
+    if context_board is not None:
+        # KiCad 10 omits unused names from native PCB serialization. Removing
+        # the last private copper on a net must not make that temporary state
+        # unpersistable. Recreate ONLY names in the immutable source context;
+        # this private IR receipt cannot introduce a net into final receiving.
+        if expected!=_table(context_board)or not set(actual)<=set(expected):
+            raise ValueError('construction_frame_persistent_source_net_context_changed')
+        for name in sorted(set(expected)-set(actual)):
+            if not name:raise ValueError('construction_frame_persistent_default_net_missing')
+            board.Add(pcbnew.NETINFO_ITEM(board,name))
+    if _table(board)!=expected:
+        raise ValueError('construction_frame_persistent_net_table_changed')
+    items=authors._net_items(board);authored=receipt['authored']
+    if items.keys()!=authored.keys() or any(items[u].GetClass()!=r[0]for u,r in authored.items()):
+        raise ValueError('construction_frame_persistent_primitive_identity_changed')
+    for uid,(_,name)in authored.items():
+        _tick(deadline);item=items[uid]
+        if str(item.GetNetname())!=name:
+            target=board.FindNet(name)
+            if target is None:raise ValueError('construction_frame_persistent_existing_net_required')
+            item.SetNet(target)
+    if context_board is not None:
+        # A frame filename is deliberately not a project filename. Restore
+        # its immutable caller-bound project/netclass context explicitly,
+        # just as clone() does, rather than borrowing a process Default.
+        project=context_board.GetProject()
+        if project is not None:board.SetProject(project,True)
+        board.SetDesignSettings(context_board.GetDesignSettings())
+        for name,net in context_board.GetNetsByName().items():
+            target=board.FindNet(str(name))
+            if target is None:raise ValueError('construction_frame_persistent_net_context_changed')
+            target.SetNetClass(net.GetNetClassSlow())
+    if _text(board,deadline)!=raw or _authored(board)!={k:tuple(v)for k,v in authored.items()}:
+        raise ValueError('construction_frame_persistent_native_definition_changed')
+    return board

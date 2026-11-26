@@ -1,9 +1,11 @@
 """Source-typed ordinary SMD escape through a checked local native antipad.
 
 Only the Source pad identity and a proposed barrel axis are inputs. Ordinary
-electrical eligibility, full class/board dimensions and the complete short
-surface leg are independently recompiled. No power/pair/Kelvin net, reduced
-via floor, track crossing a power fill, Source retirement or pour-outline
+electrical eligibility, class/board dimensions and the short surface leg are
+independently recompiled. An optional exact factory VIP intent is separately
+rederived from Source's existing rule/profile/template and wholly contained
+pad; it emits no surface leg. Ordinary floors are never changed. No power,
+pair/Kelvin net, track crossing a power fill, Source retirement or pour-outline
 change is authorized. A window prepares a port; it is not open-count progress
 until the enclosing original-parent transaction actually joins the route.
 """
@@ -68,7 +70,24 @@ def _install_Source_floors(board, limits):
             setattr(settings, name, max(int(getattr(settings, name)), math.ceil(limits[key]*1e6)))
 
 
-def _plan_geometry(source, *, board_hint, pad_uuid, position_nm, timeout_s=10., _start_nm=None):
+def _factory_vip(source, board, intent, pad_uuid, point):
+    """Re-derive the one explicit factory exception, never caller dimensions."""
+    from cec_campaign import local_vip as vip
+    row=next(iter(vip.rows([intent]).values()));context=vip._context(source)
+    owner=vip._owner(context,board,row);template=vip._template(context,row)
+    if force._uid(owner)!=pad_uuid or row['at_nm']!=point:
+        raise ValueError('factory_VIP_window_exact_Source_land_and_axis_required')
+    ids=vip._all_ids(context['board']);original=context['source_group']
+    if row['uuid']in ids or row['uuid']==row['group_uuid']:
+        raise ValueError('factory_VIP_window_explicit_new_barrel_identity_required')
+    if ((original is None and row['group_uuid']in ids)
+            or(original is not None and force._uid(original)!=row['group_uuid'])):
+        raise ValueError('factory_VIP_window_exact_Source_scope_identity_required')
+    return row,context,template
+
+
+def _plan_geometry(source, *, board_hint, pad_uuid, position_nm, timeout_s=10., _start_nm=None,
+                   _factory_vip_intent=None):
     """Native geometry only; never an electrical-role or routing grant.
 
     Separate public owners must independently derive their positive Source
@@ -91,17 +110,27 @@ def _plan_geometry(source, *, board_hint, pad_uuid, position_nm, timeout_s=10., 
     compiled = dimensions.compile_spec(spec, limits=limits, role='branch')
     width, diameter, drill = [round(compiled[k]*1e6)
         for k in ('track_width', 'via_diameter', 'via_drill')]
+    factory=None
+    if _factory_vip_intent is not None:
+        factory,_,_=_factory_vip(source,board,_factory_vip_intent,pad_uuid,point)
+        diameter,drill=factory['diameter_nm'],factory['drill_nm']
     clearance = max(math.ceil(limits['clearance']*1e6),
         round(float(spec.get('clearance') or 0)*1e6))
     if not (0 < width < 500000 and 0 < drill < diameter <= 1000000 and clearance > 0):
         raise ValueError('bounded_full_Source_ordinary_window_dimensions_required')
     at, start = pcbnew.VECTOR2I(*point), pad.GetPosition()
+    if factory is not None:
+        if _start_nm is not None:
+            raise ValueError('factory_VIP_window_has_no_exposed_surface_leg')
+        # The complete land is independently inside its actual owner. Copper
+        # already joins directly through the pad: do not invent a zero track.
+        start=at
     if _start_nm is not None:
         start = pcbnew.VECTOR2I(*_axis(_start_nm))
         if not fab._pad_contains_circle(pad,start,(width+1)//2,tolerance_nm=0):
             raise ValueError('Source_signal_window_start_cap_not_inside_actual_land')
     distance = math.dist(tuple(start), point)
-    if (not 0 < distance <= 1500000
+    if factory is None and(not 0 < distance <= 1500000
             or not quality.is_canonical_stroke(tuple(start), point, tolerance_nm=0)):
         raise ValueError('one_short_canonical_Source_signal_dogbone_required')
     if (not cells._hole_to_hole_clear(board, at, drill/1e6)[0]
@@ -157,15 +186,16 @@ def _plan_geometry(source, *, board_hint, pad_uuid, position_nm, timeout_s=10., 
     affected = {r['uuid'] for r in foreign if any(f['layer']==face for f in r['faces'])}
     segment = pcbnew.SHAPE_SEGMENT(start, at, width)
     for zone in board.Zones():
-        if force._uid(zone) in affected and zone.GetFilledPolysList(face).Collide(segment, 0):
+        if factory is None and force._uid(zone) in affected and zone.GetFilledPolysList(face).Collide(segment, 0):
             raise ValueError('Source_signal_surface_leg_crosses_retained_foreign_copper')
-    with frozen.frozen(board, source, timeout_s=min(10., max(.001, deadline-time.monotonic()))):
-        zones, copper = fr._layer_foreign_shapes(board, face, {pad.GetNetCode()}, identified=True)
-        retained = [r for r in zones if not (r[2].get('kind')=='zone' and r[2].get('uuid') in affected)]
-        if (not fr._edge_leg_clear(board, start, at, width/2+clearance,
-                    edge_mm=max(.5, limits['copper_edge']))
-                or not fr._snapshot_foreign_clear(start, at, width, clearance, retained, copper)):
-            raise ValueError('Source_signal_surface_leg_conflicts_with_immutable_material')
+    if factory is None:
+        with frozen.frozen(board, source, timeout_s=min(10., max(.001, deadline-time.monotonic()))):
+            zones, copper = fr._layer_foreign_shapes(board, face, {pad.GetNetCode()}, identified=True)
+            retained = [r for r in zones if not (r[2].get('kind')=='zone' and r[2].get('uuid') in affected)]
+            if (not fr._edge_leg_clear(board, start, at, width/2+clearance,
+                        edge_mm=max(.5, limits['copper_edge']))
+                    or not fr._snapshot_foreign_clear(start, at, width, clearance, retained, copper)):
+                raise ValueError('Source_signal_surface_leg_conflicts_with_immutable_material')
     _tick(deadline)
     if family != force._family(source, board_hint) or code != force._code_identity():
         raise ValueError('Source_signal_window_family_or_code_changed')
@@ -179,11 +209,14 @@ def _plan_geometry(source, *, board_hint, pad_uuid, position_nm, timeout_s=10., 
         Source_authored_outlines_and_all_existing_conductors_immutable=True,
         current_capacity_qualified=False, all_original_parent_gates_still_required=True,
         routing_admitted=False, release_authority=False)
+    if factory is not None:
+        result.update(factory_vip_intent=factory,zero_exposed_surface_leg=True,
+            ordinary_class_track_width_and_clearance_unchanged=True)
     _tick(deadline)
     return result
 
 
-def plan(source, *, board_hint, pad_uuid, position_nm, timeout_s=10.):
+def plan(source, *, board_hint, pad_uuid, position_nm, timeout_s=10., factory_vip_intent=None):
     """Positively ordinary Source scope; the geometry helper grants none."""
     deadline = lease._deadline(timeout_s)
     source = Path(source).resolve(strict=True)
@@ -192,7 +225,8 @@ def plan(source, *, board_hint, pad_uuid, position_nm, timeout_s=10.):
     if str(pad.GetNetname()) not in ordinary.eligible_nets(board, source, board_hint):
         raise ValueError('Source_window_net_not_positively_ordinary')
     result = _plan_geometry(source, board_hint=board_hint, pad_uuid=pad_uuid,
-        position_nm=position_nm, timeout_s=min(10., max(.001, deadline-time.monotonic())))
+        position_nm=position_nm, timeout_s=min(10., max(.001, deadline-time.monotonic())),
+        _factory_vip_intent=factory_vip_intent)
     if family != result['source_family'] or code != result['script_code_identity']:
         raise ValueError('Source_ordinary_window_role_epoch_changed')
     result['scope'] = 'Source_ordinary_signal_via_native_clearance_windows'
@@ -201,6 +235,18 @@ def plan(source, *, board_hint, pad_uuid, position_nm, timeout_s=10.):
 
 
 def _add(board, proposal, incoming=None):
+    if proposal.get('factory_vip_intent') is not None:
+        row,_,template=_factory_vip(proposal['source'],board,proposal['factory_vip_intent'],
+            proposal['pad_uuid'],proposal['at_nm'])
+        if incoming is not None:
+            raise ValueError('factory_VIP_window_uses_only_exact_typed_native_identities')
+        # Temporary compiler material only. The ordinary guarded VIP
+        # constructor is replayed AFTER the strict local windows exist; this
+        # placeholder never supplies admission or an existing-hole exemption.
+        via=template.Duplicate();via.SetParent(board);via.m_Uuid.Clone(pcbnew.KIID(row['uuid']))
+        via.SetNet(board.FindNet(row['net']));via.SetPosition(pcbnew.VECTOR2I(*row['at_nm']))
+        via.SetWidth(row['diameter_nm']);via.SetDrill(row['drill_nm']);board.Add(via)
+        return via,None
     if incoming is not None and (type(incoming) is not dict or set(incoming) != {'via', 'segment'}
             or any(type(v) is not str or not v for v in incoming.values())
             or len(set(incoming.values())) != 2):
@@ -316,21 +362,24 @@ def _construct_fresh(proposal, incoming, deadline):
     board, original = [pcbnew.LoadBoard(proposal['source']) for _ in range(2)]
     _install_Source_floors(board, proposal['full_Source_board_floors_mm'])
     via, edge = _add(board, proposal, incoming)
-    # These windows always retain the FULL ordinary Source via dimensions.
-    # Do not misclassify an off-pad normal barrel as a reduced local-POFV
+    # Normal windows retain FULL ordinary Source via dimensions. A separately
+    # bound factory VIP takes its own Source-rule/template proof, never an
+    # inferred reduced floor. Do not misclassify an off-pad normal barrel as a local-POFV
     # exception with a pad-centre reach requirement. Actual pad overlap STILL
     # requires the unchanged qualified local process; every barrel also takes
     # the complete native new-hole/process guard after independent refill.
     spec = fr._project_netclass_resolver(proposal['source'])(proposal['net']) or {}
-    normal = dimensions.ordinary_via_geometry(spec,proposal['full_Source_board_floors_mm'],
-        requested=(via.GetWidth()/1e6,via.GetDrillValue()/1e6))
-    if tuple(round(v*1e6) for v in normal) != (proposal['diameter_nm'],proposal['drill_nm']):
-        raise ValueError('Source_signal_window_actual_full_normal_dimensions_required')
+    factory=proposal.get('factory_vip_intent')
+    if factory is None:
+        normal = dimensions.ordinary_via_geometry(spec,proposal['full_Source_board_floors_mm'],
+            requested=(via.GetWidth()/1e6,via.GetDrillValue()/1e6))
+        if tuple(round(v*1e6) for v in normal) != (proposal['diameter_nm'],proposal['drill_nm']):
+            raise ValueError('Source_signal_window_actual_full_normal_dimensions_required')
     blocked, overlaps = fab.via_at_pad_conflicts(board,via.GetPosition(),proposal['diameter_nm'],
         proposal['drill_nm'],via.GetNetCode())
     if blocked is not None:
         raise ValueError('Source_signal_window_actual_pad_process_refused')
-    if overlaps:
+    if overlaps and factory is None:
         process = fab.local_pofv_via_decision(board, via)
         if not process[0]:
             raise ValueError('Source_signal_window_actual_local_process_refused:'+process[1])
@@ -363,7 +412,7 @@ def _construct_fresh(proposal, incoming, deadline):
             proofs.append(dict(zone_uuid=record['uuid'], layer=face['layer'], **proof))
         _reinstall_native_faces(right, replacements, deadline, source_zone=left)
     with tempfile.TemporaryDirectory(prefix='cec-signal-window-geometry-') as work:
-        snapshot = Path(work)/'board.kicad_pcb'
+        snapshot = force._copy_family(Path(proposal['source']),Path(work)/'snapshot')
         field._save_field_snapshot(board, snapshot)
         probe = pcbnew.LoadBoard(str(snapshot)); probe.SetFileName(proposal['source'])
         _install_Source_floors(probe, proposal['full_Source_board_floors_mm'])
@@ -373,27 +422,36 @@ def _construct_fresh(proposal, incoming, deadline):
         with frozen.frozen(probe, snapshot,
                 timeout_s=min(10., max(.001, deadline-time.monotonic()))):
             report = {}
-            if not fr._via_spot_clear(probe, via.GetPosition(), proposal['diameter_nm'],
+            if factory is not None:
+                from cec_campaign import local_vip as vip
+                receipt=vip.construct(proposal['source'],probe,[factory],deadline=deadline)
+                if not receipt['actual_source_rule_profile_owner_and_native_seats_received']:
+                    raise ValueError('factory_VIP_window_typed_postfill_guard_required')
+            elif not fr._via_spot_clear(probe, via.GetPosition(), proposal['diameter_nm'],
                     proposal['clearance_nm'], {via.GetNetCode()}, drill_nm=proposal['drill_nm'],
                     net_code=via.GetNetCode(), report=report):
                 raise ValueError('native_signal_window_all_face_via_geometry_refused:'+str(report))
-            if not fr._tap_foreign_clear(probe, edge.GetStart(), edge.GetEnd(), proposal['width_nm'],
+            if edge is not None and not fr._tap_foreign_clear(probe, edge.GetStart(), edge.GetEnd(), proposal['width_nm'],
                     proposal['face'], proposal['clearance_nm'], {edge.GetNetCode()}):
                 raise ValueError('native_signal_window_surface_leg_geometry_refused')
+        if factory is not None:
+            board=probe
     _tick(deadline)
     return board, dict(native_fill=native, local_foreign_subtractions=proofs,
-        ordinary_full_Source_via_dimensions_verified=True,
+        ordinary_full_Source_via_dimensions_verified=factory is None,
+        typed_factory_VIP_postfill_guard_replayed=factory is not None,
         actual_pad_overlap_local_pofv_process_used=bool(overlaps),
         all_face_native_new_hole_geometry_received=True,
         surface_leg_does_not_cross_Source_foreign_copper=True,
         surface_clearance_changes_confined_to_via_window=True,
-        full_Source_ordinary_class_dimensions=True, current_capacity_qualified=False)
+        full_Source_ordinary_class_dimensions=factory is None, current_capacity_qualified=False)
 
 
 def write_private(proposal, directory, *, timeout_s=10.):
     deadline = lease._deadline(timeout_s)
     fresh = plan(proposal['source'], board_hint=proposal['board_hint'], pad_uuid=proposal['pad_uuid'],
-        position_nm=proposal['at_nm'], timeout_s=min(10., max(.001, deadline-time.monotonic())))
+        position_nm=proposal['at_nm'], timeout_s=min(10., max(.001, deadline-time.monotonic())),
+        factory_vip_intent=proposal.get('factory_vip_intent'))
     if fresh != proposal:
         raise ValueError('fresh_exact_Source_signal_window_proposal_required')
     board, proof = _construct_fresh(fresh, None, deadline)
@@ -409,7 +467,7 @@ def write_private(proposal, directory, *, timeout_s=10.):
     return result
 
 
-def receive(source, candidate, *, board_hint, pad_uuid, position_nm, timeout_s=10.):
+def receive(source, candidate, *, board_hint, pad_uuid, position_nm, timeout_s=10., factory_vip_intent=None):
     result = dict(ok=False, complete=False, errors=[], scope_only=True,
         routing_admitted=False, current_capacity_qualified=False, release_authority=False,
         all_original_parent_gates_still_required=True)
@@ -421,14 +479,21 @@ def receive(source, candidate, *, board_hint, pad_uuid, position_nm, timeout_s=1
         epoch = force._code_identity()
         families = [force._family(p, board_hint) for p in (source, candidate)]
         fresh = plan(source, board_hint=board_hint, pad_uuid=pad_uuid, position_nm=position_nm,
-            timeout_s=min(10., max(.001, deadline-time.monotonic())))
+            timeout_s=min(10., max(.001, deadline-time.monotonic())),factory_vip_intent=factory_vip_intent)
         _, old = additive._nodes(source)
         new_root, new = additive._nodes(candidate)
         incoming = new.keys()-old.keys()
         kinds = {new[u][0] for u in incoming}
-        if old.keys()-new.keys() or len(incoming) != 2 or kinds != {'via', 'segment'}:
-            raise ValueError('one_new_signal_via_and_leg_without_retirement_required')
-        ids = {new[u][0]: u for u in incoming}
+        if factory_vip_intent is None:
+            if old.keys()-new.keys() or len(incoming) != 2 or kinds != {'via', 'segment'}:
+                raise ValueError('one_new_signal_via_and_leg_without_retirement_required')
+            ids = {new[u][0]: u for u in incoming}
+        else:
+            row=fresh['factory_vip_intent'];expected={row['uuid']}
+            if row['group_uuid']not in old:expected.add(row['group_uuid'])
+            if old.keys()-new.keys()or incoming!=expected:
+                raise ValueError('one_exact_typed_factory_VIP_without_surface_leg_required')
+            ids=None
         projected, proof = _construct_fresh(fresh, ids, deadline)
         with tempfile.TemporaryDirectory(prefix='cec-signal-window-independent-') as work:
             expected = force._copy_family(source, Path(work)/'expected')
@@ -445,8 +510,13 @@ def receive(source, candidate, *, board_hint, pad_uuid, position_nm, timeout_s=1
         pad, _ = _pad(child, pad_uuid)
         graph = fr._read_only_route_connectivity(child)
         reached = {force._uid(pad)} | {force._uid(i) for i in graph.GetConnectedItems(pad)}
-        if not incoming <= reached:
+        material={key for key in incoming if new[key][0]!='group'}
+        if not material <= reached:
             raise ValueError('new_signal_window_material_not_attached_to_exact_Source_land')
+        if factory_vip_intent is not None:
+            from cec_campaign import local_vip as vip,process_authority as authority
+            verified=authority.verify(source,candidate,vip.packet(source,candidate,[fresh['factory_vip_intent']]))
+            result['factory_VIP_independent_process']=verified.receipt()
         if (epoch != force._code_identity()
                 or families != [force._family(p, board_hint) for p in (source, candidate)]):
             raise ValueError('Source_signal_window_saved_families_or_code_changed')

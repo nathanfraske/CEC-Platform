@@ -30,6 +30,7 @@ import argparse
 import collections
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -288,10 +289,31 @@ def write_fab_dru(path, r, *, qualified_rules=()):
             '\t(condition "A.Layer == \'F.Silkscreen\' || A.Layer == \'B.Silkscreen\'")\n'
             "\t(constraint text_height (min %smm)))\n"
             '(rule "fab silk clearance"\n'
+            '\t(condition "%s")\n'
             "\t(constraint silk_clearance (min %smm)))\n"
             % (r["track"], r["clearance"], r["annular"], r["drill"],
                r["h2h"], r["hole_clearance"], r["edge"], r["silk"],
-               r["silk_height"], r["silk_clearance"]))
+               r["silk_height"], _factory_print_pair_condition(), r["silk_clearance"]))
+
+
+def _factory_print_pair_condition():
+    """Real same-face print/exposure/edge targets, not assembly documentation.
+
+    KiCad 10.0.5 existsOnLayer() calls native IsOnLayer(), so multilayer
+    pad/via membership is not confused with their primary GetLayer(). The
+    native silk provider still applies actual tenting/mask/hole geometry.
+    """
+    pairs = []
+    for silk,mask,copper in (('F.Silkscreen','F.Mask','F.Cu'),
+                             ('B.Silkscreen','B.Mask','B.Cu')):
+        for ink,target in (('A','B'),('B','A')):
+            exposed = ("((%s.Type == 'Pad' || %s.Type == 'Via') && %s.existsOnLayer('%s'))"
+                       % (target,target,target,copper))
+            pairs.append("(%s.existsOnLayer('%s') && (%s.existsOnLayer('%s') || "
+                         "%s.existsOnLayer('%s') || %s.existsOnLayer('Edge.Cuts') || "
+                         "%s.existsOnLayer('Margin') || %s))"
+                         % (ink,silk,target,silk,target,mask,target,target,exposed))
+    return ' || '.join(pairs)
 
 
 def qualify_fab_drc_violations(violations, board):
@@ -363,8 +385,17 @@ def native_report_completeness(report, version):
                 version=version, limit_authority='KiCad 10.0.5 drc_engine.cpp ERROR_LIMIT=199, EXTENDED=499')
 
 
-def run_fab_drc(board_path, r, *, evidence=None):
-    """KiCad's own geometry engine, against the fab profile."""
+def run_fab_drc(board_path, r, *, evidence=None, reporting_build=None,
+                timeout_s=10., board_hint=None, footprint_table=None):
+    """Native factory geometry; verified cap-only reporting is explicit opt-in.
+
+    Completeness covers the modeled factory report, never assembly/release.
+    Both producers use the same explicit finite, at-most-ten-second budget.
+    """
+    if (type(timeout_s) not in (int, float) or not math.isfinite(timeout_s)
+            or not 0 < timeout_s <= 10):
+        raise ValueError('factory_native_ten_second_deadline_required')
+    before = _input_identity(board_path) if reporting_build is not None else None
     work = tempfile.mkdtemp(prefix="fabchk-")
     try:
         base = os.path.join(work, "b")
@@ -411,10 +442,26 @@ def run_fab_drc(board_path, r, *, evidence=None):
                 dict(row, acceptance_status='unverified_not_applied') for row in qualified_rules],
                             diagnostics_durable=bool(progress))
         try:
-            operation = run(
-                ['kicad-cli', 'pcb', 'drc', '--severity-all', '--all-track-errors', '--format', 'json',
-                 '-o', out, base + '.kicad_pcb'], diagnostic,
-                operation='factory_native_drc', timeout=900)
+            if reporting_build is None:
+                operation = run(
+                    ['kicad-cli', 'pcb', 'drc', '--severity-all', '--all-track-errors', '--format', 'json',
+                     '-o', out, base + '.kicad_pcb'], diagnostic,
+                    operation='factory_native_drc', timeout=timeout_s)
+            else:
+                import cec_native_drc_runner as producer
+                table = footprint_table
+                if table is None and board_hint is None:
+                    local = Path(board_path).resolve().parent/'fp-lib-table'
+                    table = local if local.is_file() else None
+                operation = producer.run(base + '.kicad_pcb', out,
+                    reporting_build=reporting_build, timeout_s=timeout_s,
+                    board_hint=board_hint, footprint_table=table)
+                if evidence is not None:
+                    evidence['operation'] = operation
+                if not (operation.get('ok') is True and operation.get('complete') is True
+                        and operation.get('reporting_build')
+                        and operation.get('source_and_producer_unchanged') is True):
+                    raise RuntimeError('verified_factory_native_production_required: '+str(operation.get('errors')))
         except OperationFailure as exc:
             if evidence is not None:
                 evidence['operation'] = dict(exc.failure_evidence)
@@ -423,6 +470,25 @@ def run_fab_drc(board_path, r, *, evidence=None):
         if not os.path.exists(out):
             return None, None
         d = json.load(open(out))
+        completeness = native_report_completeness(d, d.get('kicad_version'))
+        if reporting_build is not None:
+            inventory = operation.get('native_inventory', {})
+            if (hashlib.sha256(Path(out).read_bytes()).hexdigest() != operation.get('report_sha256')
+                    or inventory.get('category_limits_checked') is not True
+                    or inventory.get('errors')
+                    or not isinstance(inventory.get('verified_native_limit_source'), dict)):
+                raise RuntimeError('verified_factory_native_inventory_proof_required')
+            # Retain malformed/version/ignored-factory-check failures. Only
+            # the official cap table is replaced by this producer's bound caps.
+            if completeness.get('reason') in (None, 'native_report_cap_reached'):
+                saturated = inventory.get('saturated_categories', [])
+                completeness.update(complete=inventory.get('potentially_truncated') is False,
+                    reason='native_report_cap_reached' if saturated else None,
+                    capped_types={q['type']:dict(count=q['reported_count'],limit=q['limit']) for q in saturated},
+                    limit_authority=inventory['verified_native_limit_source'])
+            completeness['scope'] = 'modeled_factory_native_report_not_assembly_or_release'
+            if before != _input_identity(board_path):
+                raise RuntimeError('source_family_changed_during_factory_reporting')
         violations = d.get("violations") or []
         # Only dimensional compact-via rows may use the central process
         # proof. Owner land/edge/legend exceptions never cross this boundary.
@@ -432,7 +498,7 @@ def run_fab_drc(board_path, r, *, evidence=None):
         if evidence is not None:
             evidence.update(origin='fresh_disposable_factory_drc', operation=operation,
                 raw_report=d, raw_counts=dict(collections.Counter(v.get('type') for v in d.get('violations', []))),
-                completeness=native_report_completeness(d, d.get('kicad_version')),
+                completeness=completeness,
                 process_qualified_rows=[v for v in d.get('violations', []) if v not in violations],
                 retained_nonblocking_advisories=[v for v in violations if v not in blocking])
         return blocking, d.get("unconnected_items") or []

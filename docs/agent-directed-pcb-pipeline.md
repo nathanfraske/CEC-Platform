@@ -1,6 +1,6 @@
 # Frontier-directed PCB workbench
 
-The canonical layout workflow is `python3 scripts/cec_agentic_workbench.py`
+For any KiCad project, start with the [agent PCB toolkit](pcb-agent-toolkit.md). The original CEC product layout workflow is `python3 scripts/cec_agentic_workbench.py`
 (or `PYTHONPATH=src python3 -m cec_pipeline`). The frontier model authors the
 layout; the software constructs and independently receives that decision.
 It does not invoke a model API, incur background model billing, or run an

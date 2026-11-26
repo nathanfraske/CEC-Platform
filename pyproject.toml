@@ -10,12 +10,26 @@ requires-python = ">=3.10"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 
+[project.optional-dependencies]
+board-tools = [
+    "mcp>=1.29,<2",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "shapely>=2.1,<3",
+    "jsonschema>=4.20",
+]
+
 [project.scripts]
+cec-board = "cec_toolkit.cli:main"
+cec-bulk = "cec_campaign.cli:main"
+cec-via-plan = "cec_pipeline.via_planner:main"
+cec-via-graph = "cec_pipeline.via_graph:main"
+cec-via-fill-guard = "cec_pipeline.via_fill_guard:main"
 cec-pcb = "cec_pipeline.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["cec_pipeline*"]
+include = ["cec_pipeline*", "cec_campaign*", "cec_toolkit*"]
 
 [tool.ruff]
 target-version = "py310"

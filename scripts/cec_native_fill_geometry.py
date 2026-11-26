@@ -267,7 +267,8 @@ def decode_exact_hole_boundaries(shape, deadline, *, max_vertices=200000):
             from cec_exact_outline_topology import require_one_polygon
             try:
                 checked=require_one_polygon([[[list(p) for p in points]]],
-                    deadline_monotonic=deadline)
+                    deadline_monotonic=deadline,max_ring_vertices=min(8192,max_vertices),
+                    exact_bbox_sweep=True)
             except ValueError as exc:
                 raise native.Refused('self_intersecting_exact_native_boundary_cycle:'+str(exc)) from exc
             exact_cycle_rechecks.append(dict(cycle_index=len(cycles),

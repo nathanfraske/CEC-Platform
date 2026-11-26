@@ -25,6 +25,17 @@ GUARD_NM = 2
 SCOPE = "same_net_geometric_copper_cut_isolation_not_electrical_qualification"
 
 
+def _ordered_linear_certificates(work):
+    """Canonicalize independent primitive proofs, not geometric witnesses.
+
+    Native zone enumeration can change during an otherwise exact save. These
+    certificates are a keyed inventory, not a path/traversal. Retain every
+    complete proof and field; do not change the strict receipt comparator.
+    """
+    return sorted(work.linear_certificates.values(),key=lambda row:json.dumps(
+        row,sort_keys=True,separators=(',',':'),allow_nan=False))
+
+
 class Unknown(RuntimeError):
     pass
 
@@ -564,7 +575,8 @@ def _simple_drill(item, copper):
     return True
 
 
-def _model(items, drilled, zones, copper, source, sense, authorities, upper, work, *, cut_enabled=True):
+def _model(items, drilled, zones, copper, source, sense, authorities, upper, work, *,
+           cut_enabled=True, component_links=()):
     from shapely.geometry import GeometryCollection
     from shapely.ops import unary_union
     import pcbnew
@@ -716,6 +728,22 @@ def _model(items, drilled, zones, copper, source, sense, authorities, upper, wor
         for end in ends[1:]:
             link(ends[0], end, identity(item))
 
+    # Selected assembled-component topology, not extra PCB metal or a zero-R
+    # thermal shortcut. Each separate electrode must retain one whole contact
+    # component. A cut may never move/clip an endpoint and retain a magic link.
+    for connection in component_links:
+        ends = []
+        for electrode in (connection.a, connection.b):
+            key = _key(electrode)
+            if key not in shapes or any(shape.intersects(cut.get(layer, empty))
+                    for layer,shape in raw_shapes[key].items()):
+                raise Unknown('assembled_electrode_intersects_cut_or_is_missing')
+            hits = contacts(shapes[key], positive=not upper)
+            if len(hits) != 1:
+                raise Unknown('assembled_electrode_retained_geometry_not_one_component')
+            ends.append(hits[0])
+        link(*ends, via=connection.witness)
+
     # A terminal overlapping the cut can have ambiguous ownership; neither
     # absence nor a fragment-only seed can become a positive certificate.
     terminal_keys = [_key(sense), *(_key(pad) for pad in authorities)]
@@ -776,8 +804,11 @@ def _model(items, drilled, zones, copper, source, sense, authorities, upper, wor
             # canonical sequence at the producer; retain ALL identities and
             # duplicates. Consumers still compare every contributor/value.
             contributors.sort(key=lambda row:json.dumps(row,sort_keys=True,separators=(',',':')))
-            chain.append(dict(component=component_tokens[end], layer=pcbnew.LayerName(layer),
-                bounds_nm=list(part.bounds), via=via, contributors=contributors))
+            row = dict(component=component_tokens[end], layer=pcbnew.LayerName(layer),
+                bounds_nm=list(part.bounds), via=via, contributors=contributors)
+            if via and via.get('kind') == 'FITTED_COMPONENT_CONDUCTOR':
+                row.update(via=None, component_connection=via)
+            chain.append(row)
             end = previous
         witnesses.append(dict(authority=identity(pad), path=list(reversed(chain))))
     return dict(reached_authority=reached, witnesses=witnesses, components=len(nodes),
@@ -785,13 +816,16 @@ def _model(items, drilled, zones, copper, source, sense, authorities, upper, wor
                 bound="upper_possible_connectivity" if upper else "lower_definite_connectivity")
 
 
-def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None):
+def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None,
+          _component_context=None):
     """Read-only proof for one declared physical source/sense/authority leg.
 
     The caller owns electrical lineage/current authority; this function checks
     exact native identities, baseline connectivity and every modeled conductor.
     Unsupported material/drill geometry is unknown. No source mutation, fill,
     thermal/current rating, whole-board Kelvin pass or fabrication permission.
+    A private enrolled component context adds a separately named conditional
+    assembled topology; the default remains strictly PCB-copper-only.
     """
     import pcbnew
     start = time.monotonic()
@@ -832,6 +866,22 @@ def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None):
         net = source_pad.GetNetname()
         if not net or any(p.GetNetname() != net for p in terminals):
             raise Unknown("terminal_net_mismatch")
+        component_links = ()
+        if _component_context is not None:
+            from cec_assembled_component_links import BoundConnections
+            if not isinstance(_component_context, BoundConnections):
+                raise Unknown('enrolled_assembled_context_required')
+            _component_context.validate(board, deadline)
+            component_links = _component_context.links(net)
+            if not component_links:
+                raise Unknown('selected_assembled_connection_for_net_required')
+            for connection in component_links:
+                if any(_key(pad) not in by_key for pad in (connection.a, connection.b)):
+                    raise Unknown('assembled_electrode_identity_not_on_board')
+            result.update(scope='assembled_component_and_native_copper_cut_topology',
+                assembly_topology_conditional=True,
+                fitted_component_connections=_component_context.evidence(net),
+                assembled_bypass_proved=False, actual_component_joint_or_current_qualified=False)
         if any(p.GetAttribute() not in (pcbnew.PAD_ATTRIB_SMD, pcbnew.PAD_ATTRIB_PTH) for p in terminals):
             raise Unknown("unsupported_nonconducting_terminal")
         if source_pad.GetAttribute() != pcbnew.PAD_ATTRIB_SMD or source_pad.HasHole():
@@ -867,6 +917,18 @@ def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None):
             if not conn.Add(item):
                 raise Unknown("native_connectivity_rejected_item")
         reached = {_key(source_pad)} | {_key(i) for i in conn.GetConnectedItems(source_pad)}
+        # Native CONNECTIVITY_DATA intentionally has no implicit component
+        # links. Compute their explicit closure; retain every original J3/etc
+        # authority terminal rather than substituting the nearby bar foot.
+        for _ in range(len(component_links)):
+            previous = len(reached)
+            for connection in component_links:
+                for left,right in ((connection.a,connection.b),(connection.b,connection.a)):
+                    if _key(left) in reached:
+                        reached.update([_key(right), *(_key(i) for i in conn.GetConnectedItems(right))])
+                        work.tick()
+            if len(reached) == previous:
+                break
         if any(_key(p) not in reached for p in [sense_pad, *authority_pads]):
             raise Unknown("baseline_native_terminal_connectivity_incomplete")
         result["baseline_connected"] = True
@@ -874,25 +936,32 @@ def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None):
         # A definite geometric connection BEFORE cutting rules out that
         # additional vacuous-isolation route, including multi-layer SMD pads.
         result["baseline_geometry"] = _model(items, drilled, net_zones, copper, source_pad,
-            sense_pad, [*authority_pads, source_pad], False, work, cut_enabled=False)
+            sense_pad, [*authority_pads, source_pad], False, work, cut_enabled=False,
+            component_links=component_links)
         expected = {_key(pad) for pad in [*authority_pads, source_pad]}
         import json
         observed = {json.dumps(pad, sort_keys=True) for pad in result["baseline_geometry"]["reached_authority"]}
         if observed != expected:
             raise Unknown("baseline_geometric_terminal_connectivity_unproved")
         result["upper"] = _model(items, drilled, net_zones, copper, source_pad,
-                                  sense_pad, authority_pads, True, work)
+                                  sense_pad, authority_pads, True, work, component_links=component_links)
         result["lower"] = _model(items, drilled, net_zones, copper, source_pad,
-                                  sense_pad, authority_pads, False, work)
+                                  sense_pad, authority_pads, False, work, component_links=component_links)
+        if _component_context is not None:
+            _component_context.validate(board, deadline)
         _validate_linear_epochs(work)
         result["exact_linear_identity_verified"] = True
         work.tick()
         if not result["upper"]["reached_authority"]:
             if result["lower"]["reached_authority"]:
                 raise Unknown("inconsistent_native_polygon_bounds")
-            result.update(ok=True, reason="isolated_in_upper_copper_model")
+            result.update(ok=True, reason=('isolated_in_upper_assembled_topology'
+                if _component_context is not None else 'isolated_in_upper_copper_model'))
         elif result["lower"]["reached_authority"]:
-            result.update(ok=False, reason="bypass_in_lower_copper_model", physical_bypass_proved=True)
+            result.update(ok=False, reason="bypass_in_lower_copper_model",
+                physical_bypass_proved=_component_context is None)
+            if _component_context is not None:
+                result.update(reason='bypass_in_lower_assembled_topology', assembled_bypass_proved=True)
         else:
             result["reason"] = "polygon_bounds_or_barrel_connectivity_inconclusive"
         result["complete"] = True
@@ -902,5 +971,5 @@ def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None):
         result.update(reason="native_copper_cut_failure", error=repr(exc))
     result.update(elapsed_s=round(time.monotonic()-start, 6),
                   vertices_examined=work.vertices, contacts_examined=work.contacts,
-                  exact_linear_refinements=list(work.linear_certificates.values()))
+                  exact_linear_refinements=_ordered_linear_certificates(work))
     return result

@@ -41,6 +41,9 @@ def build_contract(comps, inventory, artifact_values):
         and sources.classify(comp)[0] is None)
     return {"schema": 1, "component_power_W": power, "sources": rows,
         "mapping_ok": not issues, "mapping_issues": issues,
+        "model_condition_issues": [dict(ref=r['ref'],conditions=r['model_conditions'])
+            for r in rows if r.get('model_conditions')
+            and r['model_conditions'].get('status') != 'caller_conditions_within_table'],
         "uncovered_active_refs": unknown_active,
         "unverified_refs": sorted(r["ref"] for r in rows if r["unverified"]),
         "component_temperature_qualified": False,

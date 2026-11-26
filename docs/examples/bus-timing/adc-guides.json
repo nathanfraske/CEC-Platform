@@ -1,0 +1,23 @@
+{
+  "format": "cec-bus-guides-1",
+  "guides": [{
+    "name": "ADC receiver bus",
+    "group": "sample-data",
+    "layer": "F.Cu",
+    "order": ["A", "B", "C", "D"],
+    "from_mm": [10, 9.4],
+    "to_mm": [17, 9.4],
+    "pitch_mm": 1.05,
+    "capture_mm": 0.7,
+    "alignment_tolerance_mm": 0.01,
+    "sample_mm": 0.1,
+    "max_heading_deg": 10,
+    "min_edge_gap_mm": 0.45,
+    "max_edge_gap_mm": 1.15,
+    "lead_mm": 3,
+    "min_radius_mm": 0.4,
+    "reference_net": "RETURN",
+    "reference_layers": ["In1.Cu"],
+    "reference_edge_margin_mm": 0.762
+  }]
+}

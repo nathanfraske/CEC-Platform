@@ -1,0 +1,65 @@
+{
+  "format": "cec-bus-corridors-1",
+  "arrays": [
+    {
+      "name": "ADC bus",
+      "origin_mm": [
+        3,
+        3.1
+      ],
+      "cell_size_mm": [
+        22,
+        5.8
+      ],
+      "rows": 4,
+      "columns": 1,
+      "row_step_mm": [
+        0,
+        6
+      ],
+      "column_step_mm": [
+        22,
+        0
+      ],
+      "cells": [
+        {
+          "channels": [
+            "A"
+          ]
+        },
+        {
+          "channels": [
+            "B"
+          ]
+        },
+        {
+          "channels": [
+            "C"
+          ]
+        },
+        {
+          "channels": [
+            "D"
+          ]
+        }
+      ],
+      "template": {
+        "layer": "F.Cu",
+        "reference_net": "RETURN",
+        "reference_layers": [
+          "In1.Cu"
+        ],
+        "spans_mm": [
+          3,
+          4,
+          6
+        ],
+        "min_radius_mm": 0.32,
+        "min_fold_edge_gap_mm": 0.4,
+        "clearance_mm": 0.25,
+        "max_amplitude_mm": 2.65,
+        "choices_per_channel": 5
+      }
+    }
+  ]
+}

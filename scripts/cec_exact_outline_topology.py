@@ -38,11 +38,14 @@ def _inside(point,ring):
     return winding!=0
 
 
-def require_one_polygon(polygons,*,deadline_monotonic,max_vertices=8192,max_pair_checks=2_000_000):
+def require_one_polygon(polygons,*,deadline_monotonic,max_vertices=8192,max_pair_checks=2_000_000,
+                        max_ring_vertices=1024,exact_bbox_sweep=False):
     """Require one strict signed polygon, or raise; never change input."""
     if (type(deadline_monotonic) not in (int,float) or not math.isfinite(deadline_monotonic)
             or type(max_vertices) is not int or not 4<=max_vertices<=8192
             or type(max_pair_checks) is not int or not 1<=max_pair_checks<=2_000_000
+            or type(max_ring_vertices) is not int or not 4<=max_ring_vertices<=8192
+            or type(exact_bbox_sweep) is not bool
             or type(polygons) is not list or len(polygons)!=1
             or type(polygons[0]) is not list or not 1<=len(polygons[0])<=33):
         raise ValueError('bounded_exact_signed_outline_context_required')
@@ -52,7 +55,7 @@ def require_one_polygon(polygons,*,deadline_monotonic,max_vertices=8192,max_pair
     rings=[];count=0;edges=[]
     for ri,points in enumerate(polygons[0]):
         check()
-        if (type(points) is not list or not 4<=len(points)<=1024
+        if (type(points) is not list or not 4<=len(points)<=max_ring_vertices
                 or any(type(p) not in (list,tuple) or len(p)!=2
                     or any(type(v) is not int or abs(v)>2_000_000_000 for v in p) for p in points)):
             raise ValueError('literal_bounded_integer_outline_ring_required')
@@ -69,16 +72,55 @@ def require_one_polygon(polygons,*,deadline_monotonic,max_vertices=8192,max_pair
                 raise ValueError('adjacent_exact_outline_boundary_overlap')
             edges.append((ri,i,b,c))
         rings.append(ring)
-    checks=0
-    for k,(ri,i,a,b) in enumerate(edges):
-        check()
-        for rj,j,c,d in edges[k+1:]:
-            checks+=1
-            if checks>max_pair_checks:raise ValueError('exact_signed_outline_pair_bound')
-            if checks%128==0:check()
-            if ri==rj and ((i-j)%len(rings[ri])) in (1,len(rings[ri])-1):continue
-            if _intersect(a,b,c,d):
-                raise ValueError('intersecting_exact_outline_boundaries')
+    checks=0;disjoint_projection=0;disjoint_other_axis=0;sweep_axis=None
+    if exact_bbox_sweep:
+        # Pick the less crowded exact integer projection. Only STRICTLY
+        # disjoint closed boxes can be pruned: a one-unit gap is disjoint,
+        # while touching remains an actual intersection candidate. No edge
+        # or vertex moves, and every overlapping candidate keeps the same
+        # bounded exact orientation test used by the ordinary path.
+        import heapq
+        indexed=[]
+        for ri,i,a,b in edges:
+            indexed.append((min(a[0],b[0]),max(a[0],b[0]),
+                            min(a[1],b[1]),max(a[1],b[1]),ri,i,a,b))
+        choices=[]
+        for axis in (0,1):
+            ordered=sorted(indexed,key=lambda row:(row[2*axis],row[2*axis+1],row[4],row[5]))
+            live=[];pairs=0
+            for row in ordered:
+                check()
+                while live and live[0]<row[2*axis]:heapq.heappop(live)
+                pairs+=len(live);heapq.heappush(live,row[2*axis+1])
+            choices.append((pairs,axis,ordered))
+        projected,sweep_axis,ordered=min(choices,key=lambda row:(row[0],row[1]))
+        disjoint_projection=len(edges)*(len(edges)-1)//2-projected
+        def candidate_pairs():
+            nonlocal disjoint_other_axis
+            live=[];other=1-sweep_axis
+            for row in ordered:
+                check()
+                live=[peer for peer in live if peer[2*sweep_axis+1]>=row[2*sweep_axis]]
+                for peer in live:
+                    # Count every projected overlap against the finite work
+                    # budget, including pairs later excluded on the other
+                    # axis. This is not an unbounded broadphase loophole.
+                    disjoint=(peer[2*other+1]<row[2*other]
+                              or row[2*other+1]<peer[2*other])
+                    if disjoint:disjoint_other_axis+=1
+                    yield peer[4:],row[4:],disjoint
+                live.append(row)
+        pairs=candidate_pairs()
+    else:
+        pairs=((left,right,False) for k,left in enumerate(edges) for right in edges[k+1:])
+    for (ri,i,a,b),(rj,j,c,d),disjoint in pairs:
+        checks+=1
+        if checks>max_pair_checks:raise ValueError('exact_signed_outline_pair_bound')
+        if checks%128==0:check()
+        if disjoint:continue
+        if ri==rj and ((i-j)%len(rings[ri])) in (1,len(rings[ri])-1):continue
+        if _intersect(a,b,c,d):
+            raise ValueError('intersecting_exact_outline_boundaries')
     for i,hole in enumerate(rings[1:],1):
         check()
         if not _inside(hole[0],rings[0]):raise ValueError('exact_outline_hole_not_strictly_inside_outer')
@@ -88,6 +130,9 @@ def require_one_polygon(polygons,*,deadline_monotonic,max_vertices=8192,max_pair
     check()
     return dict(ok=True,complete=True,method='exact_integer_disjoint_signed_outline_topology',
         vertices=count,holes=len(rings)-1,pair_checks=checks,numeric_tolerance_nm=0,
+        exact_bbox_sweep=exact_bbox_sweep,sweep_axis=sweep_axis,
+        strictly_disjoint_projected_pairs=disjoint_projection,
+        strictly_disjoint_other_axis_pairs=disjoint_other_axis,
         source_geometry_repaired=False,current_or_release_authority=False)
 
 

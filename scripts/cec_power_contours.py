@@ -97,6 +97,7 @@ def audit_board(board, *, min_width_mm=1.0, max_length_width_ratio=0.5,
                     key=lambda t: t.m_Uuid.AsString())
     findings = []; examined = 0; complete = True; junctions = defaultdict(list)
     purposeful_covers = []; fill_cache = {}; cover_cache = {}; body_deficits = {}; canonical_owner_cache = {}
+    board_spanning_zone_templates = []
     pads = defaultdict(list);terminal_pads=defaultdict(list);terminal_pad_cache={};cap_cache={}
     def result(reason):
         return dict(schema=1, complete=complete, reason=reason, findings=findings,
@@ -111,6 +112,8 @@ def audit_board(board, *, min_width_mm=1.0, max_length_width_ratio=0.5,
             nonlocal_body_deficits_waived_or_current_qualified=False,
             terminal_caps_included=include_terminal_caps,
             terminal_cap_review_complete=complete and include_terminal_caps,
+            board_spanning_zone_templates=board_spanning_zone_templates,
+            board_spanning_zone_template_count=len(board_spanning_zone_templates),
             scope="power_owner_contour_review_not_electrical_DRC_or_ampacity")
     if len(tracks) > max_tracks:
         complete = False; return result("track_inventory_bound")
@@ -358,6 +361,7 @@ def audit_board(board, *, min_width_mm=1.0, max_length_width_ratio=0.5,
     if len(zones)>8192:
         complete=False;return result("zone_inventory_bound")
     from shapely.geometry import Polygon
+    board_outline = None
     for z in zones:
         if time.monotonic()>=deadline or len(findings)>=max_findings:
             complete=False;return result("deadline_or_finding_bound")
@@ -373,6 +377,28 @@ def audit_board(board, *, min_width_mm=1.0, max_length_width_ratio=0.5,
         if not poly.is_valid or not poly.equals(poly.convex_hull):continue
         x0,y0,x1,y1=poly.bounds;small=min(x1-x0,y1-y0);large=max(x1-x0,y1-y0)
         if small<min_width_mm*1e6 or large>1.6*small:continue
+        # A supply-plane template with rounded outer corners is not a local
+        # circular landing. Prove containment of the actual closed laminate
+        # outline; do not infer it from zone names, copper-face roles, size
+        # thresholds, bbox overlap, or a high area ratio. This only classifies
+        # authorship: saved fill, holes, widths and electrical/fab/current
+        # receiving remain untouched. Unknown/open Edge.Cuts stays a finding.
+        if board_outline is None:
+            board_outline = pcbnew.SHAPE_POLY_SET()
+            if (not board.GetBoardPolygonOutlines(board_outline, False)
+                    or not board_outline.OutlineCount()):
+                board_outline = False
+        if board_outline is not False:
+            outside = board_outline.CloneDropTriangulation()
+            outside.BooleanSubtract(outline)
+            if not outside.OutlineCount():
+                board_spanning_zone_templates.append(dict(
+                    zone_uuid=z.m_Uuid.AsString(), net=z.GetNetname(),
+                    layer=",".join(board.GetLayerName(int(l)) for l in z.GetLayerSet().CuStack()),
+                    basis="complete_native_board_outline_inside_zone_authorship",
+                    native_outline_difference_empty=True,
+                    saved_fill_or_current_qualified=False))
+                continue
         findings.append(dict(type="rounded_compact_zone_landing",net=z.GetNetname(),
             layer=",".join(board.GetLayerName(int(l)) for l in z.GetLayerSet().CuStack()),
             track_uuids=[],zone_uuids=[z.m_Uuid.AsString()],width_mm=small/1e6,
@@ -385,7 +411,7 @@ def audit_board(board, *, min_width_mm=1.0, max_length_width_ratio=0.5,
 def component_requests(board, *, layer_ids=None, net_scope=None,
                        min_width_mm=1.0, timeout_s=2.0,
                        max_tracks=1024, max_component_tracks=64,
-                       resident_width_floors_nm=None):
+                       resident_width_floors_nm=None, include_terminal_caps=False):
     """Read-only geometry-derived ownership requests for complete wide runs.
 
     Seed from the actual contour audit, then group contacting native wide
@@ -402,6 +428,7 @@ def component_requests(board, *, layer_ids=None, net_scope=None,
             or not 0 <= timeout_s <= 10
             or type(max_tracks) is not int or not 1 <= max_tracks <= 4096
             or type(max_component_tracks) is not int or not 1 <= max_component_tracks <= 128
+            or type(include_terminal_caps) is not bool
             or type(min_width_mm) not in (int, float) or not math.isfinite(min_width_mm)
             or not 0 < min_width_mm <= 100):
         raise ValueError("invalid_contour_component_bounds")
@@ -429,7 +456,7 @@ def component_requests(board, *, layer_ids=None, net_scope=None,
     try:
         owner._check_deadline(deadline)
         audit = audit_board(board, min_width_mm=min_width_mm,
-            timeout_s=max(0, deadline-time.monotonic()))
+            timeout_s=max(0, deadline-time.monotonic()), include_terminal_caps=include_terminal_caps)
         if not audit["complete"]:
             raise owner.Refused("source_contour_audit_incomplete:"+audit["reason"])
         result["source_finding_count"] = audit["finding_count"]

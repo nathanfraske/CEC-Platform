@@ -1,0 +1,733 @@
+{
+  "schema_version": 1,
+  "bounds": [
+    4.5,
+    4.66,
+    70,
+    58.25
+  ],
+  "policy_provenance": "Explicit engineering screening budgets, NOT manufacturer maximum routed lengths. Native pad centers/copper gaps; routed SI/PDN remains unqualified.",
+  "relationships": [
+    {
+      "id": "C_MCU_A1-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C_MCU_A1",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "2"
+          },
+          "b": {
+            "part": "C_MCU_A1",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C_MCU_A1",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C_MCU_A2-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C_MCU_A2",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "3"
+          },
+          "b": {
+            "part": "C_MCU_A2",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C_MCU_A2",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C_MCU_VDDA-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C_MCU_VDDA",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "55"
+          },
+          "b": {
+            "part": "C_MCU_VDDA",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C_MCU_VDDA",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C_MCU_CPU-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C_MCU_CPU",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "46"
+          },
+          "b": {
+            "part": "C_MCU_CPU",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C_MCU_CPU",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C_MCU_RTC-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C_MCU_RTC",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "20"
+          },
+          "b": {
+            "part": "C_MCU_RTC",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C_MCU_RTC",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C_MCU_SPI1-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C_MCU_SPI1",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "29"
+          },
+          "b": {
+            "part": "C_MCU_SPI1",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C_MCU_SPI1",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C_MCU_SPI2-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C_MCU_SPI2",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "29"
+          },
+          "b": {
+            "part": "C_MCU_SPI2",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C_MCU_SPI2",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C_MCU_FLASH-power-return",
+      "kind": "bypass",
+      "owner": "U_MCU_FLASH",
+      "child": "C_MCU_FLASH",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U_MCU_FLASH",
+            "pad": "8"
+          },
+          "b": {
+            "part": "C_MCU_FLASH",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U_MCU_FLASH",
+            "pad": "4"
+          },
+          "b": {
+            "part": "C_MCU_FLASH",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C11-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C11",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "46"
+          },
+          "b": {
+            "part": "C11",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 6,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C11",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "C36-power-return",
+      "kind": "bypass",
+      "owner": "U1",
+      "child": "C36",
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "46"
+          },
+          "b": {
+            "part": "C36",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "57"
+          },
+          "b": {
+            "part": "C36",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "max_loop_proxy_mm": 16,
+      "via_penalty_factor": 1
+    },
+    {
+      "id": "crystal-sensitive-legs",
+      "kind": "crystal",
+      "required_roles": [
+        "positive-chip-series",
+        "positive-series-crystal",
+        "negative"
+      ],
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "54"
+          },
+          "b": {
+            "part": "R_MCU_X",
+            "pad": "1"
+          },
+          "role": "positive-chip-series",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "R_MCU_X",
+            "pad": "2"
+          },
+          "b": {
+            "part": "Y_MCU40",
+            "pad": "1"
+          },
+          "role": "positive-series-crystal",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "53"
+          },
+          "b": {
+            "part": "Y_MCU40",
+            "pad": "3"
+          },
+          "role": "negative",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        }
+      ],
+      "required_face": "same"
+    },
+    {
+      "id": "crystal-load-positive",
+      "kind": "bypass",
+      "pairs": [
+        {
+          "a": {
+            "part": "Y_MCU40",
+            "pad": "1"
+          },
+          "b": {
+            "part": "C_MCU_X1",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "Y_MCU40",
+            "pad": "2"
+          },
+          "b": {
+            "part": "C_MCU_X1",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "max_loop_proxy_mm": 12,
+      "required_face": "same"
+    },
+    {
+      "id": "crystal-load-negative",
+      "kind": "bypass",
+      "pairs": [
+        {
+          "a": {
+            "part": "Y_MCU40",
+            "pad": "3"
+          },
+          "b": {
+            "part": "C_MCU_X2",
+            "pad": "1"
+          },
+          "role": "supply",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "Y_MCU40",
+            "pad": "2"
+          },
+          "b": {
+            "part": "C_MCU_X2",
+            "pad": "2"
+          },
+          "role": "return",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "copper_gap"
+        }
+      ],
+      "required_roles": [
+        "supply",
+        "return"
+      ],
+      "max_loop_proxy_mm": 12,
+      "required_face": "same"
+    },
+    {
+      "id": "quad-flash-bus",
+      "kind": "bus",
+      "pairs": [
+        {
+          "a": {
+            "part": "U1",
+            "pad": "32"
+          },
+          "b": {
+            "part": "U_MCU_FLASH",
+            "pad": "1"
+          },
+          "role": "CS",
+          "max_mm": 5,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "34"
+          },
+          "b": {
+            "part": "U_MCU_FLASH",
+            "pad": "2"
+          },
+          "role": "IO1",
+          "max_mm": 5,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "31"
+          },
+          "b": {
+            "part": "U_MCU_FLASH",
+            "pad": "3"
+          },
+          "role": "IO2",
+          "max_mm": 5,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "35"
+          },
+          "b": {
+            "part": "U_MCU_FLASH",
+            "pad": "5"
+          },
+          "role": "IO0",
+          "max_mm": 5,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "30"
+          },
+          "b": {
+            "part": "U_MCU_FLASH",
+            "pad": "7"
+          },
+          "role": "IO3",
+          "max_mm": 5,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "U1",
+            "pad": "33"
+          },
+          "b": {
+            "part": "R_MCU_CLK",
+            "pad": "1"
+          },
+          "role": "CLK-chip-series",
+          "max_mm": 3,
+          "same_net": true,
+          "metric": "center"
+        },
+        {
+          "a": {
+            "part": "R_MCU_CLK",
+            "pad": "2"
+          },
+          "b": {
+            "part": "U_MCU_FLASH",
+            "pad": "6"
+          },
+          "role": "CLK-series-flash",
+          "max_mm": 5,
+          "same_net": true,
+          "metric": "center"
+        }
+      ]
+    }
+  ],
+  "ownership": {
+    "excluded_nets": [
+      "GND",
+      "+3V3",
+      "+VDD_SPI"
+    ],
+    "owner_candidates": [
+      "U1",
+      "U_MCU_FLASH"
+    ],
+    "children": [
+      {
+        "child": "C11",
+        "owner": "U1"
+      },
+      {
+        "child": "C36",
+        "owner": "U1"
+      },
+      {
+        "child": "C_MCU_FLASH",
+        "owner": "U_MCU_FLASH"
+      }
+    ]
+  },
+  "groups": [
+    {
+      "id": "MCU-island",
+      "kind": "rigid",
+      "members": [
+        "U1",
+        "U_MCU_FLASH",
+        "Y_MCU40",
+        "R_MCU_X",
+        "C_MCU_X1",
+        "C_MCU_X2",
+        "C_MCU_A1",
+        "C_MCU_A2",
+        "C_MCU_VDDA",
+        "C_MCU_CPU",
+        "C_MCU_RTC",
+        "C_MCU_SPI1",
+        "C_MCU_SPI2",
+        "C_MCU_FLASH",
+        "R_MCU_SPI",
+        "R_MCU_CLK",
+        "R_MCU_CS",
+        "R_MCU_WP",
+        "R_MCU_HD",
+        "R_MCU_45",
+        "C11",
+        "C36"
+      ],
+      "anchor": {
+        "part": "U1",
+        "target": [
+          45.0,
+          50.5
+        ]
+      },
+      "rotation_deg": 0
+    }
+  ]
+}

@@ -14379,7 +14379,8 @@ def _via_spot_clear(board, at, dia_nm, clearance_nm, exempt_codes, *,
                     foreign_cache=None, report=None, existing_via_uuid=None,
                     _via_holes=None, refusal_counts=None, native_padstack_via=None, local_pofv_pad=None,
                     local_pofv_dogbone=None, local_pofv_contained_pad=None,
-                    local_pofv_source_track_body=None, local_pofv_polyline=None):
+                    local_pofv_source_track_body=None, local_pofv_polyline=None,
+                    factory_vip_context=None):
     """True iff a THROUGH-via of diameter dia_nm at *at* has no foreign-net
     pad/track/via within clearance_nm on ANY enabled copper layer. A through
     barrel exists on every layer of the stack, so a single-layer probe is a
@@ -14464,6 +14465,16 @@ def _via_spot_clear(board, at, dia_nm, clearance_nm, exempt_codes, *,
     # covers actual local escapes, never a generic off-pad floor exemption.
     # Every physical/clearance guard below remains active.
     local_pad_rule=None
+    if factory_vip_context is not None:
+        from cec_campaign import local_vip
+        if (existing_via_uuid is not None or native_padstack_via is not None
+                or any(context is not None for context in (local_pofv_pad,local_pofv_dogbone,
+                    local_pofv_contained_pad,local_pofv_source_track_body,local_pofv_polyline))
+                or set(exempt_codes)!={net_code}):
+            return refuse('exclusive typed factory VIP context required')
+        local_pad_rule=local_vip.inspect_guard(factory_vip_context,board,at,int(dia_nm),drill_nm,net_code)
+        if local_pad_rule is None:return refuse('typed factory VIP context unavailable or inapplicable')
+        if report is not None:report['typed_factory_vip_context']=local_pad_rule
     if (local_pofv_polyline is not None
             and (existing_via_uuid is not None or native_padstack_via is not None
                 or any(context is not None for context in
@@ -14979,6 +14990,19 @@ def _layer_foreign_shapes(board, layer_id, sense_codes, *, identified=False):
                         "layer": layer_name, **_native_identity(item, fp)})
             except Exception:                          # noqa: BLE001
                 continue
+    # Board-owned copper artwork is physical material too.  The same native
+    # shape engine and clearance snapshot must cover it, not only graphics
+    # embedded in footprints.  Diagnostic completeness separately refuses
+    # unsupported graphic adapters instead of certifying an empty inventory.
+    for item in board.GetDrawings():
+        if item.GetLayer() != layer_id:
+            continue
+        try:
+            _append(copper, item.GetEffectiveShape(), {
+                "kind": "board_graphic", "layer": layer_name,
+                **_native_identity(item)})
+        except Exception:                              # noqa: BLE001
+            raise ValueError('native_board_copper_graphic_shape_unavailable')
     for track in board.GetTracks():
         if track.GetNetCode() in sense_codes:
             continue

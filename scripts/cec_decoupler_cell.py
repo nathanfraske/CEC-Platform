@@ -1942,6 +1942,137 @@ def _return_path_aabb_lower_bound_mm(pad, via):
         return 0.
 
 
+def _native_pad_body_entry_graph(board, pad, prepared, snap):
+    """Add only geometrically proved pad-to-existing-endpoint entry paths.
+
+    A clean landing may remove an endpoint-bearing redundant stub. Its peer
+    capsule still overlaps the pad, although the peer's centreline endpoint
+    lies outside it. The endpoint-only graph then loses a real bent return.
+    Do not snap that gap or give free pad-to-track credit: prove the complete
+    straight centre-to-endpoint line inside conservative native pad/track
+    copper, and charge its full Euclidean length. No CAD, graph-cache, cross-
+    face, capacity, arbitrary/custom-pad-island or fabrication credit.
+    """
+    if prepared is None:
+        return prepared
+    from shapely.geometry import LineString, Point
+    import cec_kelvin_copper_cut as native
+    if (pad.GetClass() != 'PAD' or pad.GetAttribute() != pcbnew.PAD_ATTRIB_SMD
+            or pad.HasHole() or pad.GetShape() not in (
+                pcbnew.PAD_SHAPE_RECT, pcbnew.PAD_SHAPE_ROUNDRECT,
+                pcbnew.PAD_SHAPE_CIRCLE, pcbnew.PAD_SHAPE_OVAL)):
+        return prepared
+    graph, points = prepared
+    at = pad.GetPosition()
+    layers = [layer for layer in pad.GetLayerSet().CuStack() if board.IsLayerEnabled(layer)]
+    if len(layers) != 1:
+        return prepared
+    layer = layers[0]
+    start = (int(round(at.x / snap)), int(round(at.y / snap)), int(layer))
+    if start not in points or points[start] != at:
+        return prepared
+    work = native._Work(time.monotonic() + 1.)
+    added = []
+    try:
+        land = native._shape(pad, layer, False, work)
+        if land.is_empty or not land.covers(Point(at.x, at.y)):
+            return prepared
+        for track in board.GetTracks():
+            work.tick()
+            if (track.GetClass() != 'PCB_TRACK' or track.GetNetCode() != pad.GetNetCode()
+                    or not track.IsOnLayer(layer)
+                    or not track.GetEffectiveShape(layer).Collide(pad.GetEffectiveShape(layer), 0)):
+                continue
+            material = native._shape(track, layer, False, work)
+            if material.intersection(land).area <= 0:
+                continue
+            support = land.union(material)
+            for endpoint in (track.GetStart(), track.GetEnd()):
+                key = (int(round(endpoint.x / snap)), int(round(endpoint.y / snap)), int(layer))
+                if key == start or key not in points or points[key] != endpoint:
+                    continue
+                line = LineString([(at.x, at.y), (endpoint.x, endpoint.y)])
+                if support.covers(line):
+                    added.append((key, math.hypot(endpoint.x - at.x, endpoint.y - at.y) / MM))
+                    if len(added) > 128:
+                        return prepared
+    except native.Unknown:
+        return prepared
+    if not added:
+        return prepared
+    result = {key: list(edges) for key, edges in graph.items()}
+    for key, cost in added:
+        result[start].append((key, cost)); result[key].append((start, cost))
+    return result, points
+
+
+def _native_same_pad_bridges(board, net_code, prepared):
+    """Charge real spans through intermediate convex single-face SMD lands.
+
+    Endpoint-only graphs lose a connection when an entirely redundant track
+    inside another component's pad is retired. Join only existing nodes with
+    a nondegenerate native-copper witness; no endpoint snapping, free pad
+    travel, cross-face connection, custom islands, or CAD/cache mutation.
+    This is a bounded fallback, not a replacement for normal graph queries.
+    """
+    if prepared is None:
+        return prepared
+    from bisect import bisect_left, bisect_right
+    from shapely.geometry import LineString, Point
+    import cec_kelvin_copper_cut as native
+    graph, points = prepared
+    indexed = {}
+    for key, point in points.items():
+        indexed.setdefault(key[2], []).append((int(point.x), int(point.y), key))
+    for rows in indexed.values():
+        rows.sort()
+    added = []
+    work = native._Work(time.monotonic() + 1.)
+    checked = 0
+    try:
+        for footprint in board.GetFootprints():
+            for land in footprint.Pads():
+                work.tick()
+                if (land.GetNetCode() != net_code or land.HasHole()
+                        or land.GetAttribute() != pcbnew.PAD_ATTRIB_SMD
+                        or land.GetShape() not in (
+                            pcbnew.PAD_SHAPE_RECT, pcbnew.PAD_SHAPE_ROUNDRECT,
+                            pcbnew.PAD_SHAPE_CIRCLE, pcbnew.PAD_SHAPE_OVAL)):
+                    continue
+                layers = [int(layer) for layer in land.GetLayerSet().CuStack()
+                          if board.IsLayerEnabled(layer)]
+                if len(layers) != 1:
+                    continue
+                rows = indexed.get(layers[0], [])
+                box = land.GetBoundingBox()
+                lo = bisect_left(rows, (int(box.GetLeft()), -float('inf')))
+                hi = bisect_right(rows, (int(box.GetRight()), float('inf')))
+                material = native._shape(land, layers[0], False, work)
+                hits = [(x, y, key) for x, y, key in rows[lo:hi]
+                        if box.GetTop() <= y <= box.GetBottom()
+                        and material.covers(Point(x, y))]
+                for ordinal, (x, y, key) in enumerate(hits):
+                    for xx, yy, peer in hits[ordinal + 1:]:
+                        work.tick()
+                        checked += 1
+                        if checked > 16384:
+                            return prepared
+                        if (x, y) == (xx, yy):
+                            continue
+                        # A 2nm-wide witness rejects tangent-only contacts.
+                        strip = LineString([(x, y), (xx, yy)]).buffer(1.)
+                        if material.covers(strip):
+                            added.append((key, peer, math.hypot(xx-x, yy-y)/MM))
+    except native.Unknown:
+        return prepared
+    if not added:
+        return prepared
+    result = {key: list(edges) for key, edges in graph.items()}
+    for key, peer, cost in added:
+        result[key].append((peer, cost)); result[peer].append((key, cost))
+    return result, points
+
+
 def _existing_return(board, pad, reach_mm, *, rebuild=True,allow_native_track_body=False):
     """Prove locality from live geometry, not KiCad's global graph cache.
 
@@ -1988,6 +2119,8 @@ def _existing_return(board, pad, reach_mm, *, rebuild=True,allow_native_track_bo
         # stubs must not become a fictional short path around a real detour.
         if not prepared_once:
             prepared = _explicit_track_graph(board, pad.GetNetCode(), (pad,), 1)
+            if allow_native_track_body:
+                prepared = _native_pad_body_entry_graph(board, pad, prepared, 1)
             prepared_once = True
         path = _query_explicit_track_path_mm(prepared, pad, item, 1)
         if allow_native_track_body:
@@ -2013,6 +2146,16 @@ def _existing_return(board, pad, reach_mm, *, rebuild=True,allow_native_track_bo
             if path == 0.0:
                 return path, item
             if best is None or (path,ordinal)<best[:2]:best=(path,ordinal,item)
+    if best is None and allow_native_track_body and prepared is not None:
+        bridged = _native_same_pad_bridges(board, pad.GetNetCode(), prepared)
+        if bridged is not prepared:
+            for lower, ordinal, item in sorted(candidates, key=lambda row: row[:2]):
+                if best is not None and lower > best[0] + 1e-12:
+                    break
+                path = _query_explicit_track_path_mm(bridged, pad, item, 1)
+                if path is not None and path <= reach_mm + 1e-9:
+                    if best is None or (path, ordinal) < best[:2]:
+                        best = (path, ordinal, item)
     return None if best is None else (best[0],best[2])
 
 

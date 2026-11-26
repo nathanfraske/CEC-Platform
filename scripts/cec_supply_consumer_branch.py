@@ -14,6 +14,8 @@ import os
 import re
 import time
 import uuid
+from dataclasses import dataclass, asdict
+from decimal import Decimal
 
 import pcbnew
 import cec_board_policy as policy
@@ -28,6 +30,81 @@ PREFIX = 'CEC_LOCAL_SUPPLY_ALLOCATION_V1|'
 # declared budget depend on a 32-item serialization accident. All load,
 # capacitor, tap, ownership and deadline proofs below remain mandatory.
 MAX_RETAINED_ISLAND_ITEMS = 128
+
+
+@dataclass(frozen=True)
+class SharedLocalInputEnvelope:
+    """One owner-declared conductor budget, NOT one load per member.
+
+    This engineering allocation makes no manufacturer loaded-current claim.
+    Members may each need conductors for the whole shared ceiling, but their
+    ceilings must never be added to derive a new rail/load allowance.
+    """
+    budget_id: str
+    net: str
+    amps: float
+    aggregate_amps: float
+    external_net: str
+    external_amps: float
+    basis: str
+    members: tuple
+    selected_bypasses: tuple
+    basis_kind: str = 'engineering_conductor_envelope'
+    manufacturer_loaded_max_a: object = None
+
+
+def _shared_envelopes(params, rows):
+    data = params.get('supply_shared_local_input_envelopes', [])
+    if type(data) is not list or len(data) > 8:
+        raise ValueError('bounded_typed_shared_local_envelopes_required')
+    result = []; identities = set(); nets = set(); selectors = set()
+    keys = set(SharedLocalInputEnvelope.__dataclass_fields__)
+    for raw in data:
+        if (type(raw) is not dict or set(raw) != keys or
+                raw['basis_kind'] != 'engineering_conductor_envelope' or
+                raw['manufacturer_loaded_max_a'] is not None or
+                any(type(raw[k]) is not str or not raw[k] for k in
+                    ('budget_id','net','external_net','basis'))):
+            raise ValueError('explicit_engineering_not_manufacturer_envelope_required')
+        for k in ('amps','aggregate_amps','external_amps'):
+            _number(raw[k], 'shared_' + k)
+        if (Decimal(str(raw['amps'])) + Decimal(str(raw['external_amps'])) !=
+                Decimal(str(raw['aggregate_amps'])) or raw['net'] == raw['external_net']):
+            raise ValueError('shared_local_external_aggregate_must_conserve')
+        if raw['budget_id'] in identities or raw['net'] in nets:
+            raise ValueError('shared_local_budget_cannot_be_cloned')
+        identities.add(raw['budget_id']); nets.add(raw['net'])
+        members = raw['members']; bypasses = raw['selected_bypasses']
+        if (type(members) is not list or not 1 <= len(members) <= 8 or
+                type(bypasses) is not list or not 1 <= len(bypasses) <= 2):
+            raise ValueError('bounded_shared_local_members_and_selected_bypasses_required')
+        own = set()
+        for m in members:
+            if (type(m) is not dict or set(m) != {'device_package','pin','kind'} or
+                    any(type(v) is not str or not v for v in m.values()) or
+                    m['kind'] not in ('existing_consumer','tied_enable_input')):
+                raise ValueError('typed_shared_local_member_required')
+            key = (raw['net'], m['device_package'], m['pin'])
+            if key in selectors:
+                raise ValueError('shared_local_member_cannot_borrow_multiple_budgets')
+            selectors.add(key); own.add(key)
+            existing = [r for r in rows if (r['net'],r['device_package'],r['pin']) == key]
+            if ((m['kind'] == 'existing_consumer' and
+                    (len(existing) != 1 or existing[0]['amps'] != raw['amps'])) or
+                    (m['kind'] == 'tied_enable_input' and existing)):
+                raise ValueError('shared_local_member_allocation_cannot_be_added_or_redefined')
+        if any((r['net'],r['device_package'],r['pin']) not in own
+                for r in rows if r['net'] == raw['net']):
+            raise ValueError('shared_local_members_must_cover_existing_allocations')
+        for q in bypasses:
+            if (type(q) is not dict or set(q) != {'mpn','manufacturer','footprint','value'} or
+                    any(type(v) is not str or not v for v in q.values())):
+                raise ValueError('exact_source_selected_shared_input_bypass_required')
+        if len({tuple(sorted(q.items())) for q in bypasses}) != len(bypasses):
+            raise ValueError('duplicate_shared_input_bypass_selector')
+        result.append(SharedLocalInputEnvelope(**dict(raw,
+            members=tuple(copy.deepcopy(members)), selected_bypasses=tuple(copy.deepcopy(bypasses)))))
+    return result
 
 
 def selected_bypass_contract(fp, *, allow_pass_through_input_bulk=False):
@@ -73,7 +150,8 @@ def _number(value, label):
 
 
 def _declarations(board_hint):
-    rows = (policy.load(board_hint).get('params') or {}).get('supply_consumer_allocations', [])
+    params = policy.load(board_hint).get('params') or {}
+    rows = copy.deepcopy(params.get('supply_consumer_allocations', []))
     if (type(rows) is not list or len(rows) > 16 or any(type(r) is not dict for r in rows)):
         raise ValueError('bounded_explicit_consumer_allocations_required')
     expected = {'net', 'device_package', 'pin', 'amps', 'maximum_consumers', 'basis'}
@@ -85,11 +163,50 @@ def _declarations(board_hint):
         raise ValueError('duplicate_consumer_allocation')
     for row in rows:
         _number(row['amps'], 'allocation_current')
+    for envelope in _shared_envelopes(params, rows):
+        for member in envelope.members:
+            if member['kind'] == 'tied_enable_input':
+                rows.append(dict(net=envelope.net, device_package=member['device_package'],
+                    pin=member['pin'], amps=envelope.amps, maximum_consumers=1, basis=envelope.basis))
+            row = next(r for r in rows if (r['net'],r['device_package'],r['pin']) ==
+                (envelope.net,member['device_package'],member['pin']))
+            row['shared_local_envelope'] = asdict(envelope)
+            row['shared_local_member_kind'] = member['kind']
     return rows
 
 
+def _shared_sink_domain_witness(board, root, domain, rail):
+    """An aggregate sink may contain a separately proved local leaf.
+
+    A directional endpoint map does not itself allocate current. Rebind its
+    complete selected-part/pin map to the live board and unchanged aggregate
+    authority before accepting it as compatible with an explicit shared local
+    envelope. The native exclusive-island and single-tap receiving below is
+    still required; aggregate sources and unbound/stale maps never qualify.
+    """
+    import cec_declared_current_endpoints as endpoints
+    net = root.GetNetname(); owner = root.GetParentFootprint()
+    witness = domain.get('declared_endpoint_witness')
+    if (domain.get('complete') is not True or domain.get('net') != net
+            or owner.GetReference() in domain.get('source_refs', ())
+            or owner.GetReference() not in domain.get('sink_refs', ())
+            or type(witness) is not dict or type(witness.get('declaration')) is not dict):
+        raise ValueError('aggregate_force_domain_cannot_be_consumer_allocated')
+    rebound = endpoints.bind(board, [witness['declaration']],
+        lambda name: rail if name == net else None, existing={net: domain})[net]
+    actual = rebound['declared_endpoint_witness']
+    if actual != witness or not any(
+            row['footprint_uuid'] == _uid(owner) and _uid(root) in row['pad_uuids']
+            for row in actual['native_endpoints']['sinks']):
+        raise ValueError('shared_local_sink_requires_fresh_native_endpoint_witness')
+    return copy.deepcopy(actual)
+
+
 def contract(board, pad_uuid, *, board_hint):
-    """No branch current inferred from rail names, ratings or equal sharing."""
+    """Construction proposal only; inventory() must prove native width credit.
+
+    No branch current is inferred from rail names, ratings or equal sharing.
+    """
     from cec_synth_pipeline import spec_net_current_contract
     import cec_current_topology as topology
     board_hint = os.environ.get('CEC_THERMAL_BOARD_HINT') or board_hint
@@ -105,11 +222,19 @@ def contract(board, pad_uuid, *, board_hint):
     if len(selected) != 1:
         raise ValueError('unique_existing_local_allowance_required')
     declaration = selected[0]
+    shared = declaration.get('shared_local_envelope')
+    tied = roles.tied_enable_contract(fp) if declaration.get('shared_local_member_kind') == 'tied_enable_input' else None
+    engineering = bool(tied and tied['input_pin'] == root.GetNumber())
     # Only positively modeled consumers and pass-through inputs qualify.
     # Conversion losses, regulator inputs, enable pins and other variants
     # cannot acquire a budget from a similar rail or displayed family.
     passthrough = model['device_package'] == 'TPS2121 RUX' and root.GetNumber() in ('2', '7')
-    if not passthrough and (model['device_package'] != 'TJA1051T/3 SO8' or root.GetNumber() != '3'):
+    if shared and passthrough:
+        # Pass-through divider loading is additive and is received by its
+        # existing independent model. It cannot enlarge this fixed shared
+        # envelope through _with_closed_monitor_loads().
+        raise ValueError('shared_local_input_envelope_is_not_pass_through_flow_authority')
+    if not passthrough and not engineering and (model['device_package'] != 'TJA1051T/3 SO8' or root.GetNumber() != '3'):
         raise ValueError('consumer_static_load_model_unavailable')
     consumers = []
     for owner in board.GetFootprints():
@@ -121,12 +246,44 @@ def contract(board, pad_uuid, *, board_hint):
     if len(consumers) != 1 or _uid(consumers[0]) != pad_uuid:
         raise ValueError('single_consumer_allocation_would_be_reused')
     domain = topology.board_current_domains(board, board_hint).get(root.GetNetname())
-    if domain and (not passthrough or not domain.get('complete')
-            or fp.GetReference() in domain.get('authority_refs', ())):
-        raise ValueError('aggregate_force_domain_cannot_be_consumer_allocated')
     rail = spec_net_current_contract(board_hint, root.GetNetname())
     if not rail or rail.get('source') != 'board_design_basis':
         raise ValueError('unchanged_explicit_shared_supply_authority_required')
+    shared_roots = []
+    if shared:
+        external = spec_net_current_contract(board_hint, shared['external_net'])
+        if (not external or external.get('source') != 'board_design_basis' or
+                rail['amps'] != shared['aggregate_amps'] or external['amps'] != shared['external_amps'] or
+                any(rail.get(k) != external.get(k) for k in ('geometry_margin','margin_included'))):
+            raise ValueError('shared_local_envelope_must_bind_unchanged_source_partitions')
+        for member in shared['members']:
+            matches = []
+            for owner in board.GetFootprints():
+                witness = roles.footprint_contract(owner)
+                if owner.IsDNP() or not witness or witness['device_package'] != member['device_package']:
+                    continue
+                for p in owner.Pads():
+                    if p.GetNumber() != member['pin'] or p.GetNetname() != shared['net']: continue
+                    if (p.HasHole() or p.GetAttribute() != pcbnew.PAD_ATTRIB_SMD or
+                            witness['pins'].get(p.GetNumber()) != 'power_input'):
+                        raise ValueError('positive_shared_local_input_role_required')
+                    if member['kind'] == 'tied_enable_input':
+                        positive = roles.tied_enable_contract(owner)
+                        if not positive or positive['input_pin'] != p.GetNumber():
+                            raise ValueError('positive_manufacturer_tied_input_required')
+                    matches.append(_uid(p))
+            if len(matches) != 1:
+                raise ValueError('shared_local_member_missing_or_cloned')
+            shared_roots.extend(matches)
+    sink_witness = None
+    if domain:
+        if passthrough:
+            if not domain.get('complete') or fp.GetReference() in domain.get('authority_refs', ()):
+                raise ValueError('aggregate_force_domain_cannot_be_consumer_allocated')
+        elif shared:
+            sink_witness = _shared_sink_domain_witness(board, root, domain, rail)
+        else:
+            raise ValueError('aggregate_force_domain_cannot_be_consumer_allocated')
     amps = _number(declaration['amps'], 'allocation_current')
     flow = None
     if passthrough:
@@ -147,13 +304,18 @@ def contract(board, pad_uuid, *, board_hint):
         flow = dict(flow, output_net=output_net,
             output_pad_uuids=sorted(_uid(p) for p in outputs),
             aggregate_force_terminal_exemption_granted=False)
+    elif engineering:
+        minimum = None  # Explicit engineering ceiling, not a loaded part maximum.
     else:
         # NXP TJA1051 Rev 9 table 7, including the specified CAN short.
         minimum = .110
-    if not minimum <= amps < _number(rail['amps'], 'aggregate_current'):
+    if not (minimum is None or minimum <= amps) or not amps < _number(rail['amps'], 'aggregate_current'):
         raise ValueError('declared_local_allowance_below_consumer_or_not_local')
     current = dict(rail, amps=amps, source='board_design_basis_consumer_allocation',
         consumer_allocation_basis=declaration['basis'])
+    if shared:
+        current.update(shared_budget_id=shared['budget_id'], additive=False,
+            allocation_kind='engineering_conductor_envelope')
     profile = fab.active_profile_name(board, hint=board_hint)
     if not profile:
         raise ValueError('consumer_declared_copper_profile_required')
@@ -171,9 +333,14 @@ def contract(board, pad_uuid, *, board_hint):
         required_by_layer_mm=widths, aggregate_required_by_layer_mm=aggregate_widths,
         ordinary_tap_geometry_mm=[ordinary_diameter,ordinary_drill],manufacturer=model,
         consumer_static_max_a=minimum, pass_through_input_bound=flow,
-        manufacturer_revision=flow['manufacturer_revision'] if flow else '9',
-        manufacturer_table=flow['manufacturer_table'] if flow else '7',
+        shared_local_envelope=shared, shared_local_member_root_uuids=sorted(shared_roots),
+        shared_local_declared_sink_witness=sink_witness,
+        tied_enable_input=tied if engineering else None,
+        manufacturer_loaded_max_a=None if engineering or passthrough else minimum,
+        manufacturer_revision=tied['source_revision'] if engineering else flow['manufacturer_revision'] if flow else '9',
+        manufacturer_table=tied['source_table'] if engineering else flow['manufacturer_table'] if flow else '7',
         static_conditions=flow['manufacturer_conditions'] if flow else
+            'engineering conductor envelope; manufacturer loaded maximum unqualified' if engineering else
             'Tvj -40..150 C; VCC 4.5..5.5 V; specified CAN bus short -3..18 V',
         inrush_fault_barrel_and_release_qualified=False, release_authority=False)
 
@@ -200,7 +367,7 @@ def _partitions(pads, graph, deadline):
     return sorted(result)
 
 
-def _island(board, root, graph, native, deadline, *, additional_native_uuids=()):
+def _island(board, root, graph, native, deadline, *, additional_native_uuids=(), budget=None):
     from cec_footprint_fields import footprint_properties
     if (not isinstance(additional_native_uuids, (list, tuple)) or len(additional_native_uuids) > 16
             or len(set(additional_native_uuids)) != len(additional_native_uuids)):
@@ -217,6 +384,16 @@ def _island(board, root, graph, native, deadline, *, additional_native_uuids=())
     if not 1 <= len(members) <= MAX_RETAINED_ISLAND_ITEMS or not members <= native.keys():
         raise ValueError('bounded_retained_consumer_island_required')
     model = roles.footprint_contract(root.GetParentFootprint())
+    tied = (budget or {}).get('tied_enable_input')
+    enable = None
+    if tied:
+        enables = [p for p in root.GetParentFootprint().Pads() if p.GetNumber() == tied['enable_pin']]
+        if (len(enables) != 1 or enables[0].GetNetCode() != root.GetNetCode() or
+                enables[0].HasHole() or enables[0].GetAttribute() != pcbnew.PAD_ATTRIB_SMD):
+            raise ValueError('exclusive_manufacturer_input_and_tied_enable_required')
+        enable = _uid(enables[0])
+        if enable not in members:
+            raise ValueError('input_enable_must_share_actual_exclusive_native_island')
     allowed = {'GND'}; caps = set(); monitors = []
     if model and model['device_package'] == 'TJA1051T/3 SO8':
         if additional_native_uuids:
@@ -225,7 +402,7 @@ def _island(board, root, graph, native, deadline, *, additional_native_uuids=())
         if vio is None or vio.GetNetCode() <= 0 or vio.GetNetCode() == root.GetNetCode():
             raise ValueError('distinct_manufacturer_io_supply_required')
         allowed.add(str(vio.GetNetname()))
-    elif not model or model['device_package'] != 'TPS2121 RUX':
+    elif not tied and (not model or model['device_package'] != 'TPS2121 RUX'):
         raise ValueError('selected_consumer_island_model_required')
     for uid in members:
         if time.monotonic() >= deadline:
@@ -233,6 +410,8 @@ def _island(board, root, graph, native, deadline, *, additional_native_uuids=())
         item = native[uid]; kind = item.GetClass()
         if kind == 'PAD' and uid != _uid(root):
             fp = item.GetParentFootprint(); props = footprint_properties(fp); pins = list(fp.Pads())
+            if tied and uid == enable:
+                continue
             if model['device_package'] == 'TPS2121 RUX':
                 import cec_resistive_monitor_branch as monitor
                 if monitor.resistor_contract(fp) is not None:
@@ -254,6 +433,10 @@ def _island(board, root, graph, native, deadline, *, additional_native_uuids=())
             # input model; it never guesses an IC load or changes its budget.
             selected=selected_bypass_contract(fp,
                 allow_pass_through_input_bulk=model['device_package']=='TPS2121 RUX')
+            if tied:
+                selected = next((q for q in budget['shared_local_envelope']['selected_bypasses']
+                    if q['mpn'] == props.get('MPN') and q['manufacturer'] == props.get('Manufacturer')
+                    and q['footprint'] == fp.GetFPIDAsString() and q['value'] == fp.GetValue()), None)
             if (fp.IsDNP() or selected is None
                     or len(pins) != 2 or any(p.HasHole() or p.GetAttribute() != pcbnew.PAD_ATTRIB_SMD for p in pins)
                     or any(p.GetNetCode() <= 0 for p in pins)):
@@ -264,7 +447,7 @@ def _island(board, root, graph, native, deadline, *, additional_native_uuids=())
             caps.add(_uid(fp))
         elif kind not in ('PAD', 'PCB_TRACK', 'PCB_VIA'):
             raise ValueError('consumer_island_zone_or_unowned_material')
-    if len(caps) > 2:
+    if len(caps) > 2 or (tied and not caps):
         raise ValueError('bounded_manufacturer_local_bypass_island_required')
     return members, sorted(monitors, key=lambda p:p['pad_uuid'])
 
@@ -396,7 +579,7 @@ def _receive(board, group, *, board_hint, deadline):
     base = {u: i for u, i in native.items() if u not in ids}
     projected = _graph(list(base.values()), deadline)
     new_consumer_roots = []
-    if budget['pass_through_input_bound']:
+    if budget['pass_through_input_bound'] or budget['tied_enable_input']:
         # New links may collect isolated selected bypasses and retained
         # pad-free source portals. Discover actual conductor contacts, never
         # proximity. Exclude the anchor's SOURCE component from island
@@ -426,7 +609,7 @@ def _receive(board, group, *, board_hint, deadline):
                 if len(new_consumer_roots) > 16 or len(discovered) > 32:
                     raise ValueError('new_pass_through_retained_contact_scope_bound')
     island, monitors = _island(board, base[root_uid], projected, base, deadline,
-        additional_native_uuids=new_consumer_roots)
+        additional_native_uuids=new_consumer_roots, budget=budget)
     budget = _with_closed_monitor_loads(board, budget, monitors)
     if anchor_uid in island:
         raise ValueError('consumer_not_an_exclusive_supply_leaf')
@@ -549,13 +732,38 @@ def inventory(board, *, board_hint, timeout_s=2.):
             if (proof['root_pad_uuid'] in roots or
                     (requirements.keys()|island_requirements.keys()) & owned.keys()):
                 raise ValueError('consumer_allocation_reused_or_overlapping')
+            shared = proof['budget'].get('shared_local_envelope')
+            for prior in proofs:
+                other = prior['budget'].get('shared_local_envelope')
+                if shared and other and shared['budget_id'] == other['budget_id'] and (
+                        shared != other or proof['budget']['shared_local_member_root_uuids'] !=
+                        prior['budget']['shared_local_member_root_uuids']):
+                    raise ValueError('shared_local_budget_changed_during_receiving')
             roots.add(proof['root_pad_uuid']); requirements.update(proof['track_requirements'])
             island_requirements.update(proof['retained_island_track_requirements']);proofs.append(proof)
         except Exception as exc:
             refused.append(dict(group_uuid=_uid(group), reason=type(exc).__name__ + ':' + str(exc)))
     complete = time.monotonic() < deadline and not refused
+    shared_budgets = {}
+    if complete:
+        for proof in proofs:
+            shared = proof['budget'].get('shared_local_envelope')
+            if shared:
+                entry = shared_budgets.setdefault(shared['budget_id'], dict(envelope=shared,
+                    amps=shared['amps'], additive=False, received_member_root_uuids=[],
+                    declared_member_root_uuids=proof['budget']['shared_local_member_root_uuids']))
+                entry['received_member_root_uuids'].append(proof['root_pad_uuid'])
+        for entry in shared_budgets.values():
+            entry['received_member_root_uuids'].sort()
+            entry['unreceived_member_root_uuids'] = sorted(set(entry['declared_member_root_uuids']) -
+                set(entry['received_member_root_uuids']))
+            entry['all_declared_members_received'] = not entry['unreceived_member_root_uuids']
     return dict(complete=complete, track_requirements=requirements if complete else {},
         retained_island_track_requirements=island_requirements if complete else {},
         all_owned_track_requirements={**requirements,**island_requirements} if complete else {},
         proofs=proofs if complete else [], refusals=refused, release_authority=False,
+        shared_local_budgets=shared_budgets,
+        scope='recorded_local_supply_groups_only_not_all_consumers',
+        all_declared_shared_members_received=(all(q['all_declared_members_received']
+            for q in shared_budgets.values()) if shared_budgets else None),
         aggregate_current_budget_modified=False)

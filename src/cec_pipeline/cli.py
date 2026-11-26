@@ -16,6 +16,18 @@ from .receivers import worker
 
 
 def main():
+    precision = {
+        "bga-breakout": "cec_bga_breakout.py",
+        "hf-channel": "cec_hf_channel.py",
+        "bus-timing": "cec_bus_timing.py",
+        "lane-groups": "cec_lane_groups.py",
+        "timed-copper": "cec_timed_copper.py",
+    }
+    if len(sys.argv) > 1 and sys.argv[1] in precision:
+        import subprocess
+
+        script = ROOT / "scripts" / precision[sys.argv[1]]
+        return subprocess.run([sys.executable, str(script), *sys.argv[2:]]).returncode
     if len(sys.argv) == 3 and sys.argv[1] == "--validate-worker":
         from .execution import validate_worker
 

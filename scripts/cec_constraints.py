@@ -4182,6 +4182,10 @@ def _validated_current_supply_escape_uuids(board, current_contract, profile_name
 def _chk_tw(board, path, ctx):
     if _track_count(board) == 0:
         return None, "floorplan (no tracks)"
+    import cec_native_current_process
+    native_process_blocker = cec_native_current_process.unsupported_native_process(board, cec_fab.PROFILES)
+    if native_process_blocker:
+        return None, native_process_blocker
     profile_name = cec_fab.active_profile_name(board, hint=path)
     if not profile_name:
         return None, "no current fabrication profile for current-density width model"
@@ -4206,6 +4210,25 @@ def _chk_tw(board, path, ctx):
         import cec_current_topology as topology
         return topology.current_contract_for_net(
             net, path, current_domains, ground_amps=gnd_current)
+
+    # A native jumper can close an assembled ratsnest without adding any PCB
+    # conductor. Refuse an unmodelled rated component bridge even when every
+    # adjacent track is wide enough (no undersized-subgraph proof would run).
+    # Enrolled signal-only groups on unrelated nets remain unaffected.
+    try:
+        transports = cec_current_topology.unmodelled_internal_transports(board, names)
+        rated_transports = {net: rows for net, rows in transports.items()
+            if (not include_current_nets or net in include_current_nets)
+            and (net in current_domains or (current_contract(net) or {}).get('amps', 0) > 0)}
+    except Exception as exc:                           # noqa: BLE001
+        return False, str(exc), [{"type": "current_authority_binding",
+            "evidence": {"error": str(exc)}}]
+    if rated_transports:
+        return False, "component_internal_transport_model_required", [
+            {"type": "current_authority_binding", "net": net,
+             "evidence": {"unmodelled_component_transports": rows,
+                          "current_qualified": False}}
+            for net, rows in sorted(rated_transports.items())]
 
     # A track fully embedded in its own filled zone is not the load-bearing
     # cross-section; the zone/pour-width gates own that copper. Merely having a

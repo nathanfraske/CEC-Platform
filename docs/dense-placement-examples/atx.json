@@ -1,0 +1,148 @@
+{
+ "version": 1,
+ "scope": "Private placement prioritization; no new current rating or validated SI budget.",
+ "connections": [
+  {
+   "id": "RS1-pickup-1",
+   "pads": [
+    "RS1:1",
+    "U10:10"
+   ],
+   "class": "kelvin",
+   "reason": "Front-side differential monitor pickup, avoid sharing force current",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu"
+   ],
+   "max_vias": 0,
+   "pickup_constraint": "verify shunt pad cut & copper ownership after routing"
+  },
+  {
+   "id": "RS1-pickup-2",
+   "pads": [
+    "RS1:2",
+    "U10:9"
+   ],
+   "class": "kelvin",
+   "reason": "Front-side differential monitor pickup, avoid sharing force current",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu"
+   ],
+   "max_vias": 0,
+   "pickup_constraint": "verify shunt pad cut & copper ownership after routing"
+  },
+  {
+   "id": "RS2-pickup-1",
+   "pads": [
+    "RS2:1",
+    "U11:10"
+   ],
+   "class": "kelvin",
+   "reason": "Front-side differential monitor pickup, avoid sharing force current",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu"
+   ],
+   "max_vias": 0,
+   "pickup_constraint": "verify shunt pad cut & copper ownership after routing"
+  },
+  {
+   "id": "RS2-pickup-2",
+   "pads": [
+    "RS2:2",
+    "U11:9"
+   ],
+   "class": "kelvin",
+   "reason": "Front-side differential monitor pickup, avoid sharing force current",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu"
+   ],
+   "max_vias": 0,
+   "pickup_constraint": "verify shunt pad cut & copper ownership after routing"
+  },
+  {
+   "id": "RS3-pickup-1",
+   "pads": [
+    "RS3:1",
+    "U12:10"
+   ],
+   "class": "kelvin",
+   "reason": "Front-side differential monitor pickup, avoid sharing force current",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu"
+   ],
+   "max_vias": 0,
+   "pickup_constraint": "verify shunt pad cut & copper ownership after routing"
+  },
+  {
+   "id": "RS3-pickup-2",
+   "pads": [
+    "RS3:2",
+    "U12:9"
+   ],
+   "class": "kelvin",
+   "reason": "Front-side differential monitor pickup, avoid sharing force current",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu"
+   ],
+   "max_vias": 0,
+   "pickup_constraint": "verify shunt pad cut & copper ownership after routing"
+  },
+  {
+   "id": "RS4-pickup-1",
+   "pads": [
+    "RS4:1",
+    "U13:10"
+   ],
+   "class": "kelvin",
+   "reason": "Front-side differential monitor pickup, avoid sharing force current",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu"
+   ],
+   "max_vias": 0,
+   "pickup_constraint": "verify shunt pad cut & copper ownership after routing"
+  },
+  {
+   "id": "RS4-pickup-2",
+   "pads": [
+    "RS4:2",
+    "U13:9"
+   ],
+   "class": "kelvin",
+   "reason": "Front-side differential monitor pickup, avoid sharing force current",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu"
+   ],
+   "max_vias": 0,
+   "pickup_constraint": "verify shunt pad cut & copper ownership after routing"
+  },
+  {
+   "id": "U5-output-reservoir-positive","pads":["U5:1","C25:1"],"class":"bypass","reason":"Local output reservoir on the mux; avoid a layer change on the source-side supply branch","design_rule_class":"Default","layers":["F.Cu"],"max_vias":0
+  },
+  {
+   "id":"U5-output-reservoir-return","pads":["C25:2","U5:12"],"class":"bypass","reason":"Return to the mux exposed pad, not simply an arbitrary pad on the Ground net","design_rule_class":"Default","layers":["F.Cu"],"max_vias":0
+  },
+  {
+   "id": "dock-5v-port",
+   "pads": [
+    "J6P:1",
+    "J6P:3"
+   ],
+   "class": "dc_distribution",
+   "reason": "Distribution branch, not the measurement branch",
+   "design_rule_class": "Default",
+   "trial_min_width_mm": 1.0,
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 4
+  }
+ ]
+}

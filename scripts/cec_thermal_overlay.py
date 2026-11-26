@@ -580,7 +580,9 @@ def _prepare_filled(board_path, *, return_provenance=False):
 def _solve_thermal(board_path, currents=None, stackup=None, ambient=50.0,
                    grid_mm=0.3, h_eff=15.0, src_sink_override=None,
                    time_budget_s=None, backend="auto", board_hint=None,
-                   additional_h_W_m2K=0.0, case_cooling=False):
+                   additional_h_W_m2K=0.0, case_cooling=False,
+                   raster_topology_receipt=None, continuation_dir=None,
+                   preparation_store=None, preparation_inputs=None):
     """Shared SOLVE recipe for the dashboard thermal renders (render_per_layer +
     render_thermal_detail). Verifies the current source heat contract, fills only
     source-declared zones, and runs the 2.5D board-field solver. No case-cooling
@@ -591,18 +593,58 @@ def _solve_thermal(board_path, currents=None, stackup=None, ambient=50.0,
     the exact same field (no double solve, no drift between the two views)."""
     import pcbnew
     import cec_thermal_contract
-    cfg_nc, cfg_stack, cfg_ov, cfg_cool = board_thermal_config(
-        board_path, board_hint=board_hint)   # read BEFORE _prepare_filled renames
-    heat = cec_thermal_contract.from_board(board_path,
-        board_hint=board_hint or os.environ.get("CEC_THERMAL_BOARD_HINT"),
-        transport_currents=currents if currents is not None else cfg_nc,
-        transport_endpoints=src_sink_override if src_sink_override is not None else cfg_ov)
+    prepared = preparation_store.state if preparation_store is not None else None
+    if prepared is not None:
+        cfg_nc, cfg_stack, cfg_ov, cfg_cool = prepared['configuration']
+        heat = prepared['inputs']['heat_contract']
+    elif preparation_inputs is not None and currents is None and src_sink_override is None:
+        cfg_nc = preparation_inputs['configured_currents']
+        cfg_stack = preparation_inputs['configured_stackup']
+        cfg_ov = preparation_inputs['configured_endpoints']
+        cfg_cool = preparation_inputs['historical_cooling']
+        heat = preparation_inputs['heat_contract']
+    else:
+        cfg_nc, cfg_stack, cfg_ov, cfg_cool = board_thermal_config(
+            board_path, board_hint=board_hint)   # read BEFORE _prepare_filled renames
+        heat = cec_thermal_contract.from_board(board_path,
+            board_hint=board_hint or os.environ.get("CEC_THERMAL_BOARD_HINT"),
+            transport_currents=currents if currents is not None else cfg_nc,
+            transport_endpoints=src_sink_override if src_sink_override is not None else cfg_ov)
     if not heat["mapping_ok"]:
         raise ValueError("thermal source/artifact mapping incomplete: %s" % heat["mapping_issues"])
     air = cec_thermal_contract.cooling_case(additional_h_W_m2K)
-    dielectric = board_dielectric_config(board_path, board_hint=board_hint)
-    profile_name = board_fab_profile(board_path, board_hint=board_hint)
-    board_path, geometry = _prepare_filled(board_path, return_provenance=True)
+    if prepared is None:
+        dielectric = board_dielectric_config(board_path, board_hint=board_hint)
+        profile_name = board_fab_profile(board_path, board_hint=board_hint)
+        board_path, geometry = _prepare_filled(board_path, return_provenance=True)
+        if preparation_store is not None:
+            from pathlib import Path
+            from cec_thermal_continuation import Yield
+            current_count = len(currents if currents is not None else
+                cfg_nc if cfg_nc is not None else default_currents(board_path))
+            finite_limit = 5*(3*current_count+60)+3
+            if finite_limit > 4096:
+                raise ValueError('finite_completed_thermal_preparation_plan_exceeds_4096')
+            progress = preparation_store.save(dict(inputs=preparation_inputs,
+                configuration=(cfg_nc, cfg_stack, cfg_ov, cfg_cool),
+                dielectric=dielectric, profile_name=profile_name, geometry=geometry,
+                finite_work_unit_limit=finite_limit,
+                source_declared_filled_native_utf8=np.frombuffer(Path(board_path).read_bytes(), dtype=np.uint8)),
+                dict(phase='source_declared_native_and_heat_prepared', finite_work_unit_limit=finite_limit,
+                    outer_iteration=0, next_net=0, requested_net_count=current_count,
+                    next_electrical_phase='graph_and_voltage', preparation_revision=1,
+                    numerical_revision=0), yield_after=False)
+            raise Yield(progress)
+    else:
+        import tempfile
+        dielectric, profile_name, geometry = prepared['dielectric'], prepared['profile_name'], prepared['geometry']
+        native = prepared['source_declared_filled_native_utf8']
+        if native.dtype != np.uint8 or native.ndim != 1 or native.nbytes > 32*1024**2:
+            raise ValueError('bounded_verified_source_native_preparation_required')
+        fd, board_path = tempfile.mkstemp(prefix='thermal_received_', suffix='.kicad_pcb')
+        with os.fdopen(fd, 'wb') as target:
+            target.write(native.tobytes())
+        _register_temp_analysis_path(board_path)
     if currents is None:
         currents = cfg_nc if cfg_nc is not None else default_currents(board_path)
     if stackup is None:
@@ -636,6 +678,8 @@ def _solve_thermal(board_path, currents=None, stackup=None, ambient=50.0,
         shunt_R_ohm=heat.get("shunt_resistance_ohm"),
         additional_h_W_m2K=air["additional_h_W_m2K"],
         backend=backend,
+        raster_topology_receipt=raster_topology_receipt,
+        continuation_dir=continuation_dir,
         gnd_inner_layers=(("In1.Cu", "In4.Cu") if profile_name else
                           ("In1.Cu", "In2.Cu")),
         **cool_kw)

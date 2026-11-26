@@ -307,7 +307,11 @@ def repair_backtracks(board, *, angle_deg=5.0, allow_locked_track_uuids=(),
                     # copper and belongs to an independently guarded reroute.
                     if v1[0] * v2[1] - v1[1] * v2[0] != 0:
                         continue
-                    if abs(n1 - n2) <= tolerance_nm:
+                    # The trim policy would create an unusably short residual
+                    # leg here. Whole covered retirement creates no leg at
+                    # all: exact collinearity/width containment still proves
+                    # its full union even when lengths differ by one nm.
+                    if overlap_policy == 'preserve_junctions' and abs(n1 - n2) <= tolerance_nm:
                         continue
                     short, long = (first, second) if n1 < n2 else (second, first)
                     short_t, _origin, short_far, _short_at_start = short

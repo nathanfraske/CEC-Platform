@@ -1,0 +1,153 @@
+{
+  "format": "cec-bus-profile-1",
+  "channels": {
+    "A": {
+      "target_ohm": 50,
+      "shift_ps": [
+        -35,
+        35
+      ],
+      "legs": [
+        {
+          "net": "A",
+          "source": "ADC.1",
+          "sink": "RX.1",
+          "source_ps": [
+            1,
+            1.2,
+            1.4
+          ],
+          "sink_ps": [
+            0,
+            0.2,
+            0.4
+          ]
+        }
+      ]
+    },
+    "B": {
+      "target_ohm": 50,
+      "shift_ps": [
+        -35,
+        35
+      ],
+      "legs": [
+        {
+          "net": "B",
+          "source": "ADC.2",
+          "sink": "RX.2",
+          "source_ps": [
+            1,
+            1.2,
+            1.4
+          ],
+          "sink_ps": [
+            0,
+            0.2,
+            0.4
+          ]
+        }
+      ]
+    },
+    "C": {
+      "target_ohm": 50,
+      "shift_ps": [
+        -35,
+        35
+      ],
+      "legs": [
+        {
+          "net": "C",
+          "source": "ADC.3",
+          "sink": "RX.3",
+          "source_ps": [
+            1,
+            1.2,
+            1.4
+          ],
+          "sink_ps": [
+            0,
+            0.2,
+            0.4
+          ]
+        }
+      ]
+    },
+    "D": {
+      "target_ohm": 50,
+      "shift_ps": [
+        -35,
+        35
+      ],
+      "legs": [
+        {
+          "net": "D",
+          "source": "ADC.4",
+          "sink": "RX.4",
+          "source_ps": [
+            1,
+            1.2,
+            1.4
+          ],
+          "sink_ps": [
+            0,
+            0.2,
+            0.4
+          ]
+        }
+      ]
+    },
+    "SAMPLE": {
+      "target_ohm": 50,
+      "shift_ps": [
+        0,
+        0
+      ],
+      "legs": [
+        {
+          "net": "SAMPLE",
+          "source": "ADC.5",
+          "sink": "RX.5",
+          "source_ps": [
+            1,
+            1.2,
+            1.4
+          ],
+          "sink_ps": [
+            0,
+            0.2,
+            0.4
+          ]
+        }
+      ]
+    }
+  },
+  "groups": [
+    {
+      "name": "sample-data",
+      "reference": "SAMPLE",
+      "window_ps": [
+        -2,
+        2
+      ],
+      "members": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    }
+  ],
+  "layer_depth_mm": {
+    "F.Cu": 0,
+    "In1.Cu": 0.2,
+    "In2.Cu": 1.1,
+    "B.Cu": 1.6
+  },
+  "barrel_ps_per_mm": 6,
+  "layer_sections": {
+    "F.Cu": "outer",
+    "B.Cu": "outer",
+    "*": "inner"
+  }
+}

@@ -7,6 +7,9 @@ analysis is not permission to mutate or advance a board.
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
+import time
 from collections.abc import Mapping
 
 
@@ -289,3 +292,41 @@ def admission_ok(result):
 def label(result):
     value = admission_ok(result)
     return "PASS" if value is True else "BLOCK" if value is False else "UNKNOWN"
+
+
+def stage_summary(data):
+    """Keep execution completion distinct from physical admission."""
+    result = data.get('result') or {}
+    execution = data.get('status')
+    admission = admission_ok(result) if execution == 'complete' else None
+    return {'execution_status': execution,
+            'status': ('blocked' if admission is False else execution),
+            'admission_ok': admission,
+            'reason': (result.get('reason') or result.get('stop_reason')
+                       or ('explicit_admission_gate_refused'
+                           if result.get('admission_gate') is False else None)
+                       or (data.get('failure_evidence') or {}).get('status')
+                       or (data.get('failure_evidence') or {}).get('reason')),
+            'error': data.get('error'),
+            'failure_evidence': data.get('failure_evidence')}
+
+def terminalize_state(path, *, process_status, exit_code):
+    """Reconcile a dead owned job's running stage without altering prior evidence."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    state = json.loads(path.read_text())
+    terminal = 'timed_out' if process_status=='budget_exhausted' else 'interrupted'
+    changed = False
+    for row in state.get('stages', {}).values():
+        if row.get('status') != 'running':
+            continue
+        row.update(status=terminal, terminal_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                   failure_evidence={'reason':process_status, 'exit_code':exit_code,
+                                     'authority':'campaign_observed_process_exit'})
+        changed = True
+    if changed:
+        temporary = path.with_suffix('.json.tmp')
+        temporary.write_text(json.dumps(state, indent=2, default=str) + '\n')
+        os.replace(temporary, path)
+    return state

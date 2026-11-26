@@ -8,6 +8,12 @@ import math
 import re
 
 
+# These manufacturer functions do not transport the declared rail load.
+# Their real pad/track copper remains in every native conduction model.
+NONTRANSPORT_ROLES = frozenset({'control', 'measurement', 'signal_input',
+    'signal_output', 'signal_io', 'reference', 'address', 'feedback'})
+
+
 # Espressif ESP32-C6-MINI-1 / MINI-1U v1.5, table3-1 and figure11-1.
 # GPIO peripheral selection is Source intent, not a manufacturer direction
 # or load rating. Only the exact selected MINI-1-N4 package is covered here.
@@ -89,6 +95,7 @@ CATALOG = (
 
 
 _PACKAGE_FOOTPRINTS = {
+    'TLV62569 DBV': r'(?:^|:)SOT-23-5(?:_|$)',
     'ESP32-C6-MINI-1': r'(?:^|:)ESP32-C6-MINI-1$',
     'TLV7011 DBV': r'(?:^|:)SOT-23-5(?:_|$)',
     'INA181 DBV': r'(?:^|:)SOT-23-6(?:_|$)',
@@ -167,7 +174,15 @@ def physical_pinmap(fp, model, *, board_hint=None, timeout_s=8.):
     """
     if type(timeout_s)not in(int,float)or not math.isfinite(timeout_s)or not 0<timeout_s<=10:
         raise ValueError('bounded_manufacturer_physical_pinmap_lease_required')
-    pads = list(fp.Pads())
+    import pcbnew
+    # Native WSON/DFN footprints may contain unnumbered paste apertures as
+    # PAD objects. They are not electrical lands or manufacturer pin aliases.
+    # Ignore ONLY unnetted, undrilled SMD apertures on one paste layer alone;
+    # unnumbered copper, numbered paste pads and other layers remain strict.
+    pads = [pad for pad in fp.Pads() if not (
+        not pad.GetNumber() and pad.GetNetCode() == 0
+        and pad.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and not pad.HasHole()
+        and set(pad.GetLayerSet().Seq()) in ({pcbnew.F_Paste}, {pcbnew.B_Paste}))]
     if (not model or model != footprint_contract(fp) or not 1 <= len(pads) <= 256
             or {p.GetNumber() for p in pads} != set(model['pins'])):
         raise ValueError('complete_manufacturer_physical_pinmap_required')
@@ -208,6 +223,30 @@ def physical_pinmap(fp, model, *, board_hint=None, timeout_s=8.):
                 or p.GetNetCode() <= 0 for p in items):
             raise ValueError('native_manufacturer_ground_partition_required')
     return by_pin
+
+
+def transport_terminals(pads, *, board_hint=None):
+    """Keep real power terminals; justify every omitted high-impedance land.
+
+    Unknown packages and pins stay conservative. A known model must match
+    the complete actual physical package before it may remove any terminal.
+    This supplies no current budget, internal PCB edge or load allocation.
+    """
+    result=[];excluded=[];models={}
+    for pad in pads:
+        fp=pad.GetParentFootprint();key=str(fp.m_Uuid.AsString())
+        if key not in models:
+            model=footprint_contract(fp)
+            if model:physical_pinmap(fp,model,board_hint=board_hint)
+            models[key]=model
+        model=models[key];role=model['pins'].get(str(pad.GetNumber()))if model else None
+        if role in NONTRANSPORT_ROLES:
+            excluded.append(dict(uuid=str(pad.m_Uuid.AsString()),footprint_uuid=key,
+                ref=str(fp.GetReference()),pad=str(pad.GetNumber()),net=str(pad.GetNetname()),
+                manufacturer_role=role,device_package=model['device_package'],source=model['source'],
+                complete_physical_pinmap_verified=True,numeric_branch_current_or_capacity_credited=False))
+        else:result.append(pad)
+    return result,sorted(excluded,key=lambda row:row['uuid'])
 
 
 def passive_steering_protector_contract(fp):

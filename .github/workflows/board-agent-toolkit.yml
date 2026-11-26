@@ -1,0 +1,35 @@
+name: Agent PCB toolkit
+on:
+  push:
+    paths: ['.agents/skills/**', '.codex/config.toml', '.mcp.json', 'src/**', 'scripts/cec*', 'tests/**', 'docs/examples/bus-timing/**', 'pyproject.toml', '.github/workflows/board-agent-toolkit.yml']
+  pull_request:
+    paths: ['.agents/skills/**', '.codex/config.toml', '.mcp.json', 'src/**', 'scripts/cec*', 'tests/**', 'docs/examples/bus-timing/**', 'pyproject.toml', '.github/workflows/board-agent-toolkit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise native edits, placement, via planning, precision routing and MCP
+        shell: bash
+        run: |
+          . ./versions.env
+          docker run --rm -u 0:0 -e HOME=/tmp -e DEBIAN_FRONTEND=noninteractive \
+            -e PYTHONDONTWRITEBYTECODE=1 -e OPENBLAS_NUM_THREADS=1 \
+            -v "$PWD:$PWD" -w "$PWD" --entrypoint bash "$KICAD_IMAGE" -ec '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends git nodejs python3-venv python3-pytest
+              python3 -m venv --system-site-packages .venv
+              .venv/bin/python -m pip install -e ".[board-tools]"
+              node scripts/cec-mcp-host.mjs board doctor
+              .venv/bin/python -m pytest -q --tb=short \
+                tests/test_board_agent_toolkit.py tests/test_bulk_*.py tests/dense_pack \
+                tests/test_bga_breakout.py tests/test_bus_geometry.py tests/test_bus_timing.py \
+                tests/test_hf_channel.py tests/test_lane_groups.py tests/test_timed_copper.py \
+                tests/test_via_{fill_guard,graph,planner,sites,trial_gate}.py
+            '

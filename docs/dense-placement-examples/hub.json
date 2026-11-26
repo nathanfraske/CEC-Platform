@@ -1,0 +1,257 @@
+{
+ "version": 1,
+ "scope": "Private placement prioritization; no new current rating or validated SI budget.",
+ "connections": [
+  {
+   "id": "xtal-negative",
+   "pads": [
+    "U1:53",
+    "Y_MCU40:3"
+   ],
+   "class": "crystal",
+   "reason": "Local oscillator and both load branches; screen for short same-face corridors",
+   "design_rule_class": "Default",
+   "layers": [
+    "B.Cu"
+   ],
+   "max_vias": 0,
+   "reference_net": "GND"
+  },
+  {
+   "id": "xtal-drive",
+   "pads": [
+    "U1:54",
+    "R_MCU_X:1"
+   ],
+   "class": "crystal",
+   "reason": "Local oscillator and both load branches; screen for short same-face corridors",
+   "design_rule_class": "Default",
+   "layers": [
+    "B.Cu"
+   ],
+   "max_vias": 0,
+   "reference_net": "GND"
+  },
+  {
+   "id": "xtal-series",
+   "pads": [
+    "R_MCU_X:2",
+    "Y_MCU40:1"
+   ],
+   "class": "crystal",
+   "reason": "Local oscillator and both load branches; screen for short same-face corridors",
+   "design_rule_class": "Default",
+   "layers": [
+    "B.Cu"
+   ],
+   "max_vias": 0,
+   "reference_net": "GND"
+  },
+  {
+   "id": "xtal-load-negative",
+   "pads": [
+    "Y_MCU40:3",
+    "C_MCU_X2:1"
+   ],
+   "class": "crystal",
+   "reason": "Local oscillator and both load branches; screen for short same-face corridors",
+   "design_rule_class": "Default",
+   "layers": [
+    "B.Cu"
+   ],
+   "max_vias": 0,
+   "reference_net": "GND"
+  },
+  {
+   "id": "xtal-load-positive",
+   "pads": [
+    "Y_MCU40:1",
+    "C_MCU_X1:1"
+   ],
+   "class": "crystal",
+   "reason": "Local oscillator and both load branches; screen for short same-face corridors",
+   "design_rule_class": "Default",
+   "layers": [
+    "B.Cu"
+   ],
+   "max_vias": 0,
+   "reference_net": "GND"
+  },
+  {
+   "id": "flash-clock-chip",
+   "pads": [
+    "U1:33",
+    "R_MCU_CLK:1"
+   ],
+   "class": "memory",
+   "reason": "Back-to-back flash with existing signal assignment; controlled transfer required",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "reference_net": "GND"
+  },
+  {
+   "id": "flash-clock-nor",
+   "pads": [
+    "R_MCU_CLK:2",
+    "U_MCU_FLASH:6"
+   ],
+   "class": "memory",
+   "reason": "Back-to-back flash with existing signal assignment; controlled transfer required",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "reference_net": "GND"
+  },
+  {
+   "id": "flash-chip-select",
+   "pads": [
+    "U1:32",
+    "U_MCU_FLASH:1"
+   ],
+   "class": "memory",
+   "reason": "Back-to-back flash with existing signal assignment; controlled transfer required",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "reference_net": "GND"
+  },
+  {
+   "id": "flash-io0",
+   "pads": [
+    "U1:35",
+    "U_MCU_FLASH:5"
+   ],
+   "class": "memory",
+   "reason": "Back-to-back flash with existing signal assignment; controlled transfer required",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "reference_net": "GND"
+  },
+  {
+   "id": "flash-io1",
+   "pads": [
+    "U1:34",
+    "U_MCU_FLASH:2"
+   ],
+   "class": "memory",
+   "reason": "Back-to-back flash with existing signal assignment; controlled transfer required",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "reference_net": "GND"
+  },
+  {
+   "id": "flash-io2",
+   "pads": [
+    "U1:31",
+    "U_MCU_FLASH:3"
+   ],
+   "class": "memory",
+   "reason": "Back-to-back flash with existing signal assignment; controlled transfer required",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "reference_net": "GND"
+  },
+  {
+   "id": "flash-io3",
+   "pads": [
+    "U1:30",
+    "U_MCU_FLASH:7"
+   ],
+   "class": "memory",
+   "reason": "Back-to-back flash with existing signal assignment; controlled transfer required",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "reference_net": "GND"
+  },
+  {
+   "id": "usb-pad-pos",
+   "pads": [
+    "U1:26",
+    "D6:6"
+   ],
+   "class": "differential",
+   "reason": "USB D pair; a single-lane witness is not pair/skew/impedance evidence",
+   "design_rule_class": "USB",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "mate_id": "usb-pad-neg",
+   "reference_net": "GND"
+  },
+  {
+   "id": "usb-pad-neg",
+   "pads": [
+    "U1:25",
+    "D6:4"
+   ],
+   "class": "differential",
+   "reason": "USB D pair; a single-lane witness is not pair/skew/impedance evidence",
+   "design_rule_class": "USB",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1,
+   "mate_id": "usb-pad-pos",
+   "reference_net": "GND"
+  },
+  {
+   "id": "usb-input-bypass",
+   "pads": [
+    "U11:6",
+    "C10:1"
+   ],
+   "class": "bypass",
+   "reason": "USB power-selection input bypass",
+   "design_rule_class": "Default",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 1
+  },
+  {
+   "id": "hub-5v-port-distribution",
+   "pads": [
+    "J6P:1",
+    "J6P:3"
+   ],
+   "class": "dc_distribution",
+   "reason": "DC distribution, detour allowed for exploration only; require current/IR/barrel and thermal checks",
+   "design_rule_class": "Power",
+   "layers": [
+    "F.Cu",
+    "B.Cu"
+   ],
+   "max_vias": 4
+  }
+ ]
+}

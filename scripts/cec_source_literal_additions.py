@@ -94,18 +94,26 @@ def _uuid(node):
 
 
 def _inventory(text):
-    spans,end=_root(text);result={};seen=set();stack=[text[a:b] for a,b in spans]
+    spans,end=_root(text);result={};seen=set();dimension_text_aliases=set()
+    stack=[(text[a:b],None,None) for a,b in spans]
     while stack:
-        node=stack.pop();uid=_uuid(node)
+        node,parent_kind,parent_uid=stack.pop();uid=_uuid(node)
         if kind(node)=='uuid':
             tokens=_atoms(node[1:-1])
             if len(tokens)!=2 or not tokens[1][0]:raise ValueError('exact_native_uuid_required')
             uid=tokens[1][0]
         if uid:
-            if uid in seen:raise ValueError('duplicate_native_uuid')
+            # KiCad measurement dimensions serialize their own text as a
+            # direct gr_text child with the SAME owner UUID. It is not a
+            # second board item or an extensible ownership exception. Only
+            # one such child may alias this exact dimension parent.
+            owner_text_alias=(kind(node)=='gr_text' and parent_kind=='dimension'
+                and uid==parent_uid and uid not in dimension_text_aliases)
+            if uid in seen and not owner_text_alias:raise ValueError('duplicate_native_uuid')
+            if owner_text_alias:dimension_text_aliases.add(uid)
             seen.add(uid)
             if len(seen)>100000:raise ValueError('native_uuid_bound')
-        stack.extend(node[a:b] for a,b in children(node) if kind(node[a:b])!='uuid')
+        stack.extend((node[a:b],kind(node),uid) for a,b in children(node) if kind(node[a:b])!='uuid')
     for a,b in spans:
         node=text[a:b];uid=_uuid(node)
         if uid:result[uid]=(a,b,node)

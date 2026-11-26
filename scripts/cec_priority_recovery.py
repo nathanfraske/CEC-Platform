@@ -198,7 +198,7 @@ def recover(cfg, source, out, *, waves=2, passes=8, timeout=300):
         report['reason'] = 'critical_route_budget_exhausted'
     report['source_unchanged']=hashlib.sha256(source.read_bytes()).hexdigest()==source_hash
     if not report['source_unchanged']:raise RuntimeError('source changed during recovery')
-    from cec_board_suite import signature_unchanged
+    from cec_source_provenance import signature_unchanged
     report['source_inputs_unchanged']=signature_unchanged(sources)
     report['engine_unchanged']=signature_unchanged(engine)
     if not report['source_inputs_unchanged'] or not report['engine_unchanged']:

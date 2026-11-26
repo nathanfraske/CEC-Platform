@@ -11,17 +11,31 @@
       ]
     },
     "cec-schematic": {
-      "command": "python",
+      "command": "node",
       "args": [
-        "scripts/cec_sch_mcp.py"
+        "scripts/cec-mcp-host.mjs",
+        "schematic"
       ]
     },
     "cec-layout": {
-      "command": "python3",
+      "command": "node",
       "args": [
-        "scripts/cec_agentic_workbench.py",
-        "--workspace",
-        ".cec/campaign"
+        "scripts/cec-mcp-host.mjs",
+        "layout"
+      ]
+    },
+    "cec-board": {
+      "command": "node",
+      "args": [
+        "scripts/cec-mcp-host.mjs",
+        "board"
+      ]
+    },
+    "cec-bulk": {
+      "command": "node",
+      "args": [
+        "scripts/cec-mcp-host.mjs",
+        "bulk"
       ]
     }
   }

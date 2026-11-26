@@ -213,6 +213,65 @@ def replace_fills(original, regenerated):
     return original[:insertion] + '\n'.join(fills) + original[insertion:]
 
 
+def replace_compiled_zone_cache(original, regenerated):
+    """Transplant compiler cache, retaining every authored source-zone byte.
+
+    Unlike legacy ``replace_fills``, this explicit operation copies both
+    filled_polygon/fill_segments and the derived optional fill yes/no atom.
+    Complete noncache native zone attributes, including ALL nested fill
+    parameters, must agree. It is a text operation, not proof that the caller
+    used the native compiler or permission to change protected material.
+    Independent saved canonical/process/geometry/current receiving remains
+    required. Neither arguments nor legacy publication semantics are mutated.
+    """
+    import cec_copper_echo as syntax
+    cache={'filled_polygon','fill_segments'}
+    lexer=re.compile(r';[^\n]*|"(?:[^"\\]|\\.)*"|\(|\)|[^\s();"]+')
+    def tokens(text):
+        return [m for m in lexer.finditer(text)if not m.group().startswith(';')]
+    def observe(text):
+        if type(text)is not str or len(text)>32*1024*1024:
+            raise ValueError('compiled_zone_cache_bounded_zone_text_required')
+        node=syntax._parse([m.group()for m in tokens(text)])
+        if not node or node[0]!='zone':
+            raise ValueError('compiled_zone_cache_actual_zone_required')
+        fills=[r for r in node[1:]if isinstance(r,list)and r and r[0]=='fill']
+        if len(fills)!=1:
+            raise ValueError('compiled_zone_cache_unique_fill_record_required')
+        fill=fills[0];flag=fill[1]if len(fill)>1 and not isinstance(fill[1],list)else None
+        if flag not in (None,'yes','no')or any(not isinstance(r,list)or not r
+                for r in fill[2 if flag else 1:]):
+            raise ValueError('compiled_zone_cache_invalid_fill_configuration')
+        static=[r for r in node if not(isinstance(r,list)and r and r[0]in cache)]
+        static=[['fill',*fill[2 if flag else 1:]]if r is fill else r for r in static]
+        spans=children(text)
+        fill_span=next((a,b)for a,b in spans if kind(text[a:b])=='fill')
+        return syntax._freeze(static),flag,spans,fill_span
+    before,old_flag,spans,(fa,fb)=observe(original)
+    after,new_flag,new_spans,_=observe(regenerated)
+    if before!=after:
+        raise ValueError('compiled_zone_cache_authored_zone_configuration_changed')
+    incoming=[regenerated[a:b]for a,b in new_spans if kind(regenerated[a:b])in cache]
+    outgoing=[(a,b)for a,b in spans if kind(original[a:b])in cache]
+    value='\n'.join(incoming);edits=[]
+    if outgoing:
+        edits.append((*outgoing[0],value))
+        edits.extend((a,b,'')for a,b in outgoing[1:])
+    elif incoming:
+        insertion=children(original,root_end=True)
+        edits.append((insertion,insertion,'\n'+value+'\n'))
+    if old_flag!=new_flag:
+        fill_tokens=tokens(original[fa:fb])
+        if old_flag is not None:
+            atom=fill_tokens[2]
+            edits.append((fa+atom.start(),fa+atom.end(),new_flag or ''))
+        elif new_flag is not None:
+            head=fill_tokens[1]
+            edits.append((fa+head.end(),fa+head.end(),' '+new_flag))
+    for a,b,value in sorted(edits,reverse=True):original=original[:a]+value+original[b:]
+    return original
+
+
 def assemble(source_text, imported_text, retired=(), ground_text=None, ground_ids=()):
     old = inventory(source_text)
     new = inventory(imported_text)

@@ -12,7 +12,6 @@ import hashlib
 import math
 from pathlib import Path
 import time
-import tempfile
 import pcbnew
 
 _ACTIVE = ContextVar('cec_native_frozen_zone_access', default=None)
@@ -20,11 +19,15 @@ _ACTIVE = ContextVar('cec_native_frozen_zone_access', default=None)
 
 def _zone_row(zone):
     layers=tuple(int(l) for l in zone.GetLayerSet().CuStack())
+    # Frozen means ALL native settings, including priority, thermals, hatch,
+    # pad connection policy and future native fields, not just these shapes.
+    # The item writer is read-only and does not reload/normalize board nets.
+    writer=pcbnew.PCB_IO_KICAD_SEXPR();writer.Format(zone)
     return (str(zone.m_Uuid.AsString()),str(zone.GetNetname()),zone.GetNetCode(),
         bool(zone.GetIsRuleArea()),layers,int(zone.GetLocalClearance()),
         bool(zone.IsFilled()),zone.Outline().Format(),
         tuple((l,bool(zone.HasFilledPolysForLayer(l)),zone.GetFilledPolysList(l).Format())
-              for l in layers))
+              for l in layers),writer.GetStringOutput(True))
 
 
 def _zones(board):
@@ -101,7 +104,7 @@ def frozen(board,source,*,timeout_s=10.,max_zones=32,zone_uuids=None,
             raise ValueError('frozen_zones_differ_from_saved_source')
         import cec_additive_route_receiving as additive
         import cec_copper_echo as syntax
-        import cec_field_coupling as field
+        import cec_native_construction_frame as construction
         parent_zones={str(z.m_Uuid.AsString()):z for z in parent.Zones()}
         allowed=set()
         for z in board.Zones():
@@ -112,17 +115,20 @@ def frozen(board,source,*,timeout_s=10.,max_zones=32,zone_uuids=None,
                 allowed.add(uid)
             elif rows[uid]!=parent_rows[uid]:
                 raise ValueError('frozen_zones_differ_from_saved_source')
-        with tempfile.TemporaryDirectory(prefix='cec-source-ground-fill-match-') as work:
-            snapshot=Path(work)/'read-only.kicad_pcb'
-            field._save_field_snapshot(board,snapshot)
-            _,current_nodes=additive._nodes(snapshot);_,source_nodes=additive._nodes(source)
-            for uid in rows:
-                if time.monotonic()>=deadline:raise ValueError('frozen_native_zone_search_deadline')
-                def authored(node):
-                    return syntax._freeze([q for q in node if not (uid in allowed
-                        and isinstance(q,list) and q and q[0] in ('filled_polygon','fill_segments'))])
-                if authored(current_nodes[uid])!=authored(source_nodes[uid]):
-                    raise ValueError('frozen_zones_differ_from_saved_source')
+        # This is an early, live search query, not saved-board receiving.
+        # Reloading an unfinished frame can infer a floating barrel's net
+        # from stale Ground fill elsewhere. Read the COMPLETE native zone
+        # definitions directly instead. No zone authorship is omitted and
+        # no saved-child identity/net tolerance is introduced.
+        _,current_nodes=construction.nodes(board,deadline)
+        _,source_nodes=additive._nodes(source)
+        for uid in rows:
+            if time.monotonic()>=deadline:raise ValueError('frozen_native_zone_search_deadline')
+            def authored(node):
+                return syntax._freeze([q for q in node if not (uid in allowed
+                    and isinstance(q,list) and q and q[0] in ('filled_polygon','fill_segments'))])
+            if authored(current_nodes[uid])!=authored(source_nodes[uid]):
+                raise ValueError('frozen_zones_differ_from_saved_source')
         refilled=sorted(uid for uid in allowed if rows[uid]!=parent_rows[uid])
     elif rows!=parent_rows:
         raise ValueError('frozen_zones_differ_from_saved_source')

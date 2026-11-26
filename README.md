@@ -16,11 +16,12 @@ tooling that checks them.
 
 ## PCB engineering entry points
 
-Layout work now starts with the [frontier-directed workbench](docs/agent-directed-pcb-pipeline.md),
-implemented in `src/cec_pipeline/` and exposed through one direct/MCP API.
-The model authors connected placement, route and power-copper transactions;
-independent native validators gate them. Legacy search engines are optional
-backends, not the default decision loop.
+Start with the [agent PCB toolkit](docs/pcb-agent-toolkit.md). Its task skills and
+typed MCP/CLI tools cover native board editing, private whole-board reroutes,
+schematic checks, bus timing, impedance, power and fabrication outputs. For
+registered CEC designs the [connected layout workbench](docs/agent-directed-pcb-pipeline.md)
+and [durable bulk receiver](docs/agentic-bulk-edits.md) also expose product-specific
+electrical and manufacturing checks.
 
 The nine [pinned review controls](checkpoints/README.md) include portable PCB,
 rule, actual footprint-library and native-report evidence. Review closure is

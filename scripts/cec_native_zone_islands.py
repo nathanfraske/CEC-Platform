@@ -62,6 +62,14 @@ def decompose(board, zone, *, deadline):
     result=[];seen={}
     for face in faces:
         literal=zone.GetFilledPolysList(face)
+        # A positively saved filled face can legitimately contain no copper
+        # after island removal/refill. It contributes NO proxy/connection;
+        # its authored outline is not material. The strict filled/cache
+        # checks above still refuse unfilled or missing/unknown face data.
+        if literal.OutlineCount()==0:
+            if time.monotonic()>=deadline:
+                raise ValueError('native_zone_island_deadline')
+            continue
         polygons=fill.snapshot(literal,deadline,max_polygons=256)
         for polygon in polygons:
             if time.monotonic() >= deadline:

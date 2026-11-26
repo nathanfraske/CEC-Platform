@@ -147,6 +147,10 @@ def compile_selected(board, selected, *, timeout_s=10., initialize_selected=Fals
     if not zones:return dict(stable=True,compiled_zone_count=0,initialized_selected=False,
         native_copper_received=False,release_authority=False)
     authored=_authored_nets(board,tick)
+    # Edits invalidate the native connectivity cache. A first fill must see
+    # the same completed terminal graph as a saved/reloaded replay, rather
+    # than the graph inherited from before the region reconstruction.
+    board.BuildConnectivity();_check_authored_nets(board,authored,tick)
     if initialize_selected:
         tick();batch=pcbnew.ZONES()
         for zone in zones:batch.append(zone)

@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+For board work, follow [AGENTS.md](AGENTS.md) and the [agent PCB toolkit](docs/pcb-agent-toolkit.md). The MCP registrations and direct CLI share their tool schemas.
+
 Operating guidance for Claude Code working in the CEC platform repository.
 
 ## WSL-ephemeral state policy (owner directive, 2026-06-12)

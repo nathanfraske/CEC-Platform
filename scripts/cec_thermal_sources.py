@@ -342,10 +342,14 @@ LDO_SPECS = {
     },
     "TLV75533": {
         "citation": "TI TLV755P datasheet, lib/datasheets/TLV755P.pdf: 25uA typical "
-                    "ground current, 500mA output rating, and 238mV maximum dropout "
+                    "ground current at IOUT=0mA; SBVS320D table 5.5 gives 40uA maximum "
+                    "only at IOUT=0mA over -40C..125C, not a loaded-input bound. "
+                    "500mA output rating, and 238mV maximum dropout "
                     "for the 3.3V DBV option at 500mA over -40C to 125C.",
         "iq_typ_A": 25e-6,
-        "iq_max_A": 40e-6,
+        "iq_max_A": None,
+        "iq_no_load_max_A": 40e-6,
+        "iq_no_load_max_conditions": "IOUT=0mA; TJ=-40C..125C; TI SBVS320D table 5.5",
         "vout_V": 3.3,
     },
 }
@@ -538,6 +542,13 @@ POWER_MUX_SPECS = {
         # max 100 mOhm, -40..125C, VINx >=5V, IOUT=-200mA.
         # Not a package-temperature qualification nor a bound below 5V.
         "r_on_max_125C_ohm": 0.100,
+        "max_125C_conditions": {
+            "selected_input_V": [5.0, 22.0],
+            "junction_C": [-40.0, 125.0],
+            "priority_above_reference": True,
+            "table_test_output_A": -0.200,
+            "source": "https://www.ti.com/lit/ds/symlink/tps2121.pdf#page=7",
+        },
         "iq_max_A": 400e-6, "standby_max_A": 25e-6,
     },
 }
@@ -604,6 +615,52 @@ class HeatSource:
     xy_mm: tuple = None
     unverified: bool = False
     note: str = ""
+    model_conditions: dict = field(default_factory=dict)
+
+
+def mux_loss_conditions(part, observations=None):
+    """Expose table-condition coverage, never certify caller observations.
+
+    A global nominal rail voltage is not a lower bound at every selected mux
+    input, especially in a cascade. Explicit local voltage/temperature bounds
+    and priority state are caller data requiring independent physical receiving.
+    Missing conditions leave sensitivity calculations available, not qualified.
+    """
+    from copy import deepcopy
+    required = POWER_MUX_SPECS[part]['max_125C_conditions']
+    observations = {} if observations is None else observations
+    if type(observations) is not dict or not set(observations) <= {
+            'selected_input_V','junction_C','priority_above_reference'}:
+        raise ValueError('explicit_mux_local_model_conditions_required')
+    missing, outside = [], []
+    for key in ('selected_input_V','junction_C'):
+        if key not in observations:
+            missing.append(key)
+            continue
+        bounds = observations[key]
+        if (type(bounds) not in (list,tuple) or len(bounds) != 2
+                or any(type(v) not in (float,int) or not math.isfinite(v) for v in bounds)
+                or bounds[0] > bounds[1]
+                or key == 'selected_input_V' and bounds[0] <= 0
+                or key == 'junction_C' and bounds[0] <= -273.15):
+            raise ValueError('finite_ordered_mux_local_condition_bounds_required:'+key)
+        lo,hi = required[key]
+        if bounds[0] < lo or bounds[1] > hi:
+            outside.append(key)
+    key = 'priority_above_reference'
+    if key not in observations:
+        missing.append(key)
+    elif type(observations[key]) is not bool:
+        raise ValueError('explicit_boolean_mux_priority_condition_required')
+    elif observations[key] != required[key]:
+        outside.append(key)
+    return dict(model='datasheet_max_125C',required=deepcopy(required),
+        observed=deepcopy(observations),missing=missing,outside_characterized_conditions=outside,
+        status=('outside_characterized_conditions' if outside else
+                'unestablished' if missing else 'caller_conditions_within_table'),
+        global_nominal_rail_is_not_local_voltage_evidence=True,
+        caller_observations_independently_received=False,
+        package_current_thermal_or_release_qualified=False)
 
 
 def _ldo_power(comp, part, cfg):
@@ -620,7 +677,11 @@ def _ldo_power(comp, part, cfg):
     p = (vin - vout) * i_load + vin * iq
     basis = "(Vin-Vout)*I_load + Vin*Iq = (%.2f-%.2f)*%.4fA + %.2f*%.2eA" % (
         vin, vout, i_load, vin, iq)
-    return HeatSource(comp.ref, "ldo", part, round(p, 6), basis, spec["citation"])
+    note="Typical-Iq heat estimate for screening, not a guaranteed worst-case loaded-current bound."
+    if spec.get('iq_max_A') is None and i_load>0:
+        note+=" No manufacturer maximum ground-current bound at this load is established; no-load maxima cannot qualify it."
+    return HeatSource(comp.ref, "ldo", part, round(p, 6), basis, spec["citation"],
+                      unverified=True,note=note)
 
 
 def _buck_power(comp, part, cfg):
@@ -723,17 +784,26 @@ def _protection_diode_power(comp, part, cfg):
 def _power_mux_power(comp, part, cfg):
     spec = POWER_MUX_SPECS[part]
     i_through = cfg.get("i_through_%s_A" % comp.ref, cfg.get("i_5vsb_trunk_A", 1.0))
-    if not math.isfinite(float(i_through)) or float(i_through)<0:
+    if type(i_through) not in (int,float) or not math.isfinite(i_through) or i_through<0:
         raise ValueError('invalid power mux current: '+comp.ref)
     if cfg.get('mux_resistance_corner')=='datasheet_max_125C':
         resistance=spec['r_on_max_125C_ohm']
-        v=float(cfg.get('vcc_5vsb_V'))
+        v=cfg.get('vcc_5vsb_V')
+        if type(v) not in (int,float) or not math.isfinite(v) or v <= 0:
+            raise ValueError('positive_finite_mux_auxiliary_model_voltage_required')
+        local=cfg.get('mux_operating_conditions',{})
+        if type(local) is not dict:
+            raise ValueError('explicit_mux_local_condition_map_required')
+        conditions=mux_loss_conditions(part,local.get(comp.ref))
         p=i_through*i_through*resistance+v*(spec['iq_max_A']+spec['standby_max_A'])
+        if not math.isfinite(p):
+            raise ValueError('finite_mux_loss_required')
         return HeatSource(comp.ref,'power_mux',part,round(p,6),
             'I^2*Ron + both-input quiescent bound: %.3f A, %.3f ohm, %.3f V; %s'%(
                 i_through,resistance,v,cfg.get('mux_transport_basis_'+comp.ref,'explicit current envelope')),
             'TI TPS2121 SLVSEA3F p7: 100mOhm maximum at -40..125C, VINx>=5V, IOUT=-200mA; IQ<=400uA, standby<=25uA',
-            unverified=True,note='Transport envelope bound, not measured package loss. Ron table does not guarantee the below-5V corner or junction temperature.')
+            unverified=True,note='Transport-envelope sensitivity, not measured package loss. Ron table does not guarantee the below-5V corner or junction temperature. Local condition status: '+conditions['status'],
+            model_conditions=conditions)
     p = i_through * i_through * spec["r_on_typ_ohm"]
     basis = "I^2*Ron = %.2fA^2 * %.4f ohm (I_through is a design-basis trunk-current estimate)" % (
         i_through, spec["r_on_typ_ohm"])

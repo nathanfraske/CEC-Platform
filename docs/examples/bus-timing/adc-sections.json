@@ -1,0 +1,16 @@
+{
+  "rows": [
+    {
+      "section": "outer",
+      "target_ohm": 50,
+      "ps_per_mm": 6,
+      "width_mm": 0.2
+    },
+    {
+      "section": "inner",
+      "target_ohm": 50,
+      "ps_per_mm": 7,
+      "width_mm": 0.2
+    }
+  ]
+}

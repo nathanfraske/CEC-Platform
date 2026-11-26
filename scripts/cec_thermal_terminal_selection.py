@@ -2,9 +2,32 @@
 
 References/net/layers remain explicit. A pad UUID is never a current rating,
 an ideal barrel, or authority to distribute current across connector pins.
-Omitting the selector preserves the established complete reference bank.
+Reference banks exclude manufacturer-verified control/measurement lands;
+unknown package functions remain conservative. Actual pad copper is retained.
 """
 import time
+import os
+
+
+def transport_pads(pads):
+    """Resolve only banks which actually contain a known nonload function.
+
+    A plain power/connector bank needs no new Source classification. Every
+    exclusion still requires the shared complete manufacturer/package proof.
+    """
+    import cec_device_power_roles as roles
+    groups={}
+    for pad in pads:
+        fp=pad.GetParentFootprint()
+        groups.setdefault(str(fp.m_Uuid.AsString()),(fp,[]))[1].append(pad)
+    kept=[];excluded=[]
+    for fp,bank in groups.values():
+        model=roles.footprint_contract(fp)
+        if model and any(model['pins'].get(str(p.GetNumber()))in roles.NONTRANSPORT_ROLES for p in bank):
+            accepted,omitted=roles.transport_terminals(bank,board_hint=os.environ.get('CEC_THERMAL_BOARD_HINT'))
+            kept.extend(accepted);excluded.extend(omitted)
+        else:kept.extend(bank)
+    return kept,excluded
 
 
 def pads(board, net, refs, layer_names_by_id, *, allowed_layers=None,
@@ -43,6 +66,11 @@ def pads(board, net, refs, layer_names_by_id, *, allowed_layers=None,
             if not layers:continue
             rows.append(dict(uuid=uid,ref=ref,pad=str(pad.GetNumber()),layers=layers,native=pad))
             if len(rows)>max_pads:raise ValueError('thermal_terminal_pad_inventory_bound')
+    kept,excluded=transport_pads([row['native']for row in rows])
+    kept_ids={str(p.m_Uuid.AsString())for p in kept}
+    if selected is not None and selected&{row['uuid']for row in excluded}:
+        raise ValueError('thermal_terminal_explicit_scope_contains_nontransport_pin')
+    rows=[row for row in rows if row['uuid']in kept_ids]
     if (not rows or wanted-{row['ref'] for row in rows}
             or selected is not None and selected!={row['uuid'] for row in rows}):
         raise ValueError('thermal_terminal_selected_native_pad_unresolved')

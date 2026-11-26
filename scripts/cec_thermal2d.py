@@ -60,7 +60,9 @@ APPROXIMATIONS / LIMITS (be honest)
 - Convection/radiation are resolved nonlinearly per cell but with a uniform
   C_nat / eps_rad (no local air-flow model). Lower C_nat models enclosed/still
   air. The linear fallback (h_eff) reproduces the legacy behavior.
-- Via plating thickness defaults to IPC class-2 25um; pass t_plating_um to vary.
+- Via plating thickness defaults to an unqualified 25um numerical reference;
+  pass a source-bound minimum for rating work. The default is not a fabrication
+  guarantee or a minimum inferred from a published average.
 - Source/sink current injection is at pad centroids; connector pin bulk-contact
   constriction inside the pin is not modeled.
 
@@ -260,13 +262,17 @@ class Grid:
 
 def _rasterize_polys(polys, grid: Grid):
     """Boolean (ny,nx) mask of cells whose center is inside any polygon (mm)."""
-    from shapely.geometry import MultiPolygon
+    from shapely.ops import unary_union
     from shapely.vectorized import contains
     mask = np.zeros((grid.ny, grid.nx), dtype=bool)
     if not polys:
         return mask
     XX, YY = np.meshgrid(grid.xc, grid.yc)
-    mp = MultiPolygon([p for p in polys if not p.is_empty]) if len(polys) > 1 else polys[0]
+    # Independent filled regions are positive copper, not alternating rings.
+    # MultiPolygon(overlapping_polygons) is invalid and GEOS contains can
+    # silently classify nested/overlapping positive copper as an empty hole.
+    # Union first; preserve holes encoded within each individual polygon.
+    mp = unary_union([p for p in polys if not p.is_empty])
     try:
         inside = contains(mp, XX, YY)
     except Exception:
@@ -380,10 +386,14 @@ def _collect_vertical_links(verts, present_layers, z_centers, t_plating_m):
 
 
 # ============================ electrical solve =============================
+ELECTRICAL_FIELD_CHECKPOINT_MIN_N = 30000
+
+
 def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, I,
                           grid: Grid, oz_by_layer, z_centers, t_plating_m,
                           backend="auto", width_frac=None, pad_cells_by_ref=None,
-                          link_R_scale=None):
+                          link_R_scale=None, graph_checkpoint=None,
+                          source_currents_A=None, sink_currents_A=None):
     """Solve current distribution for ONE net.
     layer_masks: dict phys_layer_id -> bool mask (ny,nx) of this net's copper.
     vertical_at_cell: dict cell_id -> list of vertical-connector dicts at that cell.
@@ -395,7 +405,7 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
         A cell omitted / >=1 behaves as a full plane cell. The face conductance
         between two cells uses min(frac_a, frac_b) (series neck).
     pad_cells_by_ref: optional dict ref -> list[(phys_layer, cell_id)]; cells of one
-        pad are tied together by a near-short *within each copper layer* so a
+        pad share an exact degree of freedom *within each copper layer* so a
         multi-cell pad face is one equipotential contact patch.  Different layers
         remain connected only by modeled plated barrels/vias.
     link_R_scale: optional callable (cell_a_id, cell_b_id, layer)->float multiplier on
@@ -404,6 +414,8 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
     Each link is (a, b, R, lid_or_None) -- lid is the layer for in-plane sheet
     links (used for K + Joule layer assignment); None marks a barrel link.
     """
+    if type(I) not in (int, float) or not math.isfinite(I) or I <= 0:
+        raise ValueError('thermal_positive_finite_terminal_current_required')
     layers = sorted(layer_masks.keys())
     std_for_phys = STD_CU_LAYERS
     width_frac = width_frac or {}
@@ -432,12 +444,25 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
     if N == 0:
         return None
 
+    from cec_thermal_contacts import contact_dofs, metadata, reduce_rhs
+    node_to_dof = contact_dofs(nodes, node_of, pad_cells_by_ref)
+    contact_model = metadata(node_to_dof)
+    D = contact_model['contact_dof_count']
+
     rows, cols, vals = [], [], []
-    diag = np.zeros(N)
+    diag = np.zeros(D)
     links = []
+    pad_tie_links = []
     rscale = link_R_scale if link_R_scale is not None else (lambda a, b, l: 1.0)
 
     def add(a, b, G):
+        # Assemble P.T @ L @ P directly. Internal contact-face links have
+        # exactly zero voltage, so omit them from the matrix (not from the
+        # physical link ledger). This avoids subtracting huge near-shorts or
+        # allocating a physical matrix plus two sparse projection products.
+        a, b = int(node_to_dof[a]), int(node_to_dof[b])
+        if a == b:
+            return
         rows.append(a); cols.append(b); vals.append(-G)
         rows.append(b); cols.append(a); vals.append(-G)
         diag[a] += G; diag[b] += G
@@ -465,25 +490,6 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
                 R = R0 / max(fr, 1e-3) * rscale(ca, cb, lid)
                 add(a, b, 1.0 / R); links.append((a, b, R, lid))
 
-    # Pad equipotential: tie a multi-cell pad's own cells with a near-short on the
-    # SAME physical copper layer so injection spreads across the contact patch.
-    # Never short layers together here: PTH/via barrels below are the only legal
-    # vertical conductor, and bypassing them makes high-current PTH solves optimistic.
-    if pad_cells_by_ref:
-        for ref, cl in pad_cells_by_ref.items():
-            by_layer = {}
-            for p, c in cl:
-                if (p, c) in node_of:
-                    by_layer.setdefault(p, []).append(c)
-            for p, cells in by_layer.items():
-                if len(cells) < 2:
-                    continue
-                base = node_of[(p, cells[0])]
-                for c in cells[1:]:
-                    nb = node_of[(p, c)]
-                    Gbig = 1e6
-                    add(base, nb, Gbig)    # no heat: ideal metal contact face
-
     # vertical via / PTH barrel links -- ONLY at real connectors, between
     # adjacent same-net copper layers.
     present_std = {std_for_phys[lid] for lid in layers}
@@ -509,8 +515,9 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
                 add(a, b, 1.0 / R)
                 links.append((a, b, R, None))           # barrel: no layer
 
-    L = sp.csr_matrix((vals + list(diag), (rows + list(range(N)), cols + list(range(N)))),
-                      shape=(N, N))
+    L = sp.csr_matrix((vals + list(diag), (rows + list(range(D)), cols + list(range(D)))),
+                      shape=(D, D))
+    L.eliminate_zeros()
 
     # Several physical pads may rasterize to the same cell. Duplicate advanced
     # numpy indices do not accumulate; deduplicate before normalizing current.
@@ -522,41 +529,123 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
             len({k for k in sink_cells if k in node_of}) != len(set(sink_cells)) or
             set(src_nodes) & set(sink_nodes)):
         return None  # missing or unresolved coincident injection contacts
+    src_dofs = sorted({int(node_to_dof[s]) for s in src_nodes})
+    sink_dofs = sorted({int(node_to_dof[s]) for s in sink_nodes})
+    if set(src_dofs) & set(sink_dofs):
+        return None  # contradictory electrodes on the same exact contact
 
     from scipy.sparse.csgraph import connected_components
     _, comp = connected_components(L, directed=False)
-    valid = set(comp[src_nodes]) & set(comp[sink_nodes])
-    if not valid:
+    valid = set(comp[src_dofs]) & set(comp[sink_dofs])
+    if len(valid) != 1:
         return None
     keep = np.isin(comp, list(valid))
-    if not np.all(keep[src_nodes]) or not np.all(keep[sink_nodes]):
+    if not np.all(keep[src_dofs]) or not np.all(keep[sink_dofs]):
         return None  # never silently assign a disconnected terminal's current elsewhere
-    src_nodes = [s for s in src_nodes if keep[s]]
-    sink_nodes = [s for s in sink_nodes if keep[s]]
-    if not src_nodes or not sink_nodes:
-        return None
 
-    b = np.zeros(N)
-    b[src_nodes] += I / len(src_nodes)
-    b[sink_nodes] -= I / len(sink_nodes)
+    physical_rhs = np.zeros(N)
+    for cells, weighted, sign in ((src_cells, source_currents_A, 1.),
+                                  (sink_cells, sink_currents_A, -1.)):
+        if weighted is None:
+            selected = sorted({node_of[k] for k in cells})
+            physical_rhs[selected] += sign * I / len(selected)
+        else:
+            if (set(weighted) != set(cells) or any(type(a) not in (int, float)
+                    or not math.isfinite(a) or a <= 0 for a in weighted.values())
+                    or not math.isclose(sum(weighted.values()), I, rel_tol=1e-9, abs_tol=1e-9)):
+                raise ValueError('exact_conserved_weighted_terminal_currents_required')
+            for cell, amps in weighted.items():
+                physical_rhs[node_of[cell]] += sign * amps
 
-    ref = sink_nodes[0]
+    b = physical_rhs if D == N else reduce_rhs(physical_rhs, node_to_dof, D)
+    ref = sink_dofs[0]
     free = keep.copy(); free[ref] = False
     Lr = L[free][:, free].tocsc()
     br = b[free]
+    if graph_checkpoint is not None and N >= ELECTRICAL_FIELD_CHECKPOINT_MIN_N:
+        from cec_thermal_electrical_fields import pack_solution
+        graph = pack_solution(dict(V=np.empty(0), nodes=nodes, links=links,
+            pad_tie_links=pad_tie_links, accounting={}, **contact_model))
+        graph.update(matrix_data=L.data, matrix_indices=L.indices, matrix_indptr=L.indptr,
+            rhs=b, physical_rhs=physical_rhs, free=free, keep=keep, requested_A=float(I),
+            source_nodes=len(src_nodes), sink_nodes=len(sink_nodes))
+        graph_checkpoint(graph)
     Vf = _spd_solve(Lr, br, backend)
-    V = np.zeros(N)
-    V[free] = Vf
-    V[ref] = 0.0
-    residual = L @ V - b
+    dof_voltage = np.zeros(D)
+    dof_voltage[free] = Vf
+    V = dof_voltage[node_to_dof]
+    residual = L @ dof_voltage - b
     accounting = dict(requested_A=float(I), source_nodes=len(src_nodes),
-        sink_nodes=len(sink_nodes), represented_source_A=float(b[b > 0].sum()),
-        represented_sink_A=float(-b[b < 0].sum()), omitted_terminal_nodes=0,
-        signed_balance_A=float(b.sum()), terminal_work_W=float(b @ V),
+        sink_nodes=len(sink_nodes), represented_source_A=float(physical_rhs[physical_rhs > 0].sum()),
+        represented_sink_A=float(-physical_rhs[physical_rhs < 0].sum()), omitted_terminal_nodes=0,
+        signed_balance_A=float(physical_rhs.sum()), terminal_work_W=float(physical_rhs @ V),
+        physical_node_count=N, contact_dof_count=D, exact_contact_constraints=N-D,
+        kirchhoff_residual_basis='exact_contact_supernodes',
         kirchhoff_relative_residual=float(np.linalg.norm(residual[keep]) /
             max(float(np.linalg.norm(b[keep])), 1e-30)))
-    return dict(V=V, links=links, nodes=nodes, node_of=node_of, sheetR=sheetR,
-                accounting=accounting)
+    result = dict(V=V, links=links, pad_tie_links=pad_tie_links,
+        nodes=nodes, node_of=node_of, sheetR=sheetR, accounting=accounting, **contact_model)
+    from cec_thermal_electrical_fields import direct_power_accounting
+    accounting.update(direct_power_accounting(result))
+    return result
+
+
+def _solve_prepared_electrical_graph(graph, backend):
+    """Resume the exact reduced system, expanding back to physical nodes."""
+    from cec_thermal_electrical_fields import validate_pad_tie_ledger, power_accounting
+    from cec_thermal_contacts import MODEL_KEYS, validate_contact_model, reduce_rhs
+    validate_pad_tie_ledger(graph)
+    mapping, d = validate_contact_model(graph)
+    n = len(graph['nodes'])
+    required = ('matrix_data', 'matrix_indices', 'matrix_indptr', 'free', 'keep', 'rhs', 'physical_rhs')
+    if any(key not in graph or not isinstance(graph[key], np.ndarray) for key in required):
+        raise ValueError('thermal_prepared_electrical_graph_denominator_invalid')
+    free, keep, b, physical_rhs = (graph[key] for key in ('free', 'keep', 'rhs', 'physical_rhs'))
+    data, indices, indptr = (graph[key] for key in ('matrix_data', 'matrix_indices', 'matrix_indptr'))
+    if (free.dtype != np.bool_ or keep.dtype != np.bool_ or free.shape != (d,)
+            or keep.shape != (d,) or b.shape != (d,) or physical_rhs.shape != (n,)
+            or b.dtype.kind != 'f' or physical_rhs.dtype.kind != 'f'
+            or not np.isfinite(b).all() or not np.isfinite(physical_rhs).all()
+            or np.count_nonzero(keep & ~free) != 1 or np.any(free & ~keep)
+            or data.ndim != 1 or data.dtype.kind != 'f' or not np.isfinite(data).all()
+            or indices.dtype.kind not in 'iu' or indices.shape != data.shape
+            or indptr.dtype.kind not in 'iu' or indptr.shape != (d+1,)
+            or indptr[0] != 0 or indptr[-1] != len(data) or np.any(indptr[1:] < indptr[:-1])
+            or np.any(indices < 0) or np.any(indices >= d)
+            or not np.array_equal(b, reduce_rhs(physical_rhs, mapping, d))
+            or np.any(~keep[mapping[physical_rhs != 0]])):
+        raise ValueError('thermal_prepared_electrical_graph_denominator_invalid')
+    # Refuse contradictory source/sink electrodes after condensation rather
+    # than silently cancelling signed physical terminal currents.
+    if (not np.isclose(b[b > 0].sum(), physical_rhs[physical_rhs > 0].sum(), rtol=1e-12, atol=0.)
+            or not np.isclose(-b[b < 0].sum(), -physical_rhs[physical_rhs < 0].sum(), rtol=1e-12, atol=0.)):
+        raise ValueError('thermal_prepared_electrical_graph_denominator_invalid')
+    requested = graph.get('requested_A')
+    if (type(requested) not in (int, float) or not math.isfinite(requested) or requested <= 0
+            or not math.isclose(float(physical_rhs[physical_rhs > 0].sum()), requested, rel_tol=1e-9, abs_tol=0.)
+            or not math.isclose(float(-physical_rhs[physical_rhs < 0].sum()), requested, rel_tol=1e-9, abs_tol=0.)
+            or type(graph.get('source_nodes')) is not int or type(graph.get('sink_nodes')) is not int
+            or graph['source_nodes'] != np.count_nonzero(physical_rhs > 0)
+            or graph['sink_nodes'] != np.count_nonzero(physical_rhs < 0)):
+        raise ValueError('thermal_prepared_electrical_graph_denominator_invalid')
+    L = sp.csr_matrix((data, indices, indptr), shape=(d, d))
+    dof_voltage = np.zeros(d)
+    dof_voltage[free] = _spd_solve(L[free][:, free].tocsc(), b[free], backend)
+    V = dof_voltage[mapping]
+    residual = L @ dof_voltage - b
+    result = {key: graph[key] for key in ('nodes', 'endpoints', 'resistance', 'layer',
+        'pad_tie_ledger_version', 'pad_tie_endpoints', 'pad_tie_resistance', *MODEL_KEYS)}
+    result.update(V=V, accounting=dict(requested_A=graph['requested_A'],
+        source_nodes=graph['source_nodes'], sink_nodes=graph['sink_nodes'],
+        represented_source_A=float(physical_rhs[physical_rhs > 0].sum()),
+        represented_sink_A=float(-physical_rhs[physical_rhs < 0].sum()),
+        omitted_terminal_nodes=0, signed_balance_A=float(physical_rhs.sum()), terminal_work_W=float(physical_rhs @ V),
+        physical_node_count=n, contact_dof_count=d, exact_contact_constraints=n-d,
+        kirchhoff_residual_basis='exact_contact_supernodes',
+        kirchhoff_relative_residual=float(np.linalg.norm(residual[keep]) /
+            max(float(np.linalg.norm(b[keep])), 1e-30))))
+    result['accounting'].update(power_accounting(result))
+    return result
 
 
 def _resid_ok(Aspmat, rhs, x, tol=1e-6):
@@ -947,7 +1036,8 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
                    backend="auto", max_picard=60, tol=1e-3, verbose=False,
                    mount_cells=None, g_mount_W_per_K=0.0, t_chassis=None,
                    extra_sink_cells=None, g_extra_W_per_K=0.0,
-                   board_mask=None, additional_h_W_m2K=0.0):
+                   board_mask=None, additional_h_W_m2K=0.0,
+                   continuation=None, initial_iteration=None):
     """Steady screened-Poisson with NONLINEAR vertical loss:
         -div(klat grad T) + q_loss(T) = Qareal
     Linear face: kface dT.  Vertical loss per cell (area A):
@@ -1021,10 +1111,18 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
     Msolve = L_lat.tocsc()
     L_diag = np.asarray(Msolve.diagonal()).ravel()
     T = np.full(N, Ta + 1.0)
+    start_iteration = 0
+    if initial_iteration is not None:
+        T = np.asarray(initial_iteration['T'], dtype=float).reshape(-1)
+        start_iteration = initial_iteration['next_iteration']
+        if (T.shape != (N,) or not np.all(np.isfinite(T)) or type(start_iteration) is not int
+                or not 0 <= start_iteration < max_picard):
+            raise ValueError('thermal_picard_continuation_state_invalid')
     amg_precond = None
     amg_on = (nonlinear and os.environ.get("CEC_THERMAL_AMG", "1") != "0"
               and N >= int(os.environ.get("CEC_THERMAL_AMG_MIN_N", "30000")))
-    for it in range(max_picard if nonlinear else 1):
+    for it in range(start_iteration, max_picard if nonlinear else 1):
+        iteration_started = time.monotonic()
         g = g_of_T(T)
         diag_loss = g * A
         Msolve.setdiag(L_diag + diag_loss + g_sink)
@@ -1063,6 +1161,9 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
             print(f"    picard it{it}: max_T={T.max():.2f} d={delta:.4f}")
         if not nonlinear or delta < tol:
             break
+        if continuation is not None and it+1 < max_picard:
+            continuation(dict(T=T.reshape(ny, nx), next_iteration=it+1), float(delta),
+                         time.monotonic()-iteration_started)
     else:
         raise RuntimeError(
             f"thermal_picard_iteration_exhausted:iterations={max_picard}:"
@@ -1212,6 +1313,78 @@ def _enabled_std_layers(board, grid_layer_for_phys):
     return {lid: std for lid, std in grid_layer_for_phys.items() if lid in enabled}
 
 
+def _barrel_cell_fractions(grid: Grid, x_mm, y_mm, drill_mm):
+    """Exact circular-wall arc fraction in each declared grid cell.
+
+    Partition the real drill circumference at grid/bounding-box crossings.
+    Each open angular interval lies in one cell (or outside the declared
+    domain), so its angular measure is the corresponding conductance fraction
+    of a uniform cylindrical wall. Lost arcs remain lost: neither clipping nor
+    later missing copper permits renormalization. No drill void is made copper,
+    and no annular landing/spreading contact is supplied by this mapper.
+    """
+    values = (x_mm, y_mm, drill_mm, grid.grid_mm,
+              grid.xmin, grid.ymin, grid.xmax, grid.ymax)
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError("barrel and grid dimensions must be finite")
+    if (drill_mm <= 0 or grid.grid_mm <= 0 or grid.nx <= 0 or grid.ny <= 0
+            or grid.xmax <= grid.xmin or grid.ymax <= grid.ymin):
+        raise ValueError("barrel and grid dimensions must be positive")
+    radius = drill_mm / 2.0
+    if radius == 0 or not all(math.isfinite(v) for v in
+            (x_mm - radius, x_mm + radius, y_mm - radius, y_mm + radius)):
+        raise ValueError("barrel extent must be representable")
+    _deadline_check()
+    tau = 2.0 * math.pi
+    angles = {0.0, tau}
+
+    def boundaries(origin, end, count, center):
+        # Include a non-grid-aligned declared edge; ceil-padding is not part of
+        # the declared physical domain. Only intersected grid lines are needed.
+        # Clip in physical coordinates before converting to integer indices;
+        # wholly off-grid or extremely large circles need no unbounded walk.
+        lower = max(origin, center - radius)
+        upper = min(origin + count * grid.grid_mm, center + radius)
+        yield origin
+        yield end
+        if lower > upper:
+            return
+        lo = max(0, int(math.ceil((lower - origin) / grid.grid_mm)))
+        hi = min(count, int(math.floor((upper - origin) / grid.grid_mm)))
+        for k in range(lo, hi + 1):
+            if k % 256 == 0:
+                _deadline_check()
+            yield origin + k * grid.grid_mm
+
+    for edge in boundaries(grid.xmin, grid.xmax, grid.nx, x_mm):
+        ratio = (edge - x_mm) / radius
+        if -1.0 < ratio < 1.0:
+            angle = math.acos(ratio)
+            angles.update((angle, tau - angle))
+    for edge in boundaries(grid.ymin, grid.ymax, grid.ny, y_mm):
+        ratio = (edge - y_mm) / radius
+        if -1.0 < ratio < 1.0:
+            angle = math.asin(ratio)
+            angles.update((angle % tau, (math.pi - angle) % tau))
+
+    arcs = {}
+    ordered = sorted(angles)
+    for index, (a, b) in enumerate(zip(ordered, ordered[1:])):
+        if index % 256 == 0:
+            _deadline_check()
+        angle = (a + b) / 2.0
+        x = x_mm + radius * math.cos(angle)
+        y = y_mm + radius * math.sin(angle)
+        # Grid.cell_of_xy uses int truncation and ceil-sized allocations; an
+        # explicit physical-domain check prevents west/south and padded aliases.
+        if not (grid.xmin <= x < grid.xmax and grid.ymin <= y < grid.ymax):
+            continue
+        cell = grid.cell_of_xy(x, y)
+        if cell is not None:
+            arcs.setdefault(grid.idx(*cell), []).append((b - a) / tau)
+    return {cell: math.fsum(parts) for cell, parts in sorted(arcs.items())}
+
+
 def _collect_vertical_connectors(board, grid: Grid, grid_layer_for_phys):
     """Read REAL vias + PTH pads. Returns:
        vertical_by_net: dict net -> dict cell_id -> list[{drill_mm, span:[std...]}]
@@ -1224,43 +1397,15 @@ def _collect_vertical_connectors(board, grid: Grid, grid_layer_for_phys):
     # physical z-order of enabled std layers (for via spans)
     by_net = {}
 
-    def barrel_cells(x_mm, y_mm, drill_mm):
-        """Grid cells sampling the plated drill circumference, not its void.
-
-        A barrel's conductance is a cylindrical wall.  Collapsing it onto the
-        drill centroid creates an artificial one-cell neck in the connected
-        copper planes.  Angular sampling followed by de-duplication preserves
-        its spatial circumference at any mesh while the per-cell fractions
-        below preserve the exact analytical total conductance.
-        """
-        radius = max(drill_mm / 2.0, grid.grid_mm / 2.0)
-        circumference = 2.0 * math.pi * radius
-        samples = max(8, int(math.ceil(circumference / grid.grid_mm * 2.0)))
-        cells = set()
-        for i in range(samples):
-            angle = 2.0 * math.pi * i / samples
-            cxy = grid.cell_of_xy(x_mm + radius * math.cos(angle),
-                                  y_mm + radius * math.sin(angle))
-            if cxy is not None:
-                cells.add(grid.idx(*cxy))
-        if not cells:
-            cxy = grid.cell_of_xy(x_mm, y_mm)
-            if cxy is not None:
-                cells.add(grid.idx(*cxy))
-        return sorted(cells)
-
     def add(net, x_mm, y_mm, drill_mm, span_std):
         if drill_mm <= 0 or len(span_std) < 2:
             return
-        cells = barrel_cells(x_mm, y_mm, drill_mm)
-        if not cells:
-            return
-        fraction = 1.0 / len(cells)
-        for c in cells:
+        for c, fraction in _barrel_cell_fractions(grid, x_mm, y_mm, drill_mm).items():
             by_net.setdefault(net, {}).setdefault(c, []).append(
                 {"drill_mm": drill_mm, "span": span_std,
                  "conductance_fraction": fraction,
-                 "barrel_center_mm": (x_mm, y_mm)})
+                 "barrel_center_mm": (x_mm, y_mm),
+                 "conductance_model": "cylindrical_wall_exact_cell_arc:v1"})
 
     # --- vias ---
     for t in board.GetTracks():
@@ -1543,7 +1688,8 @@ def _contact_heat(board, grid: Grid, r_contact_mohm, net_currents):
     return out, total
 
 
-def _pad_cells(board, grid: Grid, grid_layer_for_phys, area=True, nets=None):
+def _pad_cells(board, grid: Grid, grid_layer_for_phys, area=True, nets=None,
+               transport_nets=None):
     """dict net -> dict ref+padname -> list[(std_layer, cell_global_id)] for pads.
 
     area=True (default): rasterize each pad's REAL footprint (effective polygon /
@@ -1551,9 +1697,17 @@ def _pad_cells(board, grid: Grid, grid_layer_for_phys, area=True, nets=None):
     over the actual contact patch, killing the centroid point-source singularity
     (maxJ at a connector pad was ~8x the physical value). Each pad gets its own key
     'REF::padname::idx' so the equipotential-tie can short a pad's own cells.
-    area=False: legacy centroid-only (one cell)."""
+    area=False: legacy centroid-only (one cell). ``nets`` scopes material;
+    ``transport_nets`` separately scopes endpoint-role proofs. Inactive copper
+    remains in __pads__ without classifying unrelated device signal banks."""
     from shapely.geometry import Polygon
+    from cec_thermal_terminal_selection import transport_pads
     enabled_std = _enabled_std_layers(board, grid_layer_for_phys)
+    candidates=[p for fp in board.GetFootprints()for p in fp.Pads()
+                if p.GetNetname()and(nets is None or p.GetNetname()in nets)]
+    transport,_=transport_pads([p for p in candidates
+                              if transport_nets is None or p.GetNetname()in transport_nets])
+    transport_ids={str(p.m_Uuid.AsString())for p in transport}
     out = {}
     for fp in board.GetFootprints():
         ref = fp.GetReference()
@@ -1581,9 +1735,10 @@ def _pad_cells(board, grid: Grid, grid_layer_for_phys, area=True, nets=None):
             key = f"{ref}::{pidx}"
             pidx += 1
             out.setdefault(net, {}).setdefault(ref, [])
-            for std in stds:
-                for c in cells:
-                    out[net][ref].append((std, c))
+            if str(p.m_Uuid.AsString())in transport_ids:
+                for std in stds:
+                    for c in cells:
+                        out[net][ref].append((std, c))
             # remember per-pad cell grouping for the equipotential tie
             out.setdefault(net, {}).setdefault("__pads__", {})[key] = [
                 (std, c) for std in stds for c in cells]
@@ -1813,7 +1968,8 @@ def _stream_copper_rasters(board, grid, grid_layer_for_phys, stackup_oz,
             else:
                 inactive_packed.setdefault(net, {})[std] = np.packbits(merged_m)
 
-    pad_map = _pad_cells(board, grid, grid_layer_for_phys, area=area_injection)
+    pad_map = _pad_cells(board, grid, grid_layer_for_phys, area=area_injection,
+                         transport_nets=active)
     peak_inactive_layers = 0
     for net, refs in pad_map.items():
         _deadline_check()
@@ -1931,13 +2087,17 @@ def solve_board_thermal(board_path,
                         g_chassis_W_per_K=0.0,
                         board_mask_enable=False,
                         time_budget_s=None,
-                        raster_topology_limits=None):
+                        raster_topology_limits=None,
+                        raster_topology_receipt=None,
+                        continuation_dir=None):
     """2.5D electro-thermal solve on a real board.
 
     stackup_oz:   dict std-layer -> oz-equivalent copper thickness (default
         F/B=1, In1/In2=0.5). Six-layer profiles include In3/In4.
     net_currents: dict net -> total current [A].
-    t_plating_um: via/PTH barrel plating thickness [um] (IPC class-2 ~25).
+    t_plating_um: via/PTH barrel plating thickness [um]. The 25um default is an
+        unqualified numerical reference, not a factory minimum. Rating work
+        requires an independently source-bound minimum and process acceptance.
     dielectric_mm: optional dict (std_a,std_b)->core thickness mm for via segment
         lengths (defaults to the EPS stackup).
     nonlinear:    True -> nonlinear convection (C_nat*dT^0.25) + radiation, Picard
@@ -1952,7 +2112,9 @@ def solve_board_thermal(board_path,
         effective-width sheet conductance -> grid-independent R/Joule). Default True.
     area_injection:  inject each terminal's current over its REAL pad footprint
         cells (kills the centroid maxJ point singularity). Default True.
-    ideal_pad_faces: tie cells within a pad face with a numerical near-short.
+    ideal_pad_faces: exactly constrain cells within each same-layer pad face
+        to one potential. This selected ideal-contact model does not qualify
+        actual pad/joint resistance and never bypasses vertical barrels.
         Default False because the pad copper sheet is already rasterized and its
         finite spreading resistance is physical; the ideal tie can also make
         large high-current pad systems ill-conditioned. Kept only for controlled
@@ -2008,12 +2170,19 @@ def solve_board_thermal(board_path,
     net_currents, src_sink_override, current_binding = resolve_current_bindings(
         board, net_currents, src_sink_override)
 
-    from cec_thermal_raster_topology import select_grid
-    topology = select_grid(board, sys.modules[__name__], currents=net_currents,
-        overrides=src_sink_override, stackup=stackup_oz, grid_mm=grid_mm,
-        include_traces=include_traces, area_injection=area_injection,
-        ideal_pad_faces=ideal_pad_faces, deadline=_SOLVE_DEADLINE,
-        limits=raster_topology_limits)
+    from cec_thermal_raster_topology import select_grid, receive_receipt
+    topology_parameters = dict(currents=net_currents, overrides=src_sink_override,
+        stackup=stackup_oz, grid_mm=grid_mm, include_traces=include_traces,
+        area_injection=area_injection, ideal_pad_faces=ideal_pad_faces)
+    if raster_topology_receipt is None:
+        topology = select_grid(board, sys.modules[__name__], currents=net_currents,
+            overrides=src_sink_override, stackup=stackup_oz, grid_mm=grid_mm,
+            include_traces=include_traces, area_injection=area_injection,
+            ideal_pad_faces=ideal_pad_faces, deadline=_SOLVE_DEADLINE,
+            limits=raster_topology_limits)
+    else:
+        topology = receive_receipt(board, raster_topology_receipt,
+                                   parameters=topology_parameters, deadline=_SOLVE_DEADLINE)
     if (topology['complete'] and topology['selected_pitch_mm'] != grid_mm
             and (np.ndim(additional_h_W_m2K) != 0 or
                  (t_chassis is not None and np.ndim(t_chassis) != 0))):
@@ -2038,16 +2207,53 @@ def solve_board_thermal(board_path,
     grid_layer_for_phys = dict(STD_CU_LAYERS)
     xmin, ymin, xmax, ymax = _board_geometry(board)
     grid = Grid(xmin, ymin, xmax, ymax, grid_mm)
+    continuation = None
+    if continuation_dir is not None:
+        import cec_force_current as force
+        import cec_thermal_continuation as checkpoints
+        from cec_thermal_raster_topology import _native_epoch
+        def scalar_or_array_identity(value):
+            if value is None or np.ndim(value) == 0:
+                return value if value is None else float(value)
+            arr = np.ascontiguousarray(value)
+            import hashlib
+            return dict(dtype=arr.dtype.str, shape=list(arr.shape),
+                        sha256=hashlib.sha256(arr.tobytes()).hexdigest())
+        identity = dict(schema=1, native_board_sha256=_native_epoch(board), observer_scripts=force._code_identity(),
+            thermal_parameters=dict(stackup=stackup_oz, currents=net_currents, ambient=ambient, h_eff=h_eff,
+                grid_mm=grid_mm, gnd_inner_layers=list(gnd_inner_layers), inner_3v3_layer=inner_3v3_layer,
+                endpoints=src_sink_override, via_R=via_R, t_plating_um=t_plating_um, dielectric=dielectric_mm,
+                nonlinear=nonlinear, c_nat=c_nat, eps_rad=eps_rad, backend=backend, include_traces=include_traces,
+                area_injection=area_injection, ideal_pad_faces=ideal_pad_faces, rho_T=rho_T,
+                shunt_R_ohm=shunt_R_ohm, r_contact_mohm=r_contact_mohm, component_power=component_power,
+                additional_h=scalar_or_array_identity(additional_h_W_m2K), mount=g_mount_W_per_K,
+                chassis_temperature=scalar_or_array_identity(t_chassis), chassis_refs=chassis_refs,
+                chassis_conductance=g_chassis_W_per_K, board_mask_enable=board_mask_enable),
+            finite_iteration_limits=dict(outer=5 if rho_T else 1, inner=60, inner_tol_C=.001,
+                                         outer_delta_C=.3))
+        continuation = checkpoints.Store(continuation_dir, identity)
+    numeric_inputs = None
+    inputs_store = None
+    inputs_fresh = False
+    if continuation is not None:
+        inputs_store = checkpoints.Store(continuation.directory / 'numeric-inputs',
+            dict(purpose='immutable_exact_derived_numerical_inputs', solver_identity=identity))
+        numeric_inputs = inputs_store.state
     component_injection = {}
     selected_terminal_cache = {}
-    fixed_component_cells = _component_heat_cells(
-        board, grid, component_power, evidence=component_injection)
+    if numeric_inputs is None:
+        fixed_component_cells = _component_heat_cells(
+            board, grid, component_power, evidence=component_injection)
+    else:
+        fixed_component_cells = numeric_inputs['fixed_component_cells']
+        component_injection = numeric_inputs['component_injection']
 
     std_to_phys = {v: k for k, v in grid_layer_for_phys.items()}
     try:
-        rasters = _stream_copper_rasters(board, grid, grid_layer_for_phys,
-            stackup_oz, {n for n, amps in net_currents.items() if amps > 0},
-            include_traces=include_traces, area_injection=area_injection)
+        rasters = (numeric_inputs['rasters'] if numeric_inputs is not None else
+            _stream_copper_rasters(board, grid, grid_layer_for_phys,
+                stackup_oz, {n for n, amps in net_currents.items() if amps > 0},
+                include_traces=include_traces, area_injection=area_injection))
     except TimeBudgetExceeded:
         reason = 'copper_raster_deadline'
         requested = {n: i for n, i in net_currents.items() if i > 0}
@@ -2065,7 +2271,14 @@ def solve_board_thermal(board_path,
     net_pad_mask = rasters['net_pad_mask']
     pad_map = rasters['pad_map']
     copper_any, klat = rasters['copper_any'], rasters['klat']
-    vertical_by_net = _collect_vertical_connectors(board, grid, grid_layer_for_phys)
+    vertical_by_net = (numeric_inputs['vertical_by_net'] if numeric_inputs is not None else
+                       _collect_vertical_connectors(board, grid, grid_layer_for_phys))
+    if inputs_store is not None and numeric_inputs is None:
+        inputs_store.save(dict(rasters=rasters, vertical_by_net=vertical_by_net,
+            fixed_component_cells=fixed_component_cells, component_injection=component_injection),
+            dict(phase='immutable_numerical_inputs_prepared'), yield_after=False)
+        continuation._storage_bound()
+        inputs_fresh = True
     # high-Z INA sense-INPUT pad copper (carries ~0 current): used to strip mis-routed
     # Kelvin sense-tap copper from each net's current graph (shared id with cec_score).
     n_vias = sum(1 for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T)
@@ -2121,7 +2334,63 @@ def solve_board_thermal(board_path,
     _budget_hit = False
     _budget_phase = None
     _thermal_iterations_completed = 0
-    for outer in range(n_outer):
+    electrical_accounting, net_copper_joule_W = {}, {}
+    saved = continuation.state if continuation is not None else None
+    start_outer = 0
+    if saved is not None:
+        start_outer = saved['outer']
+        if (type(start_outer) is not int or not 0 <= start_outer <= n_outer
+                or saved['net_order'] != list(net_currents)
+                or saved['T'].shape != T.shape):
+            raise ValueError('thermal_coupled_continuation_denominator_or_shape_changed')
+        T, prev_maxT = saved['T'], saved['prev_maxT']
+        _thermal_iterations_completed = saved['thermal_iterations_completed']
+        if saved['phase'] == 'final':
+            Q, copper_joule_Q = saved['Q'], saved['copper_joule_Q']
+            per_net_maxK, per_net_maxJ = saved['per_net_maxK'], saved['per_net_maxJ']
+            net_layer_current_density = saved['net_layer_current_density']
+            current_bottlenecks = saved['current_bottlenecks']
+            electrical_accounting, net_copper_joule_W = saved['electrical_accounting'], saved['net_copper_joule_W']
+            total_joule, component_W = saved['total_joule'], saved['component_W']
+            net_currents_resolved = saved['net_currents_resolved']
+            net_drop_reasons, nets_absent = saved['net_drop_reasons'], saved['nets_absent']
+
+    def checkpoint(phase, outer_index, next_net, inner=None, *, batch_next_cost_s=None,
+                   electrical_inner=None):
+        if continuation is None:
+            return
+        # The public result retains only the globally ranked 512 records.
+        # An item below a prefix's top 512 cannot enter the eventual global
+        # top 512. Preserve the exact same rank and stable encounter ordering
+        # while keeping intermediate metadata bounded on plane-sized nets.
+        def rank(row):
+            J, share = row.get('J_A_per_mm2') or 0., row.get('current_share') or 0.
+            return (J * max(share, .01), row.get('joule_W', 0.), J)
+        kept_bottlenecks = sorted(current_bottlenecks, key=rank, reverse=True)[:512]
+        state = dict(phase=phase, outer=outer_index, next_net=next_net, thermal_inner=inner,
+            electrical_inner=electrical_inner,
+            net_order=list(net_currents), T=T, prev_maxT=prev_maxT,
+            thermal_iterations_completed=_thermal_iterations_completed,
+            Q=copper_joule_Q if phase == 'temperature' else Q, copper_joule_Q=copper_joule_Q,
+            per_net_maxK=per_net_maxK, per_net_maxJ=per_net_maxJ,
+            net_layer_current_density=net_layer_current_density, current_bottlenecks=kept_bottlenecks,
+            electrical_accounting=electrical_accounting, net_copper_joule_W=net_copper_joule_W,
+            total_joule=total_joule, component_W=component_W, net_currents_resolved=net_currents_resolved,
+            net_drop_reasons=net_drop_reasons, nets_absent=nets_absent)
+        saved_at = time.monotonic()
+        progress = continuation.save(state, dict(phase=phase, outer_iteration=outer_index,
+            next_net=next_net, requested_net_count=sum(i > 0 for i in net_currents.values()),
+            next_thermal_picard_iteration=inner['next_iteration'] if inner else 0,
+            finite_work_unit_limit=n_outer*(3*len(net_currents)+60)+2,
+            next_electrical_phase=electrical_inner['stage'] if electrical_inner else 'graph_and_voltage',
+            immutable_numerical_input_cache_ready=inputs_store is not None,
+            temperature_iterations_completed=_thermal_iterations_completed), yield_after=False)
+        reserve = (max(1.25, 2*(batch_next_cost_s + time.monotonic()-saved_at)+.2)
+                   if batch_next_cost_s is not None else math.inf)
+        if (_SOLVE_DEADLINE is None or _SOLVE_DEADLINE-time.monotonic() <= reserve):
+            raise checkpoints.Yield(progress)
+
+    for outer in range(start_outer, n_outer):
         if outer > 0 and _budget_hit:
             # budget latched last pass: further Picard passes would re-run the
             # (empty-after-bail) net loop and WIPE the partial per-net results
@@ -2145,7 +2414,32 @@ def solve_board_thermal(board_path,
         electrical_accounting = {}
         net_copper_joule_W = {}
         total_joule = 0.0
-        for net, I in net_currents.items():
+        resume_next = 0
+        resume_inner = None
+        if saved is not None and saved['outer'] == outer and saved['phase'] in ('electrical', 'temperature'):
+            resume_next = saved['next_net']
+            resume_inner = saved['thermal_inner']
+            if type(resume_next) is not int or not 0 <= resume_next <= len(net_currents):
+                raise ValueError('thermal_coupled_continuation_prefix_invalid')
+            Q = saved['Q']
+            per_net_maxK, per_net_maxJ = saved['per_net_maxK'], saved['per_net_maxJ']
+            net_layer_current_density = saved['net_layer_current_density']
+            current_bottlenecks = saved['current_bottlenecks']
+            electrical_accounting, net_copper_joule_W = saved['electrical_accounting'], saved['net_copper_joule_W']
+            total_joule = saved['total_joule']
+            net_currents_resolved = saved['net_currents_resolved']
+            net_drop_reasons, nets_absent = saved['net_drop_reasons'], saved['nets_absent']
+            wanted_prefix = {net for net, amps in list(net_currents.items())[:resume_next] if amps > 0}
+            if set(per_net_maxK) != wanted_prefix or set(electrical_accounting) != wanted_prefix:
+                raise ValueError('thermal_coupled_continuation_complete_net_prefix_required')
+        if inputs_fresh:
+            # Own finite preprocessing leaf. The next process receives these
+            # exact source/code/parameter-bound numeric arrays, not native
+            # handles or an unverified mutable geometry cache.
+            checkpoint('temperature' if resume_inner else 'electrical', outer, resume_next, resume_inner)
+        for net_index, (net, I) in enumerate(net_currents.items()):
+            if net_index < resume_next:
+                continue
             # WALL-CLOCK BUDGET (2026-07-23, the dashboard-analyzer pathology:
             # per-net CG at fine grid spun ~2.5 cores for 2-4.5h per archive
             # board -- faulthandler-traced to spla.cg inside this loop). When a
@@ -2212,13 +2506,31 @@ def solve_board_thermal(board_path,
                 src = [(std_to_phys[s], c) for (s, c) in src_raw]
                 sink = [(std_to_phys[s], c) for (s, c) in sink_raw]
 
+            weighted_terminals = {}
+            if isinstance((src_sink_override or {}).get(net), dict):
+                from cec_thermal_weighted_boundaries import branch_cells
+                for side in ('src', 'sink'):
+                    branches = src_sink_override[net].get(side + '_branches_A')
+                    if branches is not None:
+                        def select_branch(row):
+                            if 'pad_uuids' in row:
+                                selected = _terminal_cells_for_pad_uuids(board, grid, grid_layer_for_phys,
+                                    net, row['refs'], row['pad_uuids'], row.get('layers'),
+                                    area=area_injection, deadline=_SOLVE_DEADLINE)
+                            else:
+                                selected = _terminal_cells_for_refs(pad_map, net, row['refs'], row.get('layers'))
+                            return [(std_to_phys[s], c) for s, c in selected]
+                        weighted_terminals[side] = branch_cells(branches, select_branch, I)
+                if 'src' in weighted_terminals: src = list(weighted_terminals['src'])
+                if 'sink' in weighted_terminals: sink = list(weighted_terminals['sink'])
+
             def valid(t):
                 phys, c = t
                 iy, ix = divmod(c, grid.nx)
                 return phys in masks and masks[phys][iy, ix]
             explicit_pads=(isinstance((src_sink_override or {}).get(net),dict) and any(
                 key in src_sink_override[net] for key in ('source_pad_uuids','sink_pad_uuids')))
-            if explicit_pads and any(not valid(t) for t in src+sink):
+            if (explicit_pads or weighted_terminals) and any(not valid(t) for t in src+sink):
                 net_drop_reasons[net]='explicit_native_terminal_cells_missing_from_copper'
                 continue
             src = [t for t in src if valid(t)]
@@ -2249,12 +2561,27 @@ def solve_board_thermal(board_path,
             # mixed trace/pour collectors and actual dangerous necks alike.
             # Kelvin isolation is checked separately on unchanged native CAD.
 
+            electrical_inner = (saved.get('electrical_inner') if saved is not None
+                and saved['outer'] == outer and saved['next_net'] == net_index else None)
+            if electrical_inner is not None and (electrical_inner['net'] != net
+                    or electrical_inner['current_A'] != I):
+                raise ValueError('thermal_completed_electrical_solution_denominator_changed')
+            if electrical_inner is not None and electrical_inner['stage'] == 'voltage':
+                solution = _solve_prepared_electrical_graph(electrical_inner['graph'], backend)
+                electrical_inner = dict(net=net, current_A=I, stage='physical_field_reduction', solution=solution)
+                checkpoint('electrical', outer, net_index, electrical_inner=electrical_inner)
+            def graph_checkpoint(graph):
+                checkpoint('electrical', outer, net_index, electrical_inner=dict(
+                    net=net, current_A=I, stage='voltage', graph=graph))
             try:
-                sol = _solve_net_electrical(
+                sol = None if electrical_inner is not None else _solve_net_electrical(
                     masks, vat, src, sink, I, grid, oz_by_layer,
                     z_centers, t_plating_m, backend=backend,
                     width_frac=wfrac_by_layer, pad_cells_by_ref=pcells,
-                    link_R_scale=rscale)
+                    link_R_scale=rscale,
+                    source_currents_A=weighted_terminals.get('src'),
+                    sink_currents_A=weighted_terminals.get('sink'),
+                    graph_checkpoint=graph_checkpoint if continuation is not None else None)
             except TimeBudgetExceeded:
                 _left2 = [n for n, i2 in net_currents.items()
                           if i2 > 0 and n not in per_net_maxK
@@ -2268,16 +2595,27 @@ def solve_board_thermal(board_path,
                 _budget_hit = True
                 _budget_phase = "electrical"
                 break
-            if via_R is not None:            # back-compat overlap stitch (deprecated)
+            if via_R is not None and electrical_inner is None:  # deprecated overlap stitch
                 sol = _augment_overlap_stitch(sol, masks, grid, via_R, I, src, sink,
                                               oz_by_layer, backend)
-            if sol is None:
+            if sol is None and electrical_inner is None:
                 net_drop_reasons[net] = ("src/sink on disconnected copper islands "
                                          "(open circuit -- no current injected)")
                 continue
-            q, maxK, maxJ, tW = _joule_from_solution(
-                sol, grid, width_frac=wfrac_by_layer, oz_by_layer=oz_by_layer)
-            accounting = dict(sol.get('accounting') or {})
+            if (continuation is not None and electrical_inner is None
+                    and len(sol['nodes']) >= ELECTRICAL_FIELD_CHECKPOINT_MIN_N):
+                from cec_thermal_electrical_fields import pack_solution
+                electrical_inner = dict(net=net, current_A=I, stage='physical_field_reduction', solution=pack_solution(sol))
+                checkpoint('electrical', outer, net_index, electrical_inner=electrical_inner)
+            if electrical_inner is not None:
+                from cec_thermal_electrical_fields import reduce_solution
+                q, maxK, maxJ, tW, jmaps, jrecords = reduce_solution(
+                    electrical_inner['solution'], grid, wfrac_by_layer, oz_by_layer, I, net)
+                accounting = dict(electrical_inner['solution']['accounting'])
+            else:
+                q, maxK, maxJ, tW = _joule_from_solution(
+                    sol, grid, width_frac=wfrac_by_layer, oz_by_layer=oz_by_layer)
+                accounting = dict(sol.get('accounting') or {})
             terminal_W = accounting.get('terminal_work_W', math.nan)
             residual_W = abs(tW - terminal_W)
             energy_ok = (math.isfinite(terminal_W) and
@@ -2289,9 +2627,10 @@ def solve_board_thermal(board_path,
             if not energy_ok:
                 net_drop_reasons[net] = 'electrical current/energy conservation unproved'
                 continue
-            jmaps, jrecords = _current_field_from_solution(
-                sol, grid, width_frac=wfrac_by_layer, oz_by_layer=oz_by_layer,
-                total_current_A=I, net=net)
+            if electrical_inner is None:
+                jmaps, jrecords = _current_field_from_solution(
+                    sol, grid, width_frac=wfrac_by_layer, oz_by_layer=oz_by_layer,
+                    total_current_A=I, net=net)
             total_joule += tW
             net_copper_joule_W[net] = float(tW)
             per_net_maxK[net] = maxK
@@ -2302,6 +2641,7 @@ def solve_board_thermal(board_path,
             net_drop_reasons.pop(net, None)         # geometry is outer-invariant; keep exact
             for lid, qg in q.items():
                 Q += qg
+            checkpoint('electrical', outer, net_index+1)
 
         # Keep copper-only loss separate from lumped contact/component heat.
         # The previous renderer showed only their combined temperature field,
@@ -2336,7 +2676,11 @@ def solve_board_thermal(board_path,
                                g_mount_W_per_K=g_mount_W_per_K, t_chassis=t_chassis,
                                extra_sink_cells=chassis_cells,
                                g_extra_W_per_K=g_chassis_W_per_K,
-                               additional_h_W_m2K=additional_h_W_m2K)
+                               additional_h_W_m2K=additional_h_W_m2K,
+                               continuation=(lambda inner, delta, elapsed: checkpoint(
+                                   'temperature', outer, len(net_currents), inner, batch_next_cost_s=elapsed))
+                                   if continuation is not None else None,
+                               initial_iteration=resume_inner)
         except TimeBudgetExceeded:
             # keep the previous pass's field (ambient on pass 0); the result is
             # honestly partial via the stamped drop reasons
@@ -2352,8 +2696,11 @@ def solve_board_thermal(board_path,
             print(f"  rho(T) outer it{outer}: max_T={mt:.2f}")
         if prev_maxT is not None and abs(mt - prev_maxT) < 0.3:
             prev_maxT = mt
+            checkpoint('final', n_outer, len(net_currents))
             break
         prev_maxT = mt
+        checkpoint('final' if outer == n_outer-1 else 'outer_start',
+                   n_outer if outer == n_outer-1 else outer+1, len(net_currents) if outer == n_outer-1 else 0)
 
     per_net_maxT = _stream_per_net_max_temperature(T, rasters, grid)
 

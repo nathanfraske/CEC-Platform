@@ -13,6 +13,41 @@ MPN, sourcing, datasheet, and description metadata.
 _STRUCTURAL_FIELDS = {"Reference", "Value", "Footprint"}
 
 
+def apply_metadata_fields(footprint, properties):
+    """Store explicitly selected metadata as non-printing, same-face Fab fields.
+
+    Native SetField creates visible silkscreen fields by default. Generators
+    must not turn provenance, supplier data or model notes into physical ink.
+    Reference/Value and functional graphics are outside this helper's scope.
+    Existing field identity, text pose, font and every physical item are kept.
+    """
+    import pcbnew
+
+    rows = []
+    for raw_name, raw_value in properties.items():
+        name = str(raw_name).strip()
+        if not name or name in _STRUCTURAL_FIELDS:
+            raise ValueError("metadata fields cannot replace structural fields")
+        rows.append((name, "" if raw_value is None else str(raw_value)))
+    if len({name for name, _ in rows}) != len(rows):
+        raise ValueError("metadata field names must be unique after normalization")
+    target = pcbnew.B_Fab if footprint.IsFlipped() else pcbnew.F_Fab
+    before = footprint_properties(footprint)
+    changed = 0
+    for name, value in sorted(rows):
+        if before.get(name) != value:
+            footprint.SetField(name, value)
+            changed += 1
+        field = footprint.GetField(name)
+        if field.GetLayer() != target:
+            field.SetLayer(target)
+            changed += 1
+        if field.IsVisible():
+            field.SetVisible(False)
+            changed += 1
+    return changed
+
+
 def apply_assembly_state(footprint, part):
     """Carry native assembly flags from the live schematic inventory.
 
@@ -56,27 +91,16 @@ def apply_schematic_fields(footprint, part):
     Reference, value, and footprint identity are handled by their dedicated
     PCB APIs.  Every other schematic field is copied and hidden by default;
     this preserves machine-readable authority without adding surprise text to
-    fabrication layers.  Returns the number of value/visibility changes.
+    plotted layers. Fields are assigned to their physical face's Fab layer,
+    never left as hidden silkscreen defaults. Returns value/layer/visibility
+    change count.
     """
     properties = (part.get("props", {}) if isinstance(part, dict)
                   else getattr(part, "props", {})) or {}
-    before = footprint_properties(footprint)
-    changed = 0
+    selected = {}
     for raw_name, raw_value in sorted(properties.items()):
         name = str(raw_name or "").strip()
         if not name or name in _STRUCTURAL_FIELDS:
             continue
-        value = str(raw_value or "")
-        if before.get(name) != value:
-            footprint.SetField(name, value)
-            changed += 1
-        try:
-            field = footprint.GetField(name)
-            if field.IsVisible():
-                field.SetVisible(False)
-                changed += 1
-        except (AttributeError, KeyError, TypeError):
-            # The value still survived through SetField on APIs without a
-            # mutable field proxy; visibility is cosmetic, not authority.
-            pass
-    return changed
+        selected[name] = raw_value
+    return apply_metadata_fields(footprint, selected)

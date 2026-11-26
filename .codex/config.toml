@@ -1,0 +1,25 @@
+# Repository-local MCP servers for trusted checkouts. Run clients at the repository root.
+
+[mcp_servers.cec-board]
+command = "node"
+args = ["scripts/cec-mcp-host.mjs", "board"]
+startup_timeout_sec = 90
+tool_timeout_sec = 900
+
+[mcp_servers.cec-schematic]
+command = "node"
+args = ["scripts/cec-mcp-host.mjs", "schematic"]
+startup_timeout_sec = 90
+tool_timeout_sec = 900
+
+[mcp_servers.cec-layout]
+command = "node"
+args = ["scripts/cec-mcp-host.mjs", "layout"]
+startup_timeout_sec = 90
+tool_timeout_sec = 900
+
+[mcp_servers.cec-bulk]
+command = "node"
+args = ["scripts/cec-mcp-host.mjs", "bulk"]
+startup_timeout_sec = 90
+tool_timeout_sec = 900
