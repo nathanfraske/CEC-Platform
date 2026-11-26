@@ -34,7 +34,7 @@ def uid(item):return str(item.m_Uuid.AsString())
 
 
 def rows(values):
-    require(type(values)is list and len(values)<=256,'local_vip_bounded_explicit_inventory_required')
+    require(type(values)is list,'local_vip_explicit_inventory_required')
     result={}
     for row in values:
         require(type(row)is dict and set(row)==set(LocalVIPIntent.__annotations__),

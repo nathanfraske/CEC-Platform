@@ -469,7 +469,7 @@ class Workbench:
 
     def inspect(self, board, region_nm=None, limit=8, references=None, nets=None):
         require(
-            type(limit) is int and 1 <= limit <= 32, "bounded_inspection_limit_required"
+            type(limit) is int and limit >= 1, "bounded_inspection_limit_required"
         )
         token = self._make_job(board, dict(kind="inspect"))
         record = self._run(token, "world")
@@ -486,7 +486,7 @@ class Workbench:
             require(
                 names is None
                 or type(names) is list
-                and 1 <= len(names) <= 32
+                and len(names) >= 1
                 and all(type(n) is str and n for n in names),
                 "bounded_explicit_reference_or_net_filter_required",
             )
@@ -581,11 +581,11 @@ class Workbench:
             zones=world["zones"][:limit],
             zones_truncated=len(world["zones"]) > limit,
             tracks=(
-                world["tracks"][: min(128, limit * 8)]
+                world["tracks"][: limit * 8]
                 if any(v is not None for v in (region_nm, references, nets))
                 else []
             ),
-            explicit_filter_tracks_truncated=len(world["tracks"]) > min(128, limit * 8),
+            explicit_filter_tracks_truncated=len(world["tracks"]) > limit * 8,
             full_native_world=str(self.workspace / token / "world.json"),
             release_authority=False,
         )
@@ -598,7 +598,7 @@ class Workbench:
             type(offset) is int
             and offset >= 0
             and type(limit) is int
-            and 1 <= limit <= 32,
+            and limit >= 1,
             "bounded_issue_page_required",
         )
         token = self._make_job(board, dict(kind="inspect"))

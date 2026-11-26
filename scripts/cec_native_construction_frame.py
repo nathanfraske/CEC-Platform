@@ -37,14 +37,9 @@ def _authored(board):
 
 def _text(board,deadline):
     _tick(deadline)
-    if (len(list(board.GetTracks()))>8192 or len(list(board.GetFootprints()))>4096
-            or sum(len(list(f.Pads()))for f in board.GetFootprints())>16384
-            or len(list(board.Zones()))>256):
-        raise ValueError('construction_frame_inventory_bound')
     output=pcbnew.STRING_FORMATTER()
     pcbnew.PCB_IO_KICAD_SEXPR().FormatBoardToFormatter(output,board)
     raw=output.GetString()
-    if len(raw.encode())>32*1024*1024:raise ValueError('construction_frame_serialization_bound')
     _tick(deadline)
     return raw
 

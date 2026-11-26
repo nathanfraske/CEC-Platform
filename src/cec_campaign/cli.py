@@ -11,7 +11,7 @@ from . import geometry as design
 
 from .identity import require
 from .workbench import Workbench
-from .protocol import TOOL_PARAMETERS, REQUIRED, DESCRIPTIONS, MAX_JSON, dispatch, serve
+from .protocol import TOOL_PARAMETERS, REQUIRED, DESCRIPTIONS, dispatch, serve
 from .receivers import worker
 
 
@@ -91,7 +91,6 @@ def main():
     if args.call:
         try:
             raw = Path(args.json_file).read_text() if args.json_file else args.json
-            require(len(raw.encode()) <= MAX_JSON, "bounded_direct_request_required")
             value = dispatch(workbench, args.call, json.loads(raw))
         except Exception as exc:
             value = dict(

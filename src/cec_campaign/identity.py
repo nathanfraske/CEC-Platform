@@ -10,7 +10,6 @@ import cec_suite_inspection as inspection
 from . import geometry as design
 
 MODULE = ROOT / "scripts/cec_bulk_workbench.py"
-MAX_JSON = 1024 * 1024
 GATES = (
     "native_source",
     "native_candidate",
@@ -160,8 +159,4 @@ def family(path):
     """Exact native artifact family; non-stem semantic inputs bind in authority.inputs."""
     path = Path(path)
     files = sorted(p for p in path.parent.glob(path.stem + ".*") if p.is_file())
-    require(
-        len(files) <= 64 and sum(p.stat().st_size for p in files) <= 64 * 1024 * 1024,
-        "bounded_source_family_required",
-    )
     return {p.name: inspection.sha(p) for p in files}

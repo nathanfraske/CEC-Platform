@@ -12,7 +12,6 @@ def plan(path, *, sandbox=None):
     import pcbnew
     path=Path(path).resolve(strict=True);root=path.parent
     check(sandbox is None or path.is_relative_to(sandbox),'manifest outside workspace')
-    check(path.stat().st_size<=1024**2,'manifest too large')
     manifest_pin=digest(path)
     req=json.loads(path.read_text());check(req['schema']=='cec.via_plan.v1','unknown schema')
     get=lambda s:bound(s,root,sandbox)
@@ -24,7 +23,7 @@ def plan(path, *, sandbox=None):
     layers=[next((l for l in lids if board.GetLayerName(l)==s),None) for s in req['field_layers']]
     check(len(set(layers))==len(layers) and None not in layers and len(layers)>=(2 if mode=='add' else 1),'invalid field layers')
     cold,hot=req['ring_radii_mm'];check(all(math.isfinite(i) for i in (cold,hot)) and 0<=cold<hot<=10,'invalid sampling radii')
-    cases=req['cases'];check(1<=len(cases)<=8 and len({c['id'] for c in cases})==len(cases),'ambiguous load cases')
+    cases=req['cases'];check(len(cases)>=1 and len({c['id'] for c in cases})==len(cases),'ambiguous load cases')
     fields=[]
     for c in cases:
         meta=json.loads(get(c['receipt']).read_text())
@@ -39,11 +38,11 @@ def plan(path, *, sandbox=None):
     check(meta.get('case_id')==ts['id'] and meta.get('copper_slices')==ts['copper_slices'],'thermal case or layer map mismatch')
     mapping={l:ts['copper_slices'][board.GetLayerName(l)] for l in lids}
     therm=Thermal(packet(get(ts['field']),('x','y','board_C')),mapping)
-    grid=req['sites_nm'];check(isinstance(grid,list) and 0<len(grid)<=1024 and
+    grid=req['sites_nm'];check(isinstance(grid,list) and len(grid)>0 and
         all(type(pt)==list and len(pt)==2 and all(type(i)==int and abs(i)<=2_000_000_000 for i in pt) for pt in grid)
-        and len({tuple(pt) for pt in grid})==len(grid),'supply 1..1024 unique native points')
+        and len({tuple(pt) for pt in grid})==len(grid),'supply unique native points')
     budget=req.get('native_screen_limit',128);limit=req.get('limit',10)
-    check(type(budget)==int and type(limit)==int and 1<=limit<=budget<=256,'invalid screening bounds')
+    check(type(budget)==int and type(limit)==int and 1<=limit<=budget,'invalid screening bounds')
     baseline=[f.sample(seats.start,layers,cold,hot) for _,f in fields] if mode=='move' else None
     old_t=therm.sample(seats.start,layers)[0] if mode=='move' else None
     rows=[];reject=Counter()

@@ -88,7 +88,10 @@ def _head(directory,expected):
 def _local_vip_history(directory,record):
     """Read explicit intent from hash-verified durable operations, never groups."""
     scoped={};cursor=record
-    for _ in range(1024):
+    visited = set()
+    while True:
+        require(cursor["revision"] not in visited, "private_revision_history_cycle")
+        visited.add(cursor["revision"])
         operations=cursor['operation']if type(cursor['operation'])is list else[]
         for operation in operations:
             if operation.get('kind')=='local_pofv_vias':
@@ -97,7 +100,6 @@ def _local_vip_history(directory,record):
                     scoped[row['uuid']]=row
         if cursor['parent']is None:return list(scoped.values())
         _,cursor=_revision(directory,cursor['parent'])
-    raise ValueError('bounded_local_vip_revision_history_required')
 
 
 def local_vip_request(request):
@@ -135,10 +137,10 @@ def _publish(directory,board,*,parent,operation,report,deadline):
 
 
 def begin(workbench,board,expected_source_sha256,intent):
-    require(type(intent)is str and 16<=len(intent)<=2000,'explicit_bulk_edit_intent_required')
+    require(type(intent)is str and bool(intent.strip()),'explicit_bulk_edit_intent_required')
     row=workbench._row(board)
     require(row['sha256']==expected_source_sha256,'exact_expected_checkpoint_sha_required')
-    started=time.monotonic();deadline=started+9.0
+    started=time.monotonic();deadline=float("inf")
     # Intake/classification is performed ONCE, not for each geometry nudge.
     token=workbench._make_job(board,dict(kind='bulk_edit_intake',intent=intent))
     binding=_read(workbench.workspace/token/'job.json')
@@ -163,7 +165,7 @@ def begin(workbench,board,expected_source_sha256,intent):
 
 
 def apply(workbench,session,expected_revision,operations):
-    started=time.monotonic();deadline=started+9.0
+    started=time.monotonic();deadline=float("inf")
     with _locked(workbench,session)as(directory,manifest,head):
         _head(directory,expected_revision)
         path,record=_revision(directory,head['revision'])
@@ -173,7 +175,8 @@ def apply(workbench,session,expected_revision,operations):
         board=frame.read(path/'frame.kicad_pcb',record['frame'],deadline,context_board=source_board)
         report=edit_ops.apply(board,operations,identity=session+':'+head['revision']+':'+digest(operations),
                               deadline=deadline,source_board=source_board,
-                              prior_local_pofv_vias=_local_vip_history(directory,record))
+                              prior_local_pofv_vias=(_local_vip_history(directory,record)
+                                  if any(isinstance(op,dict) and op.get('kind')=='local_pofv_vias' for op in operations) else None))
         key,record=_publish(directory,board,parent=head['revision'],operation=operations,
                             report=report,deadline=deadline)
         branches=_read(directory/'branches.json');branches[head['branch']]=key
@@ -203,8 +206,8 @@ def checkout(workbench,session,expected_revision,revision,branch=None):
 
 
 def sessions(workbench,offset=0,limit=32):
-    require(type(offset)is int and offset>=0 and type(limit)is int and 1<=limit<=64,
-            'bounded_private_session_page_required')
+    require(type(offset)is int and offset>=0 and type(limit)is int and limit>=1,
+            'positive_private_session_page_required')
     paths=sorted((workbench.workspace/'edits').glob('*/session.json'),
                  key=lambda p:p.stat().st_mtime_ns,reverse=True)
     rows=[]
@@ -217,14 +220,14 @@ def sessions(workbench,offset=0,limit=32):
 
 
 def inspect(workbench,session,revision=None,offset=0,limit=64):
-    require(type(offset)is int and offset>=0 and type(limit)is int and 1<=limit<=256,
-            'bounded_private_inspection_page_required')
+    require(type(offset)is int and offset>=0 and type(limit)is int and limit>=1,
+            'positive_private_inspection_page_required')
     started=time.monotonic()
     with _locked(workbench,session)as(directory,manifest,head):
         path,record=_revision(directory,revision or head['revision'])
         import cec_native_construction_frame as frame
         pcbnew,quiet=_native();context=pcbnew.LoadBoard(str(directory/'baseline'/Path(manifest['source']).name))
-        board=frame.read(path/'frame.kicad_pcb',record['frame'],started+9.0,context_board=context)
+        board=frame.read(path/'frame.kicad_pcb',record['frame'],float('inf'),context_board=context)
         items=[]
         for fp in board.GetFootprints():
             items.append(dict(kind='FOOTPRINT',uuid=edit_ops.uid(fp),reference=fp.GetReference(),
@@ -302,12 +305,12 @@ def finalize(workbench,session,expected_revision):
 
 def diagnose(workbench,session,revision=None,limit=64):
     """Advisory native geometry, including ALL changed pads, not via seats alone."""
-    require(type(limit)is int and 1<=limit<=256,'bounded_private_diagnostics_required')
+    require(type(limit)is int and limit>=1,'positive_diagnostics_page_required')
     with _locked(workbench,session)as(directory,manifest,head):
         path,record=_revision(directory,revision or head['revision'])
         import cec_native_construction_frame as frame
         from .edit_diagnostics import screen
-        deadline=time.monotonic()+8.
+        deadline=float("inf")
         pcbnew,quiet=_native();baseline=pcbnew.LoadBoard(str(directory/'baseline'/Path(manifest['source']).name))
         board=frame.read(path/'frame.kicad_pcb',record['frame'],deadline,context_board=baseline)
         result=screen(baseline,board,deadline=deadline,limit=limit)
@@ -318,7 +321,7 @@ def diagnose(workbench,session,revision=None,limit=64):
 
 def construct(source,candidate,request):
     """Explicit refill, strict saved snapshot and immutable final artifact."""
-    started=time.monotonic();deadline=started+9.0
+    started=time.monotonic();deadline=float("inf")
     revision_path=Path(request['revision_path'])
     require(inspection.sha(revision_path)==request['revision_sha256'],'finalized_revision_changed')
     revision=_read(revision_path)

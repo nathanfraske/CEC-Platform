@@ -357,3 +357,49 @@ def test_completed_native_mechanical_gate_receives_moved_courtyards_and_board_bo
     result=bulk_receiving.bulk_mechanical(source,candidate,board_hint='synthetic')
     assert result['ok']is passes,result
     if not known:assert not result['complete']and result['missing_source_or_candidate_courtyards']==['U_EDIT']
+
+
+def test_registered_bulk_accepts_large_stdio_request_and_large_operation_count(tmp_path):
+    from io import StringIO
+    from cec_campaign import protocol
+    wb, source, ids = bare_workbench(tmp_path)
+    initial = edits.begin(wb, "synthetic", inspection.sha(source), "Rip up")
+    wb.edit_apply = lambda **args: edits.apply(wb, **args)
+    ops = [dict(kind="transform", uuids=[ids[0]], origin_nm=[0, 0],
+                delta_nm=[1, 0], quarter_turns=0) for _ in range(1025)]
+    messages = [
+        dict(jsonrpc="2.0", id=1, method="initialize"),
+        dict(jsonrpc="2.0", method="notifications/initialized"),
+        dict(jsonrpc="2.0", id=2, method="tools/call", params=dict(name="edit_apply",
+             arguments=dict(session=initial["session"], expected_revision=initial["revision"], operations=ops))),
+    ]
+    lines = [json.dumps(m) for m in messages]
+    # Valid JSON-RPC can arrive in a single line exceeding the original one-MiB reader.
+    lines[-1] = " " * (1024 * 1024) + lines[-1]
+    replies = StringIO()
+    protocol.serve(wb, stdin=StringIO("\n".join(lines) + "\n"), stdout=replies)
+    result = json.loads(replies.getvalue().splitlines()[-1])["result"]["structuredContent"]
+    assert result["ok"] and result["operation_count"] == len(ops)
+    assert edits.inspect(wb, initial["session"], limit=10000)["revision"] == result["revision"]
+    assert edits.sessions(wb, limit=10000)["sessions"][0]["revision"] == result["revision"]
+
+
+def test_history_walk_checks_cycles_instead_of_capping_depth(monkeypatch, tmp_path):
+    def row(index):
+        return dict(revision=str(index), parent=str(index-1) if index else None, operation=[])
+    monkeypatch.setattr(edits, "_revision", lambda directory,key: (directory,row(int(key))))
+    assert edits._local_vip_history(tmp_path, row(1100)) == []
+    monkeypatch.setattr(edits, "_revision", lambda directory,key: (directory,row(2)))
+    with pytest.raises(ValueError, match="history_cycle"):
+        edits._local_vip_history(tmp_path, row(2))
+
+def test_registered_grid_and_alignment_have_no_fixed_group_size():
+    from cec_campaign.geometry import alignment, symmetric_grid
+
+    sites = symmetric_grid(center_nm=[0, 0], rows=48, columns=72, pitch_nm=500000)
+    assert len(sites) == 48 * 72
+    assert sites[0] == [-x for x in sites[-1]]
+    names = [f"C{i}" for i in range(100)]
+    parts = [dict(ref=n, uuid=str(i), side="front", rotation_deg=0) for i,n in enumerate(names)]
+    rows = alignment(parts, references=names, axis="x", origin_nm=[0,0], pitch_nm=500000)
+    assert len(rows) == len(names)

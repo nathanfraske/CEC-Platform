@@ -59,7 +59,6 @@ def native_world(source, board_hint):
             if item.GetNetname()
         }
     )
-    require(len(names) <= 4096, "bounded_source_netclass_inventory_required")
     classes = {}
     for name in names:
         spec = resolve(name) or {}
@@ -79,12 +78,6 @@ def native_world(source, board_hint):
     uid = lambda t: str(t.m_Uuid.AsString())
     pos = lambda p: [int(p.x), int(p.y)]
     grouped = {uid(i) for g in board.Groups() for i in g.GetItems()}
-    require(
-        len(list(board.GetTracks())) <= 16384
-        and len(list(board.GetFootprints())) <= 4096
-        and len(list(board.Zones())) <= 256,
-        "bounded_native_world_required",
-    )
     tracks = []
     vias = []
     for t in board.GetTracks():

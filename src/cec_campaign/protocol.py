@@ -9,7 +9,7 @@ bootstrap()
 import cec_suite_inspection as inspection
 from . import geometry as design
 
-from .identity import GATES, MAX_JSON, INSTRUCTIONS, require
+from .identity import GATES, INSTRUCTIONS, require
 
 _POINT = dict(
     type="array",
@@ -22,16 +22,16 @@ TOOL_PARAMETERS = {
     "inspect": {
         "board": {"type": "string"},
         "region_nm": {"type": ["array", "null"], "items": {"type": "integer"}},
-        "limit": {"type": "integer", "minimum": 1, "maximum": 32},
+        "limit": {"type": "integer", "minimum": 1},
         "references": dict(
-            type=["array", "null"], items=dict(type="string"), maxItems=32
+            type=["array", "null"], items=dict(type="string")
         ),
-        "nets": dict(type=["array", "null"], items=dict(type="string"), maxItems=32),
+        "nets": dict(type=["array", "null"], items=dict(type="string")),
     },
     "issues": {
         "board": dict(type="string"),
         "offset": dict(type="integer", minimum=0),
-        "limit": dict(type="integer", minimum=1, maximum=32),
+        "limit": dict(type="integer", minimum=1),
     },
     "check": {
         "job": {"type": "string"},
@@ -59,8 +59,8 @@ TOOL_PARAMETERS = {
     },
     "grid": {
         "center_nm": _POINT,
-        "rows": dict(type="integer", minimum=1, maximum=8),
-        "columns": dict(type="integer", minimum=1, maximum=8),
+        "rows": dict(type="integer", minimum=1),
+        "columns": dict(type="integer", minimum=1),
         "pitch_nm": dict(type="integer", minimum=1, maximum=10000000),
     },
     "row": {
@@ -69,7 +69,6 @@ TOOL_PARAMETERS = {
             type="array",
             items=dict(type="string"),
             minItems=2,
-            maxItems=8,
             uniqueItems=True,
         ),
         "axis": dict(type="string", enum=["x", "y"]),
@@ -135,18 +134,26 @@ DESCRIPTIONS["issues"] = (
 
 # The persistent edit surface shares dispatch/CLI/MCP with received jobs.
 # There is no shell, arbitrary native code, net creation or rule-edit escape.
-_EDIT_IDS = dict(type="array", items=dict(type="string"), maxItems=8192, uniqueItems=True)
-_EDIT_RING = dict(type="array", items=_POINT, minItems=3, maxItems=1024)
+_EDIT_IDS = dict(type="array", items=dict(type="string"), uniqueItems=True)
+_EDIT_RING = dict(type="array", items=_POINT, minItems=3)
+_VIA_INTENT = {
+    key: dict(type="string") for key in ("uuid", "template_uuid", "group_uuid", "owner_footprint_uuid",
+                                       "owner_pad_uuid", "profile", "net")
+}
+_VIA_INTENT.update(authority=dict(type="string", const="source"), at_nm=_POINT,
+                   diameter_nm=dict(type="integer", minimum=1), drill_nm=dict(type="integer", minimum=1))
 _EDIT_OPS = []
 for _kind, _props, _required in (
+    ("local_pofv_vias",dict(vias=dict(type="array",minItems=1,items=dict(type="object",
+        properties=_VIA_INTENT,required=list(_VIA_INTENT),additionalProperties=False))),["vias"]),
     ("group_create",dict(name=dict(type="string",maxLength=4096),members=_EDIT_IDS),["name","members"]),
     ("group_rebind",dict(uuid=dict(type="string"),name=dict(type="string",maxLength=4096),members=_EDIT_IDS),
         ["uuid","name","members"]),
-    ("group_remove",dict(uuids=dict(type="array",items=dict(type="string"),maxItems=1024,uniqueItems=True)),["uuids"]),
+    ("group_remove",dict(uuids=dict(type="array",items=dict(type="string"),uniqueItems=True)),["uuids"]),
     ("align",dict(uuids=_EDIT_IDS,axis=dict(type="string",enum=["x","y"]),origin_nm=_POINT,
         pitch_nm=dict(type="integer",minimum=1,maximum=100000000),
         rotation_deg=dict(type="number",minimum=-360,maximum=360)),["uuids","axis","origin_nm","pitch_nm"]),
-    ("poses", dict(poses=dict(type="array", minItems=1, maxItems=1024, items=dict(
+    ("poses", dict(poses=dict(type="array", minItems=1, items=dict(
         type="object", properties=dict(uuid=dict(type="string"), at_nm=_POINT,
         rotation_deg=dict(type="number",minimum=-360,maximum=360)),
         required=["uuid","at_nm","rotation_deg"],additionalProperties=False))), ["poses"]),
@@ -157,38 +164,39 @@ for _kind, _props, _required in (
     ("restore_copper",dict(uuids=_EDIT_IDS),["uuids"]),
     ("split_tracks",dict(uuids=_EDIT_IDS),["uuids"]),
     ("track_path",dict(uuid=dict(type="string"),width_nm=dict(type="integer",minimum=1,maximum=100000000),
-        layer=dict(type="string"),points_nm=dict(type="array",items=_POINT,minItems=2,maxItems=1024)),
+        layer=dict(type="string"),points_nm=dict(type="array",items=_POINT,minItems=2)),
         ["uuid","points_nm"]),
     ("route",dict(net=dict(type="string"),layer=dict(type="string"),
         width_nm=dict(type="integer",minimum=1,maximum=100000000),
-        points_nm=dict(type="array",items=_POINT,minItems=2,maxItems=1024),
+        points_nm=dict(type="array",items=_POINT,minItems=2),
         template_uuid=dict(type="string")),["net","layer","width_nm","points_nm"]),
     ("via",dict(template_uuid=dict(type="string"),at_nm=_POINT,net=dict(type="string")),
         ["template_uuid","at_nm"]),
     ("via_move",dict(uuid=dict(type="string"),at_nm=_POINT),["uuid","at_nm"]),
-    ("zone",dict(template_uuid=dict(type="string"),net=dict(type="string"),polygon_nm=_EDIT_RING,
-        holes_nm=dict(type="array",items=_EDIT_RING,maxItems=64)),["template_uuid","polygon_nm","holes_nm"]),
+    ("zone",dict(template_uuid=dict(type="string"),net=dict(type="string"),layer=dict(type="string"),
+        name=dict(type="string"),priority=dict(type="integer",minimum=0),polygon_nm=_EDIT_RING,
+        holes_nm=dict(type="array",items=_EDIT_RING)),["template_uuid","polygon_nm","holes_nm"]),
     ("zone_outline",dict(uuid=dict(type="string"),polygon_nm=_EDIT_RING,
-        holes_nm=dict(type="array",items=_EDIT_RING,maxItems=64)),["uuid","polygon_nm","holes_nm"]),
+        holes_nm=dict(type="array",items=_EDIT_RING)),["uuid","polygon_nm","holes_nm"]),
     ("board_outline",dict(uuids=_EDIT_IDS,polygon_nm=_EDIT_RING),["uuids","polygon_nm"]),
-    ("board_edges",dict(edges=dict(type="array",minItems=1,maxItems=1024,items=dict(
+    ("board_edges",dict(edges=dict(type="array",minItems=1,items=dict(
         type="object",properties=dict(uuid=dict(type="string"),start_nm=_POINT,end_nm=_POINT,mid_nm=_POINT),
         required=["uuid","start_nm","end_nm"],additionalProperties=False))),["edges"]),
 ):
     _EDIT_OPS.append(dict(type="object",properties=dict(kind=dict(type="string",const=_kind),**_props),
                          required=["kind",*_required],additionalProperties=False))
 TOOL_PARAMETERS.update(
-    edit_sessions=dict(offset=dict(type="integer",minimum=0),limit=dict(type="integer",minimum=1,maximum=64)),
+    edit_sessions=dict(offset=dict(type="integer",minimum=0),limit=dict(type="integer",minimum=1)),
     edit_begin=dict(board=dict(type="string"),expected_source_sha256=dict(type="string"),intent=dict(type="string")),
     edit_apply=dict(session=dict(type="string"),expected_revision=dict(type="string"),
-        operations=dict(type="array",minItems=1,maxItems=256,items=dict(oneOf=_EDIT_OPS))),
+        operations=dict(type="array",minItems=1,items=dict(oneOf=_EDIT_OPS))),
     edit_inspect=dict(session=dict(type="string"),revision=dict(type=["string","null"]),
-        offset=dict(type="integer",minimum=0),limit=dict(type="integer",minimum=1,maximum=256)),
+        offset=dict(type="integer",minimum=0),limit=dict(type="integer",minimum=1)),
     edit_checkout=dict(session=dict(type="string"),expected_revision=dict(type="string"),
         revision=dict(type="string"),branch=dict(type=["string","null"])),
     edit_finalize=dict(session=dict(type="string"),expected_revision=dict(type="string")),
     edit_diagnose=dict(session=dict(type="string"),revision=dict(type=["string","null"]),
-        limit=dict(type="integer",minimum=1,maximum=256)),
+        limit=dict(type="integer",minimum=1)),
 )
 REQUIRED.update(edit_sessions=[],edit_begin=["board","expected_source_sha256","intent"],
     edit_apply=["session","expected_revision","operations"],edit_inspect=["session"],
@@ -197,7 +205,7 @@ REQUIRED.update(edit_sessions=[],edit_begin=["board","expected_source_sha256","i
 DESCRIPTIONS.update(
     edit_sessions="Recover durable private edit sessions, their immutable source identities and current branch/revision pointers.",
     edit_begin="Create a durable private whole-region edit session from one exact immutable reviewed source. No physical edit admission.",
-    edit_apply="Atomically save up to 256 coordinated pose/copper/via/pour operations. Temporary opens, collisions and unrouted states are allowed. Returns a new immutable revision.",
+    edit_apply="Atomically save a coordinated batch of pose, copper, via and zone operations. Temporary opens, collisions and unrouted states are allowed. Returns a new immutable revision.",
     edit_inspect="Reopen and inspect exact unfinished native IR with authored nets preserved. Paged footprints/pads/copper and branches; no DRC or connectivity claim.",
     edit_checkout="Roll back to an exact private revision, optionally on a new named branch. Source and revision history remain intact.",
     edit_finalize="Freeze and explicitly refill one private revision into a workbench candidate. Then use validate/status/render/select; every independent final gate remains mandatory.",
@@ -227,10 +235,9 @@ def dispatch(workbench, name, args):
 def serve(workbench, stdin=sys.stdin, stdout=sys.stdout):
     """Small standard MCP 2025-06-18 stdio tool server, no SDK/network needed."""
     initialized = False
-    for line in iter(lambda: stdin.readline(MAX_JSON + 1), ""):
+    for line in stdin:
         message = None
         try:
-            require(len(line.encode()) <= MAX_JSON, "bounded_mcp_message_required")
             message = json.loads(line)
             require(
                 type(message) is dict and message.get("jsonrpc") == "2.0",

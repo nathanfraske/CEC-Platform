@@ -15,9 +15,6 @@ from .identity import require
 from . import geometry
 from .native import _native
 
-MAX_OPERATIONS = 256
-MAX_ITEMS = 8192
-
 
 def uid(item):
     return str(item.m_Uuid.AsString())
@@ -97,9 +94,9 @@ def _exact(op,required,optional=()):
             and set(op)<=set(required)|set(optional),'exact_private_edit_fields_required')
 
 
-def _keys(value,limit=MAX_ITEMS):
-    require(type(value)is list and (limit is None or len(value)<=limit) and len(set(value))==len(value)
-            and all(type(v)is str and v for v in value),'bounded_unique_explicit_edit_ids_required')
+def _keys(value):
+    require(type(value)is list and len(set(value))==len(value)
+            and all(type(v)is str and v for v in value),'unique_explicit_edit_ids_required')
     return value
 
 
@@ -114,9 +111,9 @@ def _number(value):
     return value
 
 
-def _ring(raw,whole_board=False):
+def _ring(raw):
     from shapely.geometry import Polygon
-    require(type(raw)is list and 3<=len(raw) and (whole_board or len(raw)<=1024),'bounded_native_zone_outline_required')
+    require(type(raw)is list and 3<=len(raw),'native_zone_outline_required')
     points=[geometry.point(p)for p in raw]
     require(len({tuple(p)for p in points})==len(points),'unique_unclosed_native_zone_vertices_required')
     shape=Polygon(points)
@@ -124,10 +121,10 @@ def _ring(raw,whole_board=False):
     return points
 
 
-def _outline(zone,polygon,holes,whole_board=False):
+def _outline(zone,polygon,holes):
     from shapely.geometry import Polygon
-    outer=_ring(polygon,whole_board);inside=[_ring(h,whole_board)for h in holes]
-    require((whole_board or len(inside)<=64) and Polygon(outer,inside).is_valid,
+    outer=_ring(polygon);inside=[_ring(h)for h in holes]
+    require(Polygon(outer,inside).is_valid,
             'valid_native_zone_holes_required')
     shape=zone.Outline();shape.RemoveAllContours();shape.NewOutline()
     for x,y in outer:shape.Append(x,y)
@@ -137,19 +134,21 @@ def _outline(zone,polygon,holes,whole_board=False):
     zone.UnFill()
 
 
-def apply(board, operations, *, identity, deadline, source_board=None,prior_local_pofv_vias=None,whole_board=False):
+def apply(board, operations, *, identity, deadline, source_board=None,prior_local_pofv_vias=None):
     """Mutate a disposable in-memory frame; publish only after all ops pass."""
     pcbnew,quiet=_native()
-    require(type(operations)is list and 1<=len(operations)<=MAX_OPERATIONS,
-            'bounded_explicit_bulk_edit_batch_required')
-    def selected_ids(value,limit=MAX_ITEMS):
-        return _keys(value,None if whole_board else limit)
+    require(type(operations)is list and operations,
+            'nonempty_explicit_bulk_edit_batch_required')
     report=[];occupied=set(_group_items(board));locked_changed=set()
     scoped=list(prior_local_pofv_vias or [])
+    items = None
+    locked = set()
     for ordinal,op in enumerate(operations):
         require(time.monotonic()<deadline,'private_edit_batch_deadline')
-        items=inventory(board);kind=op.get('kind')if type(op)is dict else None
-        locked={key for key,obj in items.items()if obj.IsLocked()}
+        if items is None:
+            items=inventory(board)
+            locked={key for key,obj in items.items()if obj.IsLocked()}
+        kind=op.get('kind')if type(op)is dict else None
         record=dict(kind=kind,changed_uuids=[],added_uuids=[],removed_uuids=[])
         def item(key,classes):
             require(type(key)is str and key in items and items[key].GetClass()in classes,
@@ -162,7 +161,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
             return key
         if kind in ('group_create','group_rebind'):
             fields=('kind','name','members')if kind=='group_create'else('kind','uuid','name','members')
-            _exact(op,fields);name=_group_name(op['name']);members=selected_ids(op['members'])
+            _exact(op,fields);name=_group_name(op['name']);members=_keys(op['members'])
             require(kind!='group_create'or members,'new_native_group_requires_members')
             group=None
             if kind=='group_create':key=fresh('group')
@@ -178,7 +177,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
             record['group_uuid']=key;record['members']=members;record['name']=name
             record['engineering_authority_granted']=False
         elif kind=='group_remove':
-            _exact(op,('kind','uuids'));keys=selected_ids(op['uuids'],1024)
+            _exact(op,('kind','uuids'));keys=_keys(op['uuids'])
             groups=[item(key,('PCB_GROUP',))for key in keys];selected=set(keys)
             # Retiring metadata detaches members; it never destroys material.
             for parent in list(board.Groups()):
@@ -188,7 +187,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
             record['removed_uuids']=keys;record['engineering_authority_granted']=False
         elif kind=='align':
             _exact(op,('kind','uuids','axis','origin_nm','pitch_nm'),('rotation_deg',))
-            keys=selected_ids(op['uuids'],1024);origin=geometry.point(op['origin_nm'])
+            keys=_keys(op['uuids']);origin=geometry.point(op['origin_nm'])
             require(op['axis']in('x','y'),'literal_bulk_alignment_axis_required')
             pitch=_number(op['pitch_nm']);axis=0 if op['axis']=='x'else 1
             for index,key in enumerate(keys):
@@ -197,7 +196,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
                 fp.SetPosition(pcbnew.VECTOR2I(*at));record['changed_uuids'].append(key)
         elif kind=='poses':
             _exact(op,('kind','poses'));poses=op['poses']
-            require(type(poses)is list and 1<=len(poses) and (whole_board or len(poses)<=1024),'bounded_bulk_poses_required')
+            require(type(poses)is list and 1<=len(poses),'bounded_bulk_poses_required')
             seen=set()
             for pose in poses:
                 _exact(pose,('uuid','at_nm','rotation_deg'))
@@ -207,7 +206,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
                 record['changed_uuids'].append(uid(fp))
         elif kind=='transform':
             _exact(op,('kind','uuids','origin_nm','delta_nm','quarter_turns'))
-            keys=selected_ids(op['uuids']);origin=geometry.point(op['origin_nm']);delta=geometry.point(op['delta_nm'])
+            keys=_keys(op['uuids']);origin=geometry.point(op['origin_nm']);delta=geometry.point(op['delta_nm'])
             q=op['quarter_turns'];require(type(q)is int and -3<=q<=3,'integer_quarter_turn_required')
             for key in keys:
                 obj=item(key,('FOOTPRINT','PCB_TRACK','PCB_ARC','PCB_VIA','ZONE'))
@@ -215,7 +214,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
                 if q:obj.Rotate(pcbnew.VECTOR2I(*origin),pcbnew.EDA_ANGLE(q*90,pcbnew.DEGREES_T))
                 obj.Move(pcbnew.VECTOR2I(*delta));record['changed_uuids'].append(key)
         elif kind=='remove_copper':
-            _exact(op,('kind','uuids'));keys=selected_ids(op['uuids'])
+            _exact(op,('kind','uuids'));keys=_keys(op['uuids'])
             selected=[item(key,('PCB_TRACK','PCB_ARC','PCB_VIA','ZONE'))for key in keys]
             require(all(i.GetClass()!='ZONE'or not i.GetIsRuleArea()for i in selected),
                     'private_edit_cannot_remove_rule_areas')
@@ -230,7 +229,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
             for obj in selected:board.Delete(obj)
             record['removed_uuids']=keys;record['affected_group_uuids']=sorted(set(annotations))
         elif kind=='restore_copper':
-            _exact(op,('kind','uuids'));keys=selected_ids(op['uuids'])
+            _exact(op,('kind','uuids'));keys=_keys(op['uuids'])
             require(source_board is not None,'immutable_source_restore_context_required')
             originals=inventory(source_board);restores=[]
             source_nets=list(source_board.GetNetsByNetcode().values())
@@ -269,7 +268,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
         elif kind=='track_path':
             _exact(op,('kind','uuid','points_nm'),('width_nm','layer'))
             track=item(op['uuid'],('PCB_TRACK',));points=op['points_nm']
-            require(type(points)is list and 2<=len(points) and (whole_board or len(points)<=1024),'bounded_explicit_route_points_required')
+            require(type(points)is list and 2<=len(points),'bounded_explicit_route_points_required')
             points=[geometry.point(p)for p in points]
             require(all(a!=b for a,b in zip(points,points[1:])),'nonzero_native_segment_required')
             if 'width_nm'in op:track.SetWidth(_number(op['width_nm']))
@@ -291,7 +290,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
             layer=board.GetLayerID(op['layer'])
             require(pcbnew.IsCopperLayer(layer)and board.IsLayerEnabled(layer),'enabled_native_copper_layer_required')
             width=_number(op['width_nm']);points=op['points_nm']
-            require(type(points)is list and 2<=len(points) and (whole_board or len(points)<=1024),'bounded_explicit_route_points_required')
+            require(type(points)is list and 2<=len(points),'bounded_explicit_route_points_required')
             points=[geometry.point(p)for p in points]
             for index,(a,b)in enumerate(zip(points,points[1:])):
                 require(a!=b,'nonzero_native_segment_required')
@@ -346,11 +345,11 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
                     require(type(op['priority']) is int and 0 <= op['priority'] <= 100000,
                             'bounded_explicit_native_zone_priority_required')
                     clone.SetAssignedPriority(op['priority'])
-                _outline(clone,op['polygon_nm'],op['holes_nm'],whole_board)
+                _outline(clone,op['polygon_nm'],op['holes_nm'])
             board.Add(clone)
         elif kind=='board_edges':
             _exact(op,('kind','edges'));edges=op['edges']
-            require(type(edges)is list and 1<=len(edges) and (whole_board or len(edges)<=1024),'bounded_explicit_native_edge_geometry_required')
+            require(type(edges)is list and 1<=len(edges),'bounded_explicit_native_edge_geometry_required')
             seen=set()
             for edge in edges:
                 _exact(edge,('uuid','start_nm','end_nm'),('mid_nm',))
@@ -374,7 +373,7 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
             record['engineering_authority_granted']=False
         elif kind=='board_outline':
             _exact(op,('kind','uuids','polygon_nm'))
-            keys=selected_ids(op['uuids'],1024);points=_ring(op['polygon_nm'],whole_board)
+            keys=_keys(op['uuids']);points=_ring(op['polygon_nm'])
             require(keys,'explicit_native_outer_edge_items_required')
             selected=[item(key,('PCB_SHAPE',))for key in keys]
             require(all(obj.GetLayer()==pcbnew.Edge_Cuts and obj.GetShape()in
@@ -401,13 +400,13 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
         elif kind=='zone_outline':
             _exact(op,('kind','uuid','polygon_nm','holes_nm'))
             zone=item(op['uuid'],('ZONE',));require(not zone.GetIsRuleArea(),'native_copper_zone_required')
-            _outline(zone,op['polygon_nm'],op['holes_nm'],whole_board);record['changed_uuids']=[uid(zone)]
+            _outline(zone,op['polygon_nm'],op['holes_nm']);record['changed_uuids']=[uid(zone)]
         elif kind=='via_move':
             _exact(op,('kind','uuid','at_nm'));via=item(op['uuid'],('PCB_VIA',))
             via.SetPosition(pcbnew.VECTOR2I(*geometry.point(op['at_nm'])))
             record['changed_uuids']=[uid(via)]
         elif kind=='split_tracks':
-            _exact(op,('kind','uuids'));keys=selected_ids(op['uuids'])
+            _exact(op,('kind','uuids'));keys=_keys(op['uuids'])
             for key in keys:
                 track=item(key,('PCB_TRACK',));a=list(track.GetStart());b=list(track.GetEnd())
                 require(all((x+y)%2==0 for x,y in zip(a,b))and a!=b,'exact_integer_midpoint_required')
@@ -423,6 +422,14 @@ def apply(board, operations, *, identity, deadline, source_board=None,prior_loca
             (set(record['changed_uuids'])|set(record['removed_uuids'])))
         locked_changed.update(record['changed_locked_layout_uuids'])
         report.append(record)
+        # Most large pose and rip-up batches can reuse the native index. Drop deleted
+        # proxies before the next lookup. New objects require fresh native owners.
+        if record['added_uuids']:
+            items = None
+        else:
+            for key in record['removed_uuids']:
+                items.pop(key, None)
+                locked.discard(key)
     _group_structure(board)
     # Fills deliberately remain stale authored evidence in private IR. Mark
     # the entire frame dirty, rather than silently treating stale fill as valid.

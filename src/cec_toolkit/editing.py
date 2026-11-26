@@ -28,27 +28,20 @@ def apply(workspace, args, out):
         source = sessions.materialize(store, baseline, out / "source")
         control = pcbnew.LoadBoard(str(source))
     via_intents = sessions.meta(store, key).get("local_pofv_vias", [])
-    reports = []
-    # All chunks operate on this one disposable native object. No partial head is published.
-    for start in range(0, len(ops), edit_ops.MAX_OPERATIONS):
-        chunk = ops[start : start + edit_ops.MAX_OPERATIONS]
-        reports.append(
-            edit_ops.apply(
-                native,
-                chunk,
-                identity=f"{key}:{start}:{digest(chunk)}",
-                deadline=float("inf"),
-                source_board=control,
-                whole_board=True,
-                prior_local_pofv_vias=via_intents,
-            )
-        )
-        for op in reports[-1]["operations"]:
-            via_intents.extend(op.get("local_pofv_vias", []))
+    report = edit_ops.apply(
+        native,
+        ops,
+        identity=f"{key}:{digest(ops)}",
+        deadline=float("inf"),
+        source_board=control,
+        prior_local_pofv_vias=via_intents,
+    )
+    for operation in report["operations"]:
+        via_intents.extend(operation.get("local_pofv_vias", []))
     if not pcbnew.SaveBoard(str(board), native):
         raise ValueError("KiCad could not write the edited native board")
     details = out / "operations.json"
-    details.write_text(json.dumps(reports, indent=2) + "\n")
+    details.write_text(json.dumps(report, indent=2) + "\n")
     result = sessions.snapshot(
         workspace,
         dict(

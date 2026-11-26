@@ -41,8 +41,8 @@ infer loads, certify a barrel, or select a board for production.
    `allow_local_windows` only for nets where a local **via** opening is
    permitted. It is not an exemption for a route, drill collision or changed
    fill elsewhere. Protect sense and force copper explicitly where needed.
-   Give realistic grid pitches and limit the region to 1–1024 unique sites;
-   `native_screen_limit` caps expensive native checks (maximum 256). Results
+   Give realistic grid pitches and choose unique sites. Set `native_screen_limit`
+   to the number of sites to evaluate and `limit` to the number to return. Results
    report positive, actually screened and eligible counts separately.
 
 4. Run the planner from the local repository with KiCad's Python bindings:

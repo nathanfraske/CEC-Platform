@@ -291,7 +291,7 @@ def alignment(footprints, *, references, axis, origin_nm, pitch_nm, rotation_deg
     """Explicit group placement, not indiscriminate snapping of an entire PCB."""
     if (
         type(references) is not list
-        or not 2 <= len(references) <= 24
+        or len(references) < 2
         or any(type(r) is not str or not r for r in references)
         or len(set(references)) != len(references)
         or axis not in ("x", "y")
@@ -425,9 +425,8 @@ def symmetric_grid(*, center_nm, rows, columns, pitch_nm):
     _grid_require(
         type(rows) is int
         and type(columns) is int
-        and 1 <= rows <= 8
-        and 1 <= columns <= 8
-        and rows * columns <= 32,
+        and rows >= 1
+        and columns >= 1,
         "bounded_explicit_via_grid_required",
     )
     _grid_require(

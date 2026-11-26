@@ -12,8 +12,7 @@ There is no automatic optimization loop.
    `intent`. This copies the immutable source family and records its semantic,
    library, environment and checkpoint bindings once.
 3. Call `edit_apply` with `session`, `expected_revision` and a coordinated
-   `operations` array. One batch may contain up to 256 operations and move up
-   to 1024 footprints at once. A transaction may be electrically incomplete.
+   `operations` array. A batch can cover the entire board in one atomic revision. A transaction may be electrically incomplete.
 4. Reopen with `edit_inspect`; recover forgotten session identifiers with
    `edit_sessions`. Use `edit_diagnose` for grouped advisory moved-pad,
    track/via/pour, hole and courtyard conflicts. These findings do not block
@@ -67,7 +66,7 @@ are integer nanometres. Route widths are explicit construction requests;
 they grant no current or fabrication authority.
 
 `board_outline` takes exact `uuids` of board-owned native Edge.Cuts lines/arcs
-and an unclosed `polygon_nm` vertex list (3–1024 exact integer-nanometre
+and an unclosed `polygon_nm` vertex list (at least three exact integer-nanometre
 points). It replaces only those drawings with native line edges, cloning the
 first selected edge's stroke/lock/process. Unselected drawings, cutouts,
 footprint definitions and rules remain untouched. `edit_inspect` exposes the
@@ -75,7 +74,7 @@ board-owned Edge.Cuts UUIDs and native points. As with copper editing, private
 frames may temporarily conflict or be incomplete; the operation grants no
 mechanical approval. Grouped edges must have compatible single ownership.
 
-`board_edges` takes an `edges` list (1–1024 entries), each with exact `uuid`,
+`board_edges` takes a nonempty `edges` list, each with exact `uuid`,
 `start_nm` and `end_nm`, plus `mid_nm` only for an existing native arc.
 It edits those native line/arc geometries without replacing UUIDs, stroke,
 lock, groups or shape class. It does not infer a nominal radius or rescale
