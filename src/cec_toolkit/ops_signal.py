@@ -101,6 +101,18 @@ TOOLS = [
         (board, profile, sections, sample, filter_net),
     ),
     Tool(
+        "hf_corner",
+        "routing",
+        "Generate tangent native lines and concentric arcs for single signals, differential pairs or ordered buses.",
+        "@curves.plan",
+        params=(
+            file(
+                "profile",
+                "Named three-point corners and scalar or ordered constant-pitch conductors.",
+            ),
+        ),
+    ),
+    Tool(
         "hf_return_cap",
         "routing",
         "Construct two concentric constant-pitch 180-degree return arcs with tangent stems.",

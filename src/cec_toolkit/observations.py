@@ -65,6 +65,7 @@ def rows(workspace, args, out):
 
 def bends(workspace, args, out):
     import pcbnew as k
+    from .junctions import measure
 
     path = native_path(args["board"], workspace)
     b = k.LoadBoard(str(path))
@@ -72,6 +73,9 @@ def bends(workspace, args, out):
     threshold = args.get("threshold_deg", 5.0)
     if not 0 < threshold <= 180:
         raise ValueError("Choose a threshold in (0, 180] degrees")
+    departure_limit = args.get("departure_review_deg", 60.0)
+    if not 0 <= departure_limit <= 180:
+        raise ValueError("Choose a departure review angle between 0 and 180 degrees")
     nodes = defaultdict(list)
     vias = defaultdict(list)
     pads = defaultdict(list)
@@ -95,6 +99,10 @@ def bends(workspace, args, out):
                 if dx * (mid.x - a.x) + dy * (mid.y - a.y) < 0:
                     dx, dy = -dx, -dy
             nodes[t.GetNetCode(), t.GetLayer(), a.x, a.y].append((t, dx, dy))
+    departures = measure(b, nodes, selected, departure_limit, k)
+    free_branches = {
+        (r["net"], r["layer"], *r["at_nm"]) for r in departures if r["kind"] == "branch"
+    }
     counts = Counter()
     findings = []
     for (net, layer, x, y), edges in nodes.items():
@@ -103,6 +111,8 @@ def bends(workspace, args, out):
             p.IsOnLayer(layer) and p.HitTest(v) for p in pads[net]
         ):
             counts["pad_or_via"] += 1
+        elif (edges[0][0].GetNetname(), b.GetLayerName(layer), x, y) in free_branches:
+            counts["branch"] += 1
         elif len(edges) != 2:
             counts["branch" if len(edges) > 2 else "open_endpoint"] += 1
         else:
@@ -123,7 +133,12 @@ def bends(workspace, args, out):
                 )
             counts["free_junctions"] += 1
     detail = dict(
-        board_sha256=sha(path), threshold_deg=threshold, counts=dict(counts), bends=findings
+        board_sha256=sha(path),
+        threshold_deg=threshold,
+        counts=dict(counts),
+        bends=findings,
+        departure_review_deg=departure_limit,
+        departures=departures,
     )
     (out / "bends.json").write_text(json.dumps(detail, indent=2) + "\n")
     return dict(
@@ -131,4 +146,6 @@ def bends(workspace, args, out):
         threshold_deg=threshold,
         counts=dict(counts),
         abrupt=len(findings),
+        departure_groups=len(departures),
+        acute_departures=sum(row["review"] for row in departures),
     )

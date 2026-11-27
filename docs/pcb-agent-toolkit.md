@@ -63,7 +63,7 @@ Read `report.json` at the path in the receipt. The fixture's `adc-corridors.json
 | --- | --- |
 | Electrical, schematic and manufacturing | [General design skill](../.agents/skills/pcb-design/SKILL.md), KiCad ERC/DRC, netlist, BOM, STEP, render, Gerbers, drill and placement |
 | High-density escape and RF/digital channels | [BGA breakout](bga-breakout.md), [field sections and real pair geometry](hf-channel.md), [signed copper transfer](timed-copper.md) |
-| Bus routing and timing | [Spines, tuning windows and delay](bus-timing.md), [directional lane groups](lane-groups.md), `differential_chain` through series components, `route_bends` for native junction tangency |
+| Bus routing and timing | [Spines, tuning windows and delay](bus-timing.md), [directional lane groups](lane-groups.md), `differential_chain` through series components, [curved fanouts and branches](hf-channel.md#curved-fanouts-and-branches), `route_bends` for native tangency and same-layer departures |
 | Placement and planes | [Dense device/child placement](dense-placement.md), `passive_rows` for ordered chain alignment, [via placement and native field modeling](via-placement.md) |
 | CEC product workflows | [Original connected workbench](agent-directed-pcb-pipeline.md), [bulk editing and full receivers](agentic-bulk-edits.md), [thermal evidence](completed-thermal-leaves.md) |
 

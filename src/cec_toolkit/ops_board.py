@@ -85,7 +85,7 @@ TOOLS = [
     Tool(
         "route_bends",
         "routing",
-        "Measure actual line and circular-arc endpoint tangents. Distinguish free two-track junctions from pads, vias and branches.",
+        "Measure line/arc tangency, same-layer pad and via departure angles, and free branches including unsplit tees.",
         "@observations.bends",
         params=(
             board,
@@ -94,6 +94,13 @@ TOOLS = [
                 "threshold_deg",
                 "number",
                 "Report a free junction when its direction change exceeds this value.",
+                True,
+                minimum=0,
+            ),
+            Param(
+                "departure_review_deg",
+                "number",
+                "Flag included outward angles at or below this value for review. Default 60 degrees. This is a geometry filter.",
                 True,
                 minimum=0,
             ),
