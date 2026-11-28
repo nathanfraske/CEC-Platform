@@ -85,7 +85,7 @@ TOOLS = [
     Tool(
         "route_bends",
         "routing",
-        "Measure line/arc tangency, same-layer pad and via departure angles, and free branches including unsplit tees.",
+        "Measure native tangent turns and departures. Optionally follow fork arms for downstream copper overlaps and rejoins.",
         "@observations.bends",
         params=(
             board,
@@ -101,6 +101,19 @@ TOOLS = [
                 "departure_review_deg",
                 "number",
                 "Flag included outward angles at or below this value for review. Default 60 degrees. This is a geometry filter.",
+                True,
+                minimum=0,
+            ),
+            Param(
+                "fork_overlap",
+                "boolean",
+                "Follow each same-net, same-foil fork arm through its native route and report later crossings and copper contact intervals.",
+                True,
+            ),
+            Param(
+                "root_overlap_mm",
+                "number",
+                "Review common launch copper extending farther than this distance beyond its root land. Default 1 mm. All measured intervals are retained.",
                 True,
                 minimum=0,
             ),

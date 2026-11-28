@@ -52,7 +52,7 @@ def _interior_tangent(track, point, k):
     return None
 
 
-def measure(board, nodes, selected, review_angle, k):
+def measure(board, nodes, selected, review_angle, k, landing_nodes=None):
     contacts = defaultdict(list)
     trunks = defaultdict(list)
     names = {}
@@ -93,6 +93,8 @@ def measure(board, nodes, selected, review_angle, k):
             else:
                 continue
             anchors.append((anchor_type, label, item))
+        if anchors and landing_nodes is not None:
+            landing_nodes[net, layer, x, y] = anchors
         explicit = {t.m_Uuid.AsString() for t, _, _ in edges}
         arms = [(t, (dx, dy), "endpoint") for t, dx, dy in edges if dx or dy]
         for t in trunks[net, cell]:

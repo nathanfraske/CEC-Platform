@@ -90,6 +90,18 @@ For a turn of θ and selected centerline radius R, trim each adjoining straight 
 
 At a fork, trace the driver, both destinations and return path. Keep point-to-point lanes continuous. For a required multidrop bus, preserve the specified ordering and termination and judge the branch electrical length against driver rise time. Examine pad and via launches and any unused via barrel separately. A bypass fork calls for a short, wide connection to the capacitor and a local return to the corresponding ground. Removing a redundant copper detour can improve the loop more than rounding it. For an example of interface-specific routing guidance, see [TI's high-speed layout guide](https://www.ti.com/lit/an/scaa082a/scaa082a.pdf).
 
+## Follow a branch beyond its root
+
+The optional fork audit follows every selected pair of same-net departures on the same copper layer to the next pad, flashed via, branch or track end. It splits continuous native tracks and arcs analytically for graph traversal at recognized tee locations. It measures trace copper with each piece's actual width and bounded-error arc contours. A pad or a via includes its native land in the root region.
+
+```sh
+node scripts/cec-mcp-host.mjs board run route_bends --json '{"board":"module/V7-SOM.kicad_pcb","net_regex":"^BOOT_M2$","fork_overlap":true,"root_overlap_mm":1.0}'
+```
+
+Open `fork-overlap.json` in the returned run directory. For each pair, the two contact-interval lists give distances along the corresponding arms. `common_launch_mm` measures shared running length beyond the free root or the edge of its land. `downstream_centerline_crossings_mm` gives later intersection coordinates, including a later registered rejoin. A separate patch of shared metal can also form between wider traces whose centerlines never intersect. The report includes the source SHA-256, native UUIDs, widths and endpoint types. Removing `net_regex` includes the entire board.
+
+The default 1 mm common-launch filter is adjustable. The full measured intervals, including normal root copper, are retained at every setting. For each flagged pair, `native_copper_context` identifies its intersections with flashed same-net pads and via lands, their drilled holes and current filled zones. It gives the footprint contact or native UUID and the trace-overlap area outside those objects. A stale or unfilled zone is identified in the record. A single path returning to the same land is recorded once as a physical connection. Check the net function and actual current paths, especially when reviewing redundant supply feeds. Assess edge rate, impedance and reflections separately using the channel model.
+
 ## Make a coupled tangent return
 
 `python scripts/cec_hf_channel.py return-cap --center-mm 0 0 --heading-deg 37 --center-radius-mm 0.52 --stem-mm 0.82 --width-mm 0.125 --edge-gap-mm 0.105 --min-inner-radius-mm 0.24 --min-return-gap-mm 0.46 --output cap.json` emits native-compatible straight and three-point arc coordinates for two conductors. The bundle has a 0.230 mm center pitch and turns 180 degrees with tangent straight stems. The heading is the incoming travel direction, measured counterclockwise in the supplied XY coordinates. Assign the left-hand incoming conductor to the inner radius. Flipping the coordinates across that heading gives a right-hand turn.

@@ -99,7 +99,9 @@ def bends(workspace, args, out):
                 if dx * (mid.x - a.x) + dy * (mid.y - a.y) < 0:
                     dx, dy = -dx, -dy
             nodes[t.GetNetCode(), t.GetLayer(), a.x, a.y].append((t, dx, dy))
-    departures = measure(b, nodes, selected, departure_limit, k)
+    audit_forks = args.get("fork_overlap", False)
+    landings = {} if audit_forks else None
+    departures = measure(b, nodes, selected, departure_limit, k, landing_nodes=landings)
     free_branches = {
         (r["net"], r["layer"], *r["at_nm"]) for r in departures if r["kind"] == "branch"
     }
@@ -140,8 +142,7 @@ def bends(workspace, args, out):
         departure_review_deg=departure_limit,
         departures=departures,
     )
-    (out / "bends.json").write_text(json.dumps(detail, indent=2) + "\n")
-    return dict(
+    result = dict(
         board_sha256=detail["board_sha256"],
         threshold_deg=threshold,
         counts=dict(counts),
@@ -149,3 +150,14 @@ def bends(workspace, args, out):
         departure_groups=len(departures),
         acute_departures=sum(row["review"] for row in departures),
     )
+    if audit_forks:
+        from .forks import measure_overlaps
+
+        audit = measure_overlaps(b, nodes, landings, departures, args.get("root_overlap_mm", 1.0), k)
+        audit["board_sha256"] = detail["board_sha256"]
+        (out / "fork-overlap.json").write_text(json.dumps(audit, indent=2) + "\n")
+        detail["fork_overlap"] = result["fork_overlap"] = dict(
+            report="fork-overlap.json", **audit["counts"]
+        )
+    (out / "bends.json").write_text(json.dumps(detail, indent=2) + "\n")
+    return result
