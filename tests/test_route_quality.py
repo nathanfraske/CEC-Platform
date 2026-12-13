@@ -301,6 +301,10 @@ class RouteQualityTest(unittest.TestCase):
         self.assertEqual(report['issues'][0]['type'],'acute_branch_junction')
         self.assertEqual(report['issues'][0]['junction_degree'],3)
         self.assertFalse(report['issues'][0]['retirement_or_shortcut_authorized'])
+        rework = report["issues"][0]["rework"]
+        self.assertEqual(rework["action"], "rebuild_branch_departures")
+        self.assertEqual(rework["minimum_opening_angle_deg"], 89.0)
+        self.assertEqual(rework["incident_endpoints_mm"], [[0.0, 0.0], [1.0, 1.0], [4.0, 0.0]])
 
     def test_staged_admission_drops_only_new_copper_on_bad_net(self):
         board = self._board([(0, 0), (2, 0), (1, 1)])

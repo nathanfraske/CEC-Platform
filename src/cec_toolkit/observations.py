@@ -12,7 +12,7 @@ def inspect(workspace, args, out):
         native_path(args["board"], workspace), set(args["nets"]) if "nets" in args else None
     )
     (out / "pad-groups.json").write_text(json.dumps(data, indent=2) + "\n")
-    return {key: value for key, value in data.items() if key != "open_pad_groups"}
+    return {key: value for key, value in data.items() if key not in ("open_pad_groups", "open_contacts")}
 
 
 def drc(workspace, args, out):
@@ -63,42 +63,84 @@ def rows(workspace, args, out):
     )
 
 
+def _route_geometry(board, k):
+    """Index native route geometry by UUID, independent of item order and net codes."""
+
+    def xy(point):
+        return point.x, point.y
+
+    layers = tuple(board.GetEnabledLayers().CuStack())
+    result = {}
+    for item in board.GetTracks():
+        if isinstance(item, k.PCB_VIA):
+            geometry = (
+                "via",
+                xy(item.GetPosition()),
+                item.GetDrill(),
+                item.GetViaType(),
+                tuple((layer, item.GetWidth(layer)) for layer in layers if item.IsOnLayer(layer)),
+            )
+        else:
+            start, end = xy(item.GetStart()), xy(item.GetEnd())
+            points = (start, xy(item.GetMid()), end) if isinstance(item, k.PCB_ARC) else (start, end)
+            geometry = item.GetLayer(), item.GetWidth(), min(points, points[::-1])
+        result[item.m_Uuid.AsString()] = (item.GetNetname(), geometry)
+    return result
+
+
+def _changed_route_nets(before, after, k):
+    previous, current = _route_geometry(before, k), _route_geometry(after, k)
+    changed = set()
+    for uid in previous.keys() | current.keys():
+        a, b = previous.get(uid), current.get(uid)
+        if a != b:
+            changed.update(record[0] for record in (a, b) if record is not None)
+    return changed
+
+
 def bends(workspace, args, out):
     import pcbnew as k
-    from .junctions import measure
+    import cec_swig_guard
+    from .junctions import measure, planar_nodes
 
+    cec_swig_guard.pin()
     path = native_path(args["board"], workspace)
     b = k.LoadBoard(str(path))
-    selected = re.compile(args.get("net_regex", ".*"))
+    if not b:
+        raise ValueError("KiCad could not open the routed board")
+    baseline_hash = None
+    changed = None
+    if "baseline_board" in args:
+        baseline = native_path(args["baseline_board"], workspace)
+        before = k.LoadBoard(str(baseline))
+        if not before:
+            raise ValueError("KiCad could not open the bend-audit baseline")
+        baseline_hash = sha(baseline)
+        changed = _changed_route_nets(before, b, k)
+    expression = re.compile(args["net_regex"]) if "net_regex" in args else None
+
+    def selected(name):
+        if expression is not None and expression.search(name):
+            return True
+        return name in changed if changed is not None else expression is None
+
     threshold = args.get("threshold_deg", 5.0)
     if not 0 < threshold <= 180:
         raise ValueError("Choose a threshold in (0, 180] degrees")
     departure_limit = args.get("departure_review_deg", 60.0)
     if not 0 <= departure_limit <= 180:
         raise ValueError("Choose a departure review angle between 0 and 180 degrees")
-    nodes = defaultdict(list)
+    nodes = planar_nodes(b, selected, k)
     vias = defaultdict(list)
     pads = defaultdict(list)
     for p in b.GetPads():
         pads[p.GetNetCode()].append(p)
     for t in b.GetTracks():
-        if not selected.search(t.GetNetname()):
+        if not selected(t.GetNetname()):
             continue
         if isinstance(t, k.PCB_VIA):
             pos = t.GetPosition()
             vias[t.GetNetCode(), pos.x, pos.y].append(t)
-            continue
-        ends = [t.GetStart(), t.GetEnd()]
-        for first, (a, z) in enumerate((ends, ends[::-1])):
-            dx, dy = z.x - a.x, z.y - a.y
-            if isinstance(t, k.PCB_ARC):
-                center = t.GetCenter()
-                rx, ry = a.x - center.x, a.y - center.y
-                dx, dy = -ry, rx
-                mid = t.GetMid()
-                if dx * (mid.x - a.x) + dy * (mid.y - a.y) < 0:
-                    dx, dy = -dx, -dy
-            nodes[t.GetNetCode(), t.GetLayer(), a.x, a.y].append((t, dx, dy))
     audit_forks = args.get("fork_overlap", False)
     landings = {} if audit_forks else None
     departures = measure(b, nodes, selected, departure_limit, k, landing_nodes=landings)
@@ -150,6 +192,9 @@ def bends(workspace, args, out):
         departure_groups=len(departures),
         acute_departures=sum(row["review"] for row in departures),
     )
+    if changed is not None:
+        detail.update(baseline_board_sha256=baseline_hash, changed_nets=sorted(changed))
+        result.update(baseline_board_sha256=baseline_hash, changed_net_count=len(changed))
     if audit_forks:
         from .forks import measure_overlaps
 

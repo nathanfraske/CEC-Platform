@@ -11,6 +11,14 @@ Start at the repository root. Codex discovers the four task skills in `.agents/s
 
 The command-line launcher takes a service first. Use `node scripts/cec-mcp-host.mjs board list`, `list timing` or `describe bulk_checkpoint` to discover the live contract. For the two registered campaign interfaces use `--schemas`, or `--call TOOL --json-file request.json`. The generic CLI and MCP share one typed tool registry; schema rejects unknown arguments. To browse additional standalone tools and their source paths, use `tool_search`.
 
+## Plan from design intent
+
+Run `board_intent` on the exact board. Follow [design-driven routing and thermal checks](pcb-intent.md) to read the route plan, name source and return contacts, and exercise the [two-load example](examples/pcb-intent/pcb-intent.json). Each native project captures its own constraints. The CEC source and candidate revisions can have different connectors, pin assignments and stacks.
+
+## Recheck each proposed repair
+
+Follow [repeatable PCB review](pcb-review.md) to attach return, pour, route and operating-mode constraints. Use `bulk_receive` at intake and before handoff. Read `review_state` and `review_scope` alongside the native result. The repair queue supports `bulk_trim_stub` for an explicitly selected exposed tip and `bulk_trial` for a proposed native route. Each compares two private refills. Use `board_thermal` to run the same field checks independently.
+
 ## Set up a checkout
 
 Use KiCad 10 with its matching `pcbnew` bindings and `kicad-cli`, Git, Node.js and Python 3.10 or newer. On Windows the Node launcher selects WSL by default. Run the following in the KiCad Linux/WSL environment at the repository root. Other hosts can use a compatible native Python. An editable install keeps the scripts and their profiles beside the Python packages.
@@ -28,14 +36,30 @@ The host launcher finds the checkout's `.venv`. From Windows set `CEC_WSL_DISTRO
 
 | Step | Operation | What it gives you |
 | --- | --- | --- |
+| Review projects | `board_review` with [a list of boards](examples/pcb-intent/cec-boards.json) | Combined repair plan, project index and independent sessions. See [batch review](pcb-intent.md#review-a-set-of-projects). |
+| Plan | `board_intent` with `board` | Inventory, critical paths, operating circuits, budgets, unassigned nets and profile identity |
 | Start | `bulk_begin` with `board` and `intent` | Session, original SHA-256, baseline revision, and any external dependencies |
 | Edit | `bulk_open`, then use KiCad, a bus router or your native board generator | Writable copy, including local project, rules, libraries and schematic hierarchy |
 | Save | `bulk_checkpoint` with `board`, `session`, `expected_revision` and `intent` | Atomic new head. Interim opens and incomplete zones are valid |
 | Alternatively, edit by ID | `bulk_apply` with `operations` (a JSON file), session, expected head and intent | One atomic revision for a coordinated sequence of typed moves, routes, rip-ups and zone edits |
 | Revisit or recover | `bulk_sessions`, `bulk_history`, `bulk_open` at any revision, and `bulk_restore` | Resume an interrupted edit or restore previous native bytes while retaining later revisions |
-| Review | `bulk_receive` on the chosen revision | Independent refill, saved checked-board hash, native DRC, uncapped connectivity, available schematic parity and ERC |
+| Review | `bulk_receive` on the chosen revision | Independent refill, native checks, whole-board and changed-route geometry, drill margin, filled copper, profiled returns, thermal modes and a repair queue |
 
 External board edits can replace any amount of copper or the entire design. The default checkpoint replaces the board inside the saved family. Set `replace_family` when changing schematic, rules, libraries or project settings together. All files supplied as `extra_files` must be local to the native project. Library dependencies outside the project are listed for the reviewer. UUID operations use integer nanometres and retain native membership rules. For repairs that require several passes, checkpoint each coherent intermediate state and run the costly electrical checks when they inform a design decision. The private edit paths accept whole-board selections, long polylines and large operation files without fixed counts or a private editing stopwatch. Inline lists and artifact previews are paged for readability. If a client imposes a call timeout, use the direct CLI with the same arguments and a request file. A failed batch leaves the previous head available. Concurrent writers must supply the revision they inspected.
+
+`bulk_receive` writes `bends.json` for all nets with routing edits since the session baseline. For a local check between two revisions, call `route_bends` with the earlier `baseline_board`. The report includes every net with added, removed or edited tracks, arcs or vias alongside any nets matched by `net_regex`.
+
+It also writes `pour-fill.json` on the independently refilled native board:
+authored versus actual filled area, fill fraction and disconnected sections per
+net/foil. A project-local `pour-fill-profile.json` is captured with the family
+and supplies explicit two-terminal same-component checks and optional path-gap
+probes. Use `pour_fill_audit` for a read-only check outside receiving. These
+observations never substitute a same-net trace/via network for a continuous
+pour. See [filled-pour measurement](fabrication-margins.md#measure-the-copper-that-actually-filled).
+
+The whole-board `route-craft.json` also reports `trace_overshoot_stub` when a track continues past a same-layer, same-net junction and the exposed copper has no further attachment. Each finding includes the junction and track-end coordinates, the protrusion measured to the copper tip and the native track UUID for review.
+
+The same report includes `trace_loops`. It finds closed pockets in the native trace, arc and land copper and records a cycle basis for paths that close through plated barrels across layers. Planar findings include pocket bounds, area and contributing trace UUIDs. It counts pockets below 0.001 mm² separately to limit polygonization noise. Review intentionally parallel power, Kelvin, and return paths before changing a loop. Run `fab_margins` with `pour_layers` for same-net poured copper, which has its own connectivity check. Scoped router calls focus on local craft and omit the whole-board loop scan.
 
 ```sh
 node scripts/cec-mcp-host.mjs board run bulk_begin --json '{"board":"design/module.kicad_pcb","intent":"Rebuild the memory escape and relocate its termination row"}'
@@ -65,6 +89,7 @@ Read `report.json` at the path in the receipt. The fixture's `adc-corridors.json
 | High-density escape and RF/digital channels | [BGA breakout](bga-breakout.md), [field sections and real pair geometry](hf-channel.md), [signed copper transfer](timed-copper.md) |
 | Bus routing and timing | [Spines, tuning windows and delay](bus-timing.md), [directional lane groups](lane-groups.md), `differential_chain` through series components, [curved fanouts and branches](hf-channel.md#curved-fanouts-and-branches), `route_bends` for native tangency and same-layer departures |
 | Placement and planes | [Dense device/child placement](dense-placement.md), `passive_rows` for ordered chain alignment, [via placement and native field modeling](via-placement.md) |
+| Fabrication margins | `fab_margins` for physical bore/foil clearance, solder-land via finish, and local return continuity. See the [fabrication review](fabrication-margins.md). |
 | CEC product workflows | [Original connected workbench](agent-directed-pcb-pipeline.md), [bulk editing and full receivers](agentic-bulk-edits.md), [thermal evidence](completed-thermal-leaves.md) |
 
 Product-specific pin maps, placement targets, delay limits and manufacturer stack assumptions belong in project profiles. The shared tools take these explicitly. The registry modules live under `src/cec_toolkit/ops_*.py`. Add each reusable operation with its schema, native implementation and a fixture that exercises its public entry point. The thin MCP and CLI adapters use the same registry. Keep single-board constructions in their projects until their inputs and results are portable.

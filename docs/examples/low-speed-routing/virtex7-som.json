@@ -1,0 +1,23 @@
+{
+  "net_names": [
+    "BOOT_M2",
+    "CARRIER_PRESENT_N",
+    "DONE",
+    "FLASH_RST_N",
+    "INIT_N",
+    "PROG_N",
+    "PUDC_N",
+    "REC_GRANTED",
+    "REC_HOLD_N",
+    "REC_REQ_N",
+    "REC_SELECT",
+    "SOM_DONE",
+    "SPD_SCL",
+    "SPD_SDA",
+    "USB_RESET_N",
+    "USB_TARGET_PRESENT"
+  ],
+  "min_trunk_mm": 2.0,
+  "max_added_mm": 1.25,
+  "max_added_fraction": 0.25
+}

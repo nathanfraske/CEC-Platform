@@ -487,8 +487,15 @@ def thermal_screen(path, *, board_hint, timeout_s=8.0, topology_observation=None
                 topology_receipt = topology_observation["mesh_receipt"]
             remaining = timeout_s - (time.monotonic() - started) - 0.15
             require(remaining > 0.2, "completed_thermal_preflight_deadline")
+            pitch = 0.4
+            if confirmation_index == 1:
+                # Rebuild a finer mesh from the same saved geometry. A receipt
+                # for the first pitch cannot authorize a different graph.
+                prior = (topology_receipt or {}).get("topology") or {}
+                pitch = (prior.get("selected_pitch_mm") or pitch) / 2.
+                topology_receipt = None
             solved, _, label = overlay._solve_thermal(str(path), board_hint=board_hint,
-                ambient=50.0, grid_mm=0.4, time_budget_s=remaining,
+                ambient=50.0, grid_mm=pitch, time_budget_s=remaining,
                 additional_h_W_m2K=0.0, case_cooling=False,
                 raster_topology_receipt=topology_receipt, continuation_dir=continuation_dir,
                 preparation_store=preparation, preparation_inputs=inputs)
@@ -513,6 +520,8 @@ def thermal_screen(path, *, board_hint, timeout_s=8.0, topology_observation=None
                 cooling=label, operation=operation, requested_currents=solved.nets_requested,
                 dropped_nets=solved.nets_dropped, absent_nets=solved.nets_absent,
                 geometry_source=meta["geometry_source"], source_geometry_sha256=meta["source_geometry_sha256"])
+            from cec_thermal_validation import observe as observe_mesh
+            result["screening"]["mesh_sample"] = observe_mesh(solved)
             result["screening"]["raster_topology"] = meta.get("raster_topology")
             require(operation["operation_complete"] and operation["current_injection_complete"]
                     and solved.nets_requested, "completed_thermal_incomplete_operation_or_injection")
@@ -647,6 +656,10 @@ def thermal_join(path, reports, *, board_hint, operating_plan=None):
             operation = screen["operation"]
             require(operation.get("operation_complete") is True
                     and operation.get("current_injection_complete") is True
+                    and operation.get("native_terminals_verified") is True
+                    and operation.get("outer_converged") is True
+                    and operation.get("board_outline_used") is True
+                    and (operation.get("energy_balance") or {}).get("balanced") is True
                     and operation.get("budget_exhausted") is False
                     and type(operation.get("thermal_iterations_completed")) is int
                     and operation["thermal_iterations_completed"] > 0
@@ -669,11 +682,23 @@ def thermal_join(path, reports, *, board_hint, operating_plan=None):
         require(min(rises) > .05 and abs(rises[0]-rises[1]) <= max(2., .2*max(rises)),
                 "thermal_confirmation_disagreement_or_zero_rise_mirage")
         result.update(complete=True, worst_rise_C=max(rises), worst_temperature_C=max(temperatures),
-                      design_screen_ok=max(rises) <= 30.0 and max(temperatures) <= 105.0)
+                      within_temperature_limits=max(rises) <= 30.0 and max(temperatures) <= 105.0)
+        from cec_thermal_validation import compare
+        samples = [row["screening"].get("mesh_sample") for row in reports]
+        if all(samples):
+            coarse, fine = sorted(samples, key=lambda s: -s["pitch_mm"])
+            mesh_errors = compare(coarse, fine)
+        else:
+            mesh_errors = ["missing_mesh_evidence"]
+        result["design_screen_ok"] = result["within_temperature_limits"] and not mesh_errors
+        result["mesh_review_errors"] = mesh_errors
+        result["mesh_confirmation_verified"] = not mesh_errors
+        if mesh_errors:
+            result["errors"].append("thermal_distinct_stable_mesh_confirmation_required")
         result["production_temperature_qualified"] = (
-            result["design_screen_ok"] and not any(result["physical_qualification_gaps"]))
+            result["design_screen_ok"] and not mesh_errors and not any(result["physical_qualification_gaps"]))
         result["ok"] = result["production_temperature_qualified"]
-        if not result["design_screen_ok"]:
+        if not result["within_temperature_limits"]:
             result["errors"].append("existing_thermal_temperature_limits_exceeded")
         if any(result["physical_qualification_gaps"]):
             result["errors"].append("source_package_or_installed_enclosure_temperature_evidence_missing")

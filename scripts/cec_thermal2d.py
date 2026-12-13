@@ -1,99 +1,25 @@
 #!/usr/bin/env python3
-"""cec_thermal2d.py -- 2.5D coupled electro-thermal FEA on real KiCad board copper.
+"""Steady 2.5D DC electrothermal screen for a native KiCad board.
 
-WHY THIS EXISTS
----------------
-The analytic model in cec_synth_pipeline.electrothermal_solve() applies the
-IPC-2221 *trace* formula on a single min-cut cross-section. That is correct and
-conservative for a narrow trace, but it is PESSIMISTIC for WIDE PLANES (a wide
-GND plane spreads heat laterally through far more perimeter than a trace of the
-same min-cut area) and BLIND to local pin/neck effects. This module settles
-stackup cost-down questions the IPC model cannot confidently assess, by solving
-the actual 2D copper geometry, layer by layer, electrically coupled through the
-board's REAL vias and plated through-hole pads.
+The terminal preflight checks the selected banks against native connectivity
+and the raster. Electrical links use saved filled copper, lands and routed
+metal. Planar conductance scales with the metal crossing a shared cell edge.
+Layer changes use segments of real plated vias and through-hole pads. The
+solver distributes each bank current over terminal pad cells by default.
+A same-net island can spread heat even when it carries no current.
 
-PHYSICS (implemented here)
---------------------------
-1. ELECTRICAL (per current-carrying net, independently):
-   - Rasterize the net's FILLED copper onto a grid (one node per copper cell per
-     layer).
-   - Adjacent same-net copper cells (same layer) are linked by a sheet resistor
-     R = sheet_R = rho_cu / t  [ohm/square]; the link conductance is sheet_R**-1
-     (square-grid: the per-square resistance is independent of cell size).
-   - Cells of the same net on DIFFERENT layers are linked ONLY where the board
-     has a REAL vertical connection -- a PCB_VIA or a plated through-hole (PTH)
-     pad. Each via/PTH is modeled as a series of plated-barrel SEGMENTS between
-     the adjacent copper layers it spans; the per-segment resistance is
-     rho_cu * L_segment / A_barrel, with A_barrel = pi * drill_d * t_plating and
-     L_segment = the center-to-center layer spacing from the STACKUP. Co-located
-     vias in one cell are PARALLEL. (The old model coupled wherever same-net
-     copper merely OVERLAPPED with a fixed near-zero R -- it ASSUMED a densely
-     stitched plane. A real sparse via field has much higher inter-layer R, so
-     the planes do NOT share current and the fed layer runs hotter. That is the
-     whole point of this upgrade.)
-   - Inject the net current I at SOURCE pads, extract at SINK pads, solve the
-     graph-Laplacian L V = b (one sink node pinned V=0).
-   - Local sheet current density K [A/m] from each link current.
-2. JOULE heat: per copper link, P = I_link^2 * R_link [W]; sheet links deposit as
-   an areal source on the two endpoint cells of their layer; barrel (via) links
-   deposit onto both endpoint layers at that (x,y) cell. Units check:
-   sheet_R[ohm/sq] * K[A/m]^2 = ohm * A^2 / m^2 = W/m^2. OK.
-3. THERMAL (whole board, ONE temperature field T(x,y), steady):
-       -div( klat * grad T ) + q_loss(T) = Q(x,y)
-   klat(cell) = sum_layers k_cu * t_cu (copper present) + k_fr4 * t_board
-     -- a lateral areal conductance [W/K] (thickness-integrated).
-   q_loss(T) = NONLINEAR per-area loss to ambient = both-face natural convection
-     h_conv(dT)*dT with h_conv = C_nat*dT^0.25, PLUS radiation
-     eps_rad*sigma*(T^4 - Tamb^4). Solved by Picard iteration to convergence. A
-     linear-h_eff fallback (the old lumped coefficient) is kept for back-compat /
-     the dashboard via nonlinear=False.
+Each link deposits I²R on its endpoints. A single thickness-integrated
+temperature field spreads heat laterally within the outline. Heat leaves
+through convection, radiation and declared contacts. A temperature-dependent
+copper resistivity couples the field back to the network. Read the signed
+energy ledger alongside the reported temperature and current-density fields.
 
-OUTPUT: a ThermalResult with the T grid, max_T, per-net max_T and current
-density, and grid metadata (mm extent) so a heatmap georeferences to the board.
-
-APPROXIMATIONS / LIMITS (be honest)
------------------------------------
-- 2.5D: copper is a stack of thin lateral conductors at one in-plane T(x,y);
-  through-thickness gradients within the board are ignored (fine for
-  copper-dominated lateral spreading; a true 3D solve differs slightly at hot
-  pins). The vertical (z) electrical path through vias IS resolved.
-- Convection/radiation are resolved nonlinearly per cell but with a uniform
-  C_nat / eps_rad (no local air-flow model). Lower C_nat models enclosed/still
-  air. The linear fallback (h_eff) reproduces the legacy behavior.
-- Via plating thickness defaults to an unqualified 25um numerical reference;
-  pass a source-bound minimum for rating work. The default is not a fabrication
-  guarantee or a minimum inferred from a published average.
-- Source/sink current injection is at pad centroids; connector pin bulk-contact
-  constriction inside the pin is not modeled.
-
-UPGRADE (2026-06-19) -- "as realistic as physically possible":
-- ROUTED TRACES are now rasterized + solved alongside filled zones (a current-
-  carrying PCB_TRACK/PCB_ARC heats up); sub-grid traces use EFFECTIVE-WIDTH sheet
-  conductance so a 0.2mm trace on a 0.3mm grid carries grid-independent R/Joule
-  (no fattened-cell under-prediction). include_traces=True by default.
-- PER-PIN AREA injection: each terminal's current is spread over its REAL pad
-  footprint cells (kills the centroid maxJ point singularity ~7x). area_injection=True.
-- maxJ is now a real volumetric current density (K / effective copper thickness),
-  not the old 0.0 stub.
-- rho(T): temperature-dependent copper resistivity via an outer Picard loop
-  (+2..+12C, one-signed). rho_T=True by default.
-- VIA-BARREL heat is deposited at the via cell (the bottleneck via is the hotspot).
-- Optional discrete sources (off by default): shunt I^2R (shunt_R_ohm), connector
-  per-pin contact R (r_contact_mohm), fixed component power (component_power, e.g.
-  the ESP32 ~0.4W); chassis-grounded MOUNTING-HOLE heat-sink (g_mount_W_per_K,
-  opt-in so existing goldens don't move); non-rect board mask (board_mask_enable).
-- SKIPPED per the plan as negligible: skin effect (skin depth 0.66mm@10kHz >> 35um
-  Cu -> DC sheet R correct <10kHz), small-LDO/INA self-heat (<1C), intra-layer
-  through-thickness gradient (sub-C), FR4/Cu emissivity split (~1C).
-
-SELF-TEST STATUS (2026-06-19, cec/routing container, scipy 1.17.1 / numpy 2.4.6):
-  A single-via-R rel_err 0.0% ; B stitched 11.5C vs unstitched 22.4C (1.95x hot) ;
-  C energy conservation 0.0% ; D nonlinear 2x/1x=1.67 (sub-linear) ; E grid 0.7%
-  change ; F trace R coarse-vs-fine 1.2% / vs closed-form 0.6%, trace dT 47.9C ;
-  G area-injection maxJ 245.6->35.3 (6.9x cut, phys 95.8 A/mm2) ; H via-barrel
-  hotspot lands at the via (40,12.1) max 186.6C ; I mount sink cools 728->377C,
-  g0==no-sink ; J rho(T) dT 63.6->85.1C one-signed, Joule 1.51->2.12W ; K shunt
-  I^2R 0.8W energy rel_err 0.0%. ALL_PASS (A-K). cupy unavailable -> scipy CG+Jacobi.
+Use the validation sweep before relying on a design comparison. Cells can
+underresolve narrow copper, terminal spreading, antipads and barrel geometry.
+Layer temperature differences, internal pin and package gradients, air flow
+and frequency-dependent losses are outside this model. The scenario must
+supply return currents and concurrent component losses. Review all inferred
+stack, plating and cooling inputs. See docs/pcb-review.md and --self-test.
 """
 from __future__ import annotations
 
@@ -131,6 +57,7 @@ STD_CU_LAYERS = {
     IN2_CU: "In2.Cu",
     IN3_CU: "In3.Cu",
     IN4_CU: "In4.Cu",
+    **{2 * (i + 1): f"In{i}.Cu" for i in range(5, 31)},
 }
 
 # Default EPS 4-layer stackup: dielectric core thicknesses [m] BETWEEN the
@@ -143,7 +70,7 @@ DEFAULT_DIELECTRIC_MM = {
 }
 # Physical top-to-bottom copper order.  Four-layer callers remain supported:
 # _layer_z_centers filters out layers with zero or absent copper weight.
-STACK_ORDER = ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]
+STACK_ORDER = ["F.Cu", *(f"In{i}.Cu" for i in range(1, 31)), "B.Cu"]
 
 
 def _active_stack_order(stackup_oz):
@@ -216,10 +143,14 @@ class ThermalResult:
     current_bottlenecks: list = field(default_factory=list)
     meta: dict = field(default_factory=dict)
 
+    board_mask: Optional[np.ndarray] = None
+    total_input_W: float = 0.0
+
     def summary(self) -> str:
         lines = [f"max_T={self.max_T:.1f}C (ambient {self.ambient:.0f}C, "
                  f"dT={self.max_T - self.ambient:.1f}C)  grid={self.grid_mm}mm  "
-                 f"Joule={self.total_joule_W:.3f}W loss={self.total_convected_W:.3f}W"]
+                 f"copper={self.total_joule_W:.4g}W input={self.total_input_W:.4g}W "
+                 f"convection={self.total_convected_W:.4g}W"]
         for n in sorted(self.per_net_maxT):
             lines.append(f"  net {n:<16s} maxT={self.per_net_maxT[n]:.1f}C  "
                          f"maxK={self.per_net_maxK.get(n,0):.1f} A/mm  "
@@ -472,6 +403,7 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
     for lid in layers:
         m = layer_masks[lid]
         R0 = sheetR[lid]
+        caps = width_frac.get((lid, "faces"))
         ys, xs = np.where(m)
         for y, x in zip(ys, xs):
             ca = grid.idx(x, y)
@@ -480,15 +412,19 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
             if x + 1 < grid.nx and m[y, x + 1]:
                 cb = grid.idx(x + 1, y)
                 b = node_of[(lid, cb)]
-                fr = min(wa, wf(lid, y, x + 1))
-                R = R0 / max(fr, 1e-3) * rscale(ca, cb, lid)
-                add(a, b, 1.0 / R); links.append((a, b, R, lid))
+                fr = min(wa, wf(lid, y, x + 1), caps[0, ca] if caps is not None else 1.)
+                if fr > 0:
+                    R = R0 / float(fr) * rscale(ca, cb, lid)
+                    add(a, b, 1.0 / R)
+                    links.append((a, b, R, lid))
             if y + 1 < grid.ny and m[y + 1, x]:
                 cb = grid.idx(x, y + 1)
                 b = node_of[(lid, cb)]
-                fr = min(wa, wf(lid, y + 1, x))
-                R = R0 / max(fr, 1e-3) * rscale(ca, cb, lid)
-                add(a, b, 1.0 / R); links.append((a, b, R, lid))
+                fr = min(wa, wf(lid, y + 1, x), caps[1, ca] if caps is not None else 1.)
+                if fr > 0:
+                    R = R0 / float(fr) * rscale(ca, cb, lid)
+                    add(a, b, 1.0 / R)
+                    links.append((a, b, R, lid))
 
     # vertical via / PTH barrel links -- ONLY at real connectors, between
     # adjacent same-net copper layers.
@@ -579,6 +515,7 @@ def _solve_net_electrical(layer_masks, vertical_at_cell, src_cells, sink_cells, 
         sink_nodes=len(sink_nodes), represented_source_A=float(physical_rhs[physical_rhs > 0].sum()),
         represented_sink_A=float(-physical_rhs[physical_rhs < 0].sum()), omitted_terminal_nodes=0,
         signed_balance_A=float(physical_rhs.sum()), terminal_work_W=float(physical_rhs @ V),
+        terminal_span_mV=float(1000 * (V[physical_rhs > 0].max() - V[physical_rhs < 0].min())),
         physical_node_count=N, contact_dof_count=D, exact_contact_constraints=N-D,
         kirchhoff_residual_basis='exact_contact_supernodes',
         kirchhoff_relative_residual=float(np.linalg.norm(residual[keep]) /
@@ -640,6 +577,7 @@ def _solve_prepared_electrical_graph(graph, backend):
         represented_source_A=float(physical_rhs[physical_rhs > 0].sum()),
         represented_sink_A=float(-physical_rhs[physical_rhs < 0].sum()),
         omitted_terminal_nodes=0, signed_balance_A=float(physical_rhs.sum()), terminal_work_W=float(physical_rhs @ V),
+        terminal_span_mV=float(1000 * (V[physical_rhs > 0].max() - V[physical_rhs < 0].min())),
         physical_node_count=n, contact_dof_count=d, exact_contact_constraints=n-d,
         kirchhoff_residual_basis='exact_contact_supernodes',
         kirchhoff_relative_residual=float(np.linalg.norm(residual[keep]) /
@@ -905,7 +843,11 @@ def _joule_from_solution(sol, grid: Grid, width_frac=None, oz_by_layer=None):
             if wm is not None:
                 wfa = wm[ya, xa] if wm[ya, xa] > 0 else 1.0
                 wfb = wm[yb, xb] if wm[yb, xb] > 0 else 1.0
-            t_eff = t_cu * max(min(wfa, wfb), 1e-3)
+            frac = max(min(wfa, wfb), 1e-3)
+            caps = width_frac.get((lid, "faces"))
+            if caps is not None:
+                frac = min(frac, float(caps[int(ya != yb), min(nodes[a][1], nodes[b][1])]))
+            t_eff = t_cu * frac
             J = K / t_eff                      # A/m^2
             if J > maxJ:
                 maxJ = J
@@ -970,6 +912,9 @@ def _current_field_from_solution(sol, grid: Grid, width_frac=None,
             wfa = float(wm[ya, xa]) if wm[ya, xa] > 0 else 1.0
             wfb = float(wm[yb, xb]) if wm[yb, xb] > 0 else 1.0
         frac = max(min(wfa, wfb), 1e-3)
+        caps = width_frac.get((lid, "faces"))
+        if caps is not None:
+            frac = min(frac, float(caps[int(ya != yb), min(ca, cb)]))
         width_mm = grid.grid_mm * frac
         thickness_mm = max(float(oz_by_layer.get(lid, 1.0)), 1e-6) * OZ_M * 1e3
         area_mm2 = max(width_mm * thickness_mm, 1e-12)
@@ -1036,7 +981,7 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
                    backend="auto", max_picard=60, tol=1e-3, verbose=False,
                    mount_cells=None, g_mount_W_per_K=0.0, t_chassis=None,
                    extra_sink_cells=None, g_extra_W_per_K=0.0,
-                   board_mask=None, additional_h_W_m2K=0.0,
+                   board_mask=None, additional_h_W_m2K=0.0, contact_G=None,
                    continuation=None, initial_iteration=None):
     """Steady screened-Poisson with NONLINEAR vertical loss:
         -div(klat grad T) + q_loss(T) = Qareal
@@ -1063,6 +1008,10 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
         raise ValueError("additional cooling coefficient must be finite and nonnegative")
     N = nx * ny
     A = grid.cell_area_m2
+    if board_mask is not None:
+        klat = np.where(board_mask, klat, 0.)
+        if np.any(Q_areal[~board_mask]):
+            raise ValueError("thermal_heat_outside_physical_domain")
     L_lat = _build_lateral(klat, grid)
     q = Q_areal.ravel()
     Ta = ambient
@@ -1085,6 +1034,12 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
             if 0 <= c < N:
                 g_sink[c] += g_extra_W_per_K
 
+    if contact_G is not None:
+        g_sink += np.asarray(contact_G).ravel()
+    if np.ndim(Tch):
+        Tch = np.broadcast_to(Tch, (ny, nx)).ravel()
+    # Excluded cells are isolated numerical placeholders pinned to ambient.
+    outside = 0. if board_mask is None else (~board_mask).ravel().astype(float)
     def g_of_T(Tcell):
         dT = np.maximum(Tcell - Ta, 0.0)
         if not nonlinear:
@@ -1125,8 +1080,8 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
         iteration_started = time.monotonic()
         g = g_of_T(T)
         diag_loss = g * A
-        Msolve.setdiag(L_diag + diag_loss + g_sink)
-        rhs = g * A * Ta + q * A + g_sink * Tch
+        Msolve.setdiag(L_diag + diag_loss + g_sink + outside)
+        rhs = (diag_loss + outside) * Ta + q * A + g_sink * Tch
         # Build the AMG hierarchy ONCE (on iter-1's warmed matrix, not the near-singular iter-0 one) and reuse
         # it as the CG preconditioner for the rest of the Picard loop. The matrix STRUCTURE is fixed and the
         # diagonal drifts only mildly, so one hierarchy serves all iterations -- and the per-iteration AMG
@@ -1155,6 +1110,8 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
         if nonlinear:
             # under-relax for stability of the dT^1.25 / T^4 loss
             Tnew = 0.5 * Tnew + 0.5 * T
+        if board_mask is not None:
+            Tnew[~board_mask.ravel()] = Ta
         delta = np.max(np.abs(Tnew - T))
         T = Tnew
         if verbose:
@@ -1921,7 +1878,8 @@ def _stream_copper_rasters(board, grid, grid_layer_for_phys, stackup_oz,
     net_layer_mask, net_zone_mask, net_width_frac, net_pad_mask = {}, {}, {}, {}
     inactive_packed, net_order = {}, {}
     copper_any = np.zeros((grid.ny, grid.nx), dtype=bool)
-    klat = np.full((grid.ny, grid.nx), K_FR4 * T_BOARD)
+    thickness_m = board.GetDesignSettings().GetBoardThickness() * 1e-9
+    klat = np.full((grid.ny, grid.nx), K_FR4 * thickness_m)
     _deadline_check()
     polys = _zone_polys(board, grid_layer_for_phys)
     for (net, std), plist in polys.items():
@@ -2085,31 +2043,29 @@ def solve_board_thermal(board_path,
                         t_chassis=None,
                         chassis_refs=None,
                         g_chassis_W_per_K=0.0,
-                        board_mask_enable=False,
+                        board_mask_enable=True,
                         time_budget_s=None,
                         raster_topology_limits=None,
                         raster_topology_receipt=None,
                         continuation_dir=None):
     """2.5D electro-thermal solve on a real board.
 
-    stackup_oz:   dict std-layer -> oz-equivalent copper thickness (default
-        F/B=1, In1/In2=0.5). Six-layer profiles include In3/In4.
+    stackup_oz:   optional dict std-layer -> oz-equivalent copper thickness.
+        Defaults to the native stack with a reported nominal fallback.
     net_currents: dict net -> total current [A].
     t_plating_um: via/PTH barrel plating thickness [um]. The 25um default is an
         unqualified numerical reference, not a factory minimum. Rating work
         requires an independently source-bound minimum and process acceptance.
     dielectric_mm: optional dict (std_a,std_b)->core thickness mm for via segment
-        lengths (defaults to the EPS stackup).
+        lengths. Inspect the selected stack and inferred spacing in the result.
     nonlinear:    True -> nonlinear convection (C_nat*dT^0.25) + radiation, Picard
         solved. False -> legacy linear lumped h_eff (back-compat / dashboard).
     backend:      'auto'|'cpu'|'gpu' -- GPU (cupy) used only for large solves if
         importable; always falls back to scipy.
     via_R:        DEPRECATED. The old fixed copper-overlap stitch resistance.
 
-    UPGRADE knobs (all default to the realistic behavior; back-compat where noted):
-    include_traces:  rasterize routed PCB_TRACK/PCB_ARC copper ALONGSIDE filled
-        zones so a current-carrying trace heats up (a sub-grid 0.2mm trace gets
-        effective-width sheet conductance -> grid-independent R/Joule). Default True.
+    include_traces: include routed tracks and arcs alongside saved zone fills.
+        Use multiple pitches to check the resistance of narrow connections.
     area_injection:  inject each terminal's current over its REAL pad footprint
         cells (kills the centroid maxJ point singularity). Default True.
     ideal_pad_faces: exactly constrain cells within each same-layer pad face
@@ -2124,10 +2080,9 @@ def solve_board_thermal(board_path,
         layer names.  Omitting the layer keys preserves the historical all-layer
         PTH injection used for soldered connector pins.
     rho_T:           temperature-dependent copper resistivity rho(T) via an outer
-        Picard loop (R *= 1 + ALPHA_CU*(T_link-20)). +2..+12C, one-signed. Default True.
+        Picard loop (R *= 1 + ALPHA_CU*(T_link-20)). Default True.
     shunt_R_ohm:     dict ref->ohm (or a single float applied to every RS* shunt) ->
-        deposit I^2*R as a discrete heat source at the shunt + add it as the series
-        element of its _HI/_LO net. Default None (off).
+        deposit I^2*R as a discrete heat source at the shunt. Default None (off).
     r_contact_mohm:  per-pin connector contact resistance [mOhm] -> I_pin^2*R at each
         J_IN*/J_OUT* power pad. Default 0 (off).
     component_power: dict exact ref->watts for fixed dissipators. Reference
@@ -2135,11 +2090,11 @@ def solve_board_thermal(board_path,
     additional_h_W_m2K: nonnegative scalar or grid-shaped array of incremental
         effective convection. Added once per board cell to the existing boundary
         model and loss accounting; this is not an airflow/package-temperature solve.
-    g_mount_W_per_K: chassis heat-sink conductance per mounting hole [W/K]. Default 0
-        (OFF -> byte-identical to legacy; the deployed-board correction is opt-in so
-        existing goldens don't move silently).
-    t_chassis:       chassis temperature for the mount sink (default = ambient).
-    board_mask_enable: zero convective loss outside the board outline (non-rect boards).
+    g_mount_W_per_K: conductance per represented mounting site [W/K]. Default 0.
+    g_chassis_W_per_K: total conductance per selected reference, distributed
+        over projected pad area. Supply chassis_refs for these contacts.
+    t_chassis:       chassis temperature (default = ambient).
+    board_mask_enable: limit conduction and cooling to the physical outline by default.
     raster_topology_limits: optional tighter work bounds for the automatic native
         terminal/raster preflight. Refinement changes only mesh pitch, never
         copper, currents or boundary conditions; it does not certify convergence.
@@ -2155,13 +2110,22 @@ def solve_board_thermal(board_path,
     global _SOLVE_DEADLINE
     _SOLVE_DEADLINE = (None if time_budget_s is None else _t_start + time_budget_s)
     import pcbnew
-    if stackup_oz is None:
-        stackup_oz = {"F.Cu": 1.0, "In1.Cu": 0.5, "In2.Cu": 0.5, "B.Cu": 1.0}
     if net_currents is None:
         net_currents = {}
-    t_plating_m = max(t_plating_um, 1e-3) * 1e-6
-    z_centers = _layer_z_centers(stackup_oz, dielectric_mm)
+    if not math.isfinite(t_plating_um) or t_plating_um <= 0:
+        raise ValueError("thermal_positive_plating_required")
+    t_plating_m = t_plating_um * 1e-6
     board = pcbnew.LoadBoard(board_path)
+    enabled = list(board.GetEnabledLayers().CuStack())
+    names = _enabled_std_layers(board, STD_CU_LAYERS)
+    if len(names) != len(enabled):
+        raise ValueError("thermal_unsupported_copper_layer")
+    from cec_thermal_domain import stack
+    stackup_oz, dielectric_mm, stack_origin = stack(
+        board_path, board, names, stackup_oz, dielectric_mm, OZ_M)
+    z_centers = _layer_z_centers({n: stackup_oz[n] for n in names.values()}, dielectric_mm)
+    if via_R is not None:
+        raise ValueError("thermal_artificial_overlap_stitches_unsupported")
 
     # Use exactly the same native identity/candidate-bank proof as routing.
     # Do this before allocating a field: ambiguous or missing configured heat
@@ -2207,6 +2171,9 @@ def solve_board_thermal(board_path,
     grid_layer_for_phys = dict(STD_CU_LAYERS)
     xmin, ymin, xmax, ymax = _board_geometry(board)
     grid = Grid(xmin, ymin, xmax, ymax, grid_mm)
+    from cec_thermal_domain import outline_mask, contact_map, ledger
+    physical = (outline_mask(board, grid) if board_mask_enable
+                else np.ones((grid.ny, grid.nx), dtype=bool))
     continuation = None
     if continuation_dir is not None:
         import cec_force_current as force
@@ -2265,6 +2232,9 @@ def solve_board_thermal(board_path,
                 operation_refusal=reason, field_computed=False,
                 numerical_qualification=False, raster_topology=topology,
                 current_binding=current_binding, stackup_oz=stackup_oz))
+    from cec_thermal_faces import conductors, face_widths
+    sheet_faces = {}
+    metals = None
     net_layer_mask = rasters['net_layer_mask']
     net_zone_mask = rasters['net_zone_mask']
     net_width_frac = rasters['net_width_frac']
@@ -2279,8 +2249,6 @@ def solve_board_thermal(board_path,
             dict(phase='immutable_numerical_inputs_prepared'), yield_after=False)
         continuation._storage_bound()
         inputs_fresh = True
-    # high-Z INA sense-INPUT pad copper (carries ~0 current): used to strip mis-routed
-    # Kelvin sense-tap copper from each net's current graph (shared id with cec_score).
     n_vias = sum(1 for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T)
     n_pth = sum(1 for fp in board.GetFootprints() for p in fp.Pads()
                 if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH)
@@ -2291,8 +2259,9 @@ def solve_board_thermal(board_path,
               f"{n_trk} routed tracks (traces={'on' if include_traces else 'off'})")
 
     mount_cells = _mount_cells(board, grid) if g_mount_W_per_K > 0 else set()
-    chassis_cells = (_refs_pad_cells(board, grid, chassis_refs)
-                     if (chassis_refs and g_chassis_W_per_K > 0) else set())
+    if any(not physical.flat[c] for c in mount_cells):
+        raise ValueError("thermal_mount_outside_board")
+    chassis_G = contact_map(board, grid, chassis_refs, g_chassis_W_per_K, physical)
 
     # shunt resistance map (ref -> ohm); single float -> apply to all RS*
     shunt_map = {}
@@ -2329,8 +2298,11 @@ def solve_board_thermal(board_path,
     # We solve all nets, build Q, run the thermal solve, then (rho_T) feed the
     # resulting T back as a per-link resistance scale and repeat to convergence.
     T = np.full((grid.ny, grid.nx), ambient + 1.0)
-    n_outer = 5 if rho_T else 1
+    # High-loss boards may still be moving at iteration five. Preserve
+    # the full-field stopping test and operation deadline throughout.
+    n_outer = 12 if rho_T else 1
     prev_maxT = None
+    field_delta = None
     _budget_hit = False
     _budget_phase = None
     _thermal_iterations_completed = 0
@@ -2344,6 +2316,7 @@ def solve_board_thermal(board_path,
                 or saved['T'].shape != T.shape):
             raise ValueError('thermal_coupled_continuation_denominator_or_shape_changed')
         T, prev_maxT = saved['T'], saved['prev_maxT']
+        field_delta = saved.get('field_delta')
         _thermal_iterations_completed = saved['thermal_iterations_completed']
         if saved['phase'] == 'final':
             Q, copper_joule_Q = saved['Q'], saved['copper_joule_Q']
@@ -2369,7 +2342,7 @@ def solve_board_thermal(board_path,
         kept_bottlenecks = sorted(current_bottlenecks, key=rank, reverse=True)[:512]
         state = dict(phase=phase, outer=outer_index, next_net=next_net, thermal_inner=inner,
             electrical_inner=electrical_inner,
-            net_order=list(net_currents), T=T, prev_maxT=prev_maxT,
+            net_order=list(net_currents), T=T, prev_maxT=prev_maxT, field_delta=field_delta,
             thermal_iterations_completed=_thermal_iterations_completed,
             Q=copper_joule_Q if phase == 'temperature' else Q, copper_joule_Q=copper_joule_Q,
             per_net_maxK=per_net_maxK, per_net_maxJ=per_net_maxJ,
@@ -2506,9 +2479,9 @@ def solve_board_thermal(board_path,
                 src = [(std_to_phys[s], c) for (s, c) in src_raw]
                 sink = [(std_to_phys[s], c) for (s, c) in sink_raw]
 
-            weighted_terminals = {}
+            weighted_terminals, branch_contacts = {}, {}
             if isinstance((src_sink_override or {}).get(net), dict):
-                from cec_thermal_weighted_boundaries import branch_cells
+                from cec_thermal_weighted_boundaries import branch_cells, bank_voltages
                 for side in ('src', 'sink'):
                     branches = src_sink_override[net].get(side + '_branches_A')
                     if branches is not None:
@@ -2520,7 +2493,9 @@ def solve_board_thermal(board_path,
                             else:
                                 selected = _terminal_cells_for_refs(pad_map, net, row['refs'], row.get('layers'))
                             return [(std_to_phys[s], c) for s, c in selected]
-                        weighted_terminals[side] = branch_cells(branches, select_branch, I)
+                        branch_contacts[side] = []
+                        weighted_terminals[side] = branch_cells(
+                            branches, select_branch, I, contacts=branch_contacts[side])
                 if 'src' in weighted_terminals: src = list(weighted_terminals['src'])
                 if 'sink' in weighted_terminals: sink = list(weighted_terminals['sink'])
 
@@ -2552,7 +2527,6 @@ def solve_board_thermal(board_path,
                           for k, v in groups.items()}
 
             vat = vertical_by_net.get(net, {})
-
             # Solve ALL real same-net copper. A high-impedance IC input does
             # not make a physical connector-to-shunt bypass high impedance.
             # Dead-end Kelvin copper naturally carries ~zero current; a real
@@ -2574,6 +2548,15 @@ def solve_board_thermal(board_path,
                 checkpoint('electrical', outer, net_index, electrical_inner=dict(
                     net=net, current_A=I, stage='voltage', graph=graph))
             try:
+                if net not in sheet_faces:
+                    if metals is None:
+                        metals = conductors(board, names, set(net_currents), include_traces, _deadline_check)
+                    sheet_faces[net] = {lid: face_widths(metals.get((net, names[lid])), mask,
+                                                         grid, _deadline_check)[0]
+                                        for lid, mask in masks.items() if mask.any()}
+                for lid, faces in sheet_faces[net].items():
+                    wfrac_by_layer[lid, "faces"] = faces
+
                 sol = None if electrical_inner is not None else _solve_net_electrical(
                     masks, vat, src, sink, I, grid, oz_by_layer,
                     z_centers, t_plating_m, backend=backend,
@@ -2595,9 +2578,6 @@ def solve_board_thermal(board_path,
                 _budget_hit = True
                 _budget_phase = "electrical"
                 break
-            if via_R is not None and electrical_inner is None:  # deprecated overlap stitch
-                sol = _augment_overlap_stitch(sol, masks, grid, via_R, I, src, sink,
-                                              oz_by_layer, backend)
             if sol is None and electrical_inner is None:
                 net_drop_reasons[net] = ("src/sink on disconnected copper islands "
                                          "(open circuit -- no current injected)")
@@ -2616,6 +2596,9 @@ def solve_board_thermal(board_path,
                 q, maxK, maxJ, tW = _joule_from_solution(
                     sol, grid, width_frac=wfrac_by_layer, oz_by_layer=oz_by_layer)
                 accounting = dict(sol.get('accounting') or {})
+            if branch_contacts:
+                solved = electrical_inner['solution'] if electrical_inner is not None else sol
+                accounting['banks'] = bank_voltages(solved, branch_contacts)
             terminal_W = accounting.get('terminal_work_W', math.nan)
             residual_W = abs(tW - terminal_W)
             energy_ok = (math.isfinite(terminal_W) and
@@ -2668,14 +2651,14 @@ def solve_board_thermal(board_path,
             iy, ix = divmod(c, grid.nx)
             Q[iy, ix] += w / grid.cell_area_m2
 
+        previous_T = T
         try:
             T = _thermal_solve(klat, Q, grid, ambient, h_eff=h_eff, nonlinear=nonlinear,
                                c_nat=c_nat, eps_rad=eps_rad, backend=backend,
                                verbose=verbose and (outer == n_outer - 1),
                                mount_cells=mount_cells,
                                g_mount_W_per_K=g_mount_W_per_K, t_chassis=t_chassis,
-                               extra_sink_cells=chassis_cells,
-                               g_extra_W_per_K=g_chassis_W_per_K,
+                               board_mask=physical, contact_G=chassis_G,
                                additional_h_W_m2K=additional_h_W_m2K,
                                continuation=(lambda inner, delta, elapsed: checkpoint(
                                    'temperature', outer, len(net_currents), inner, batch_next_cost_s=elapsed))
@@ -2694,7 +2677,8 @@ def solve_board_thermal(board_path,
         mt = float(T.max())
         if verbose and rho_T:
             print(f"  rho(T) outer it{outer}: max_T={mt:.2f}")
-        if prev_maxT is not None and abs(mt - prev_maxT) < 0.3:
+        field_delta = float(np.max(np.abs(T[physical] - previous_T[physical])))
+        if prev_maxT is not None and field_delta < 0.3:
             prev_maxT = mt
             checkpoint('final', n_outer, len(net_currents))
             break
@@ -2704,9 +2688,12 @@ def solve_board_thermal(board_path,
 
     per_net_maxT = _stream_per_net_max_temperature(T, rasters, grid)
 
-    loss_W = _total_loss_W(T, grid, ambient, h_eff=h_eff, nonlinear=nonlinear,
-                           c_nat=c_nat, eps_rad=eps_rad,
-                           additional_h_W_m2K=additional_h_W_m2K)
+    energy = ledger(T, grid, physical, ambient, nonlinear=nonlinear, h_eff=h_eff, c_nat=c_nat,
+                    eps_rad=eps_rad, sigma=SIGMA_SB, extra_h=additional_h_W_m2K,
+                    case_G=chassis_G, case_T=t_chassis, mount_cells=mount_cells,
+                    mount_G=g_mount_W_per_K, copper_W=total_joule, component_W=component_W)
+    outer_converged = not _budget_hit and (not rho_T or (
+        _thermal_iterations_completed >= 2 and field_delta is not None and field_delta < .3))
 
     # per std-layer copper masks (zones + traces + pads) for the dashboard overlay
     layer_copper_mask = rasters['layer_copper_mask']
@@ -2732,10 +2719,11 @@ def solve_board_thermal(board_path,
         current_bottlenecks, key=_bottleneck_rank, reverse=True)[:512]
 
     res = ThermalResult(
-        T=T, max_T=float(T.max()), ambient=ambient, grid_mm=grid_mm,
+        T=T, max_T=float(T[physical].max()), ambient=ambient, grid_mm=grid_mm,
         extent_mm=(xmin, ymin, xmax, ymax),
         per_net_maxT=per_net_maxT, per_net_maxK=per_net_maxK, per_net_maxJ=per_net_maxJ,
-        total_joule_W=total_joule + component_W, total_convected_W=loss_W,
+        total_joule_W=total_joule, total_convected_W=energy["convection_W"],
+        total_input_W=energy["total_input_W"], board_mask=physical,
         nets_requested={n: i for n, i in net_currents.items() if i > 0},
         nets_dropped=dict(net_drop_reasons),
         nets_absent=dict(nets_absent),
@@ -2747,6 +2735,11 @@ def solve_board_thermal(board_path,
         component_heat_density=Q - copper_joule_Q,
         current_bottlenecks=current_bottlenecks,
         meta={"stackup_oz": stackup_oz, "dielectric_mm": dielectric_mm,
+              "load_basis": "explicit" if any(net_currents.values()) or component_power else "unloaded",
+              "energy_balance": energy, "outer_converged": outer_converged,
+              "outer_field_delta_K": field_delta, "board_outline_used": bool(board_mask_enable),
+              "stack_assumptions": {**stack_origin, "default_spacing": stack_origin["spacing"] not in ("native", "specified"),
+                                    "plating_um": t_plating_um},
               "native_copper_graph_policy": "all_actual_same_net_copper_no_value_based_suppression",
               "sense_copper_stripped": False,
               # A previous Picard field is useful diagnostic evidence, NOT a
@@ -3193,31 +3186,27 @@ def run_self_tests():
         "pass": tG}
 
     # ============== TEST H: VIA-barrel hotspot on the real bottleneck board ===
-    import os as _os
-    via_board = "build/via-test/eps-via-bottleneck.kicad_pcb"
-    if _os.path.exists(via_board):
-        rH = solve_board_thermal(
-            via_board, net_currents={"12V": 40.0},
-            src_sink_override={"12V": {"refs_src": ["J_IN1"], "refs_sink": ["J_OUT1"]}},
-            ambient=50.0, grid_mm=0.3, rho_T=False)
-        TH = rH.T
-        iy, ix = np.unravel_index(np.argmax(TH), TH.shape)
-        hx = rH.extent_mm[0] + (ix + 0.5) * rH.grid_mm
-        hy = rH.extent_mm[1] + (iy + 0.5) * rH.grid_mm
-        # vias are at (40,12) and (40,18). The hotspot must be at a via (x~40, y in {12,18}).
-        near_via = (abs(hx - 40.0) <= 1.5) and (min(abs(hy - 12.0), abs(hy - 18.0)) <= 1.5)
-        tH = near_via and (rH.max_T - 50.0 > 20.0)
-        results["H_via_barrel_hotspot"] = {
-            "max_T_C": round(rH.max_T, 1), "hotspot_xy_mm": [round(hx, 1), round(hy, 1)],
-            "vias_at": [[40, 12], [40, 18]], "hotspot_at_via": bool(near_via),
-            "maxJ_A_per_mm2": round(max(rH.per_net_maxJ.values()) if rH.per_net_maxJ else 0, 1),
-            "pass": tH}
-    else:
-        tH = False
-        results["H_via_barrel_hotspot"] = {
-            "skipped": "required board build/via-test/eps-via-bottleneck.kicad_pcb missing",
-            "pass": False,
-        }
+    import tempfile
+    from cec_thermal_coupon import write_via_coupon
+    staging = tempfile.TemporaryDirectory(prefix="thermal-transfer-")
+    via_board = staging.name + "/transfer.kicad_pcb"
+    write_via_coupon(via_board)
+    rH = solve_board_thermal(
+        via_board, net_currents={"12V": 40.0},
+        src_sink_override={"12V": {"refs_src": ["J_IN1"], "refs_sink": ["J_OUT1"]}},
+        ambient=50.0, grid_mm=0.3, rho_T=False)
+    TH = rH.T
+    iy, ix = np.unravel_index(np.argmax(TH), TH.shape)
+    hx = rH.extent_mm[0] + (ix + 0.5) * rH.grid_mm
+    hy = rH.extent_mm[1] + (iy + 0.5) * rH.grid_mm
+    # vias are at (40,12) and (40,18). The hotspot must be at a via (x~40, y in {12,18}).
+    near_via = (abs(hx - 40.0) <= 1.5) and (min(abs(hy - 12.0), abs(hy - 18.0)) <= 1.5)
+    tH = near_via and (rH.max_T - 50.0 > 20.0)
+    results["H_via_barrel_hotspot"] = {
+        "max_T_C": round(rH.max_T, 1), "hotspot_xy_mm": [round(hx, 1), round(hy, 1)],
+        "vias_at": [[40, 12], [40, 18]], "hotspot_at_via": bool(near_via),
+        "maxJ_A_per_mm2": round(max(rH.per_net_maxJ.values()) if rH.per_net_maxJ else 0, 1),
+        "pass": tH}
     PASS &= tH
 
     # ============== TEST I: mounting-hole chassis heat-sink ===================
@@ -3257,32 +3246,26 @@ def run_self_tests():
     # few C above the rho_T=OFF result (copper R rises with T -> more Joule), and the
     # ratio must match ~(1+ALPHA_CU*dT) within reason. Uses the real board solve for
     # the OFF/ON comparison on the via board (single net, clean).
-    if _os.path.exists(via_board):
-        rOff = solve_board_thermal(
-            via_board, net_currents={"12V": 25.0},
-            src_sink_override={"12V": {"refs_src": ["J_IN1"], "refs_sink": ["J_OUT1"]}},
-            ambient=50.0, grid_mm=0.3, rho_T=False)
-        rOn = solve_board_thermal(
-            via_board, net_currents={"12V": 25.0},
-            src_sink_override={"12V": {"refs_src": ["J_IN1"], "refs_sink": ["J_OUT1"]}},
-            ambient=50.0, grid_mm=0.3, rho_T=True)
-        dT_off = rOff.max_T - 50.0
-        dT_on = rOn.max_T - 50.0
-        rose = dT_on > dT_off + 0.3
-        # joule should also have risen (more dissipation at higher R)
-        jrose = rOn.meta["copper_joule_W"] >= rOff.meta["copper_joule_W"] - 1e-6
-        tJ = rose and jrose
-        results["J_rho_T_picard"] = {
-            "dT_rhoT_off_C": round(dT_off, 2), "dT_rhoT_on_C": round(dT_on, 2),
-            "joule_off_W": round(rOff.meta["copper_joule_W"], 3),
-            "joule_on_W": round(rOn.meta["copper_joule_W"], 3),
-            "one_signed_rise": bool(rose), "pass": tJ}
-    else:
-        tJ = False
-        results["J_rho_T_picard"] = {
-            "skipped": "required board build/via-test/eps-via-bottleneck.kicad_pcb missing",
-            "pass": False,
-        }
+    rOff = solve_board_thermal(
+        via_board, net_currents={"12V": 25.0},
+        src_sink_override={"12V": {"refs_src": ["J_IN1"], "refs_sink": ["J_OUT1"]}},
+        ambient=50.0, grid_mm=0.3, rho_T=False)
+    rOn = solve_board_thermal(
+        via_board, net_currents={"12V": 25.0},
+        src_sink_override={"12V": {"refs_src": ["J_IN1"], "refs_sink": ["J_OUT1"]}},
+        ambient=50.0, grid_mm=0.3, rho_T=True)
+    dT_off = rOff.max_T - 50.0
+    dT_on = rOn.max_T - 50.0
+    rose = dT_on > dT_off + 0.3
+    # joule should also have risen (more dissipation at higher R)
+    jrose = rOn.meta["copper_joule_W"] >= rOff.meta["copper_joule_W"] - 1e-6
+    tJ = rose and jrose and rOn.meta["outer_converged"]
+    results["J_rho_T_picard"] = {
+        "dT_rhoT_off_C": round(dT_off, 2), "dT_rhoT_on_C": round(dT_on, 2),
+        "joule_off_W": round(rOff.meta["copper_joule_W"], 3),
+        "joule_on_W": round(rOn.meta["copper_joule_W"], 3),
+        "one_signed_rise": bool(rose), "pass": tJ}
+    staging.cleanup()
     PASS &= tJ
 
     # ============== TEST K: shunt I^2R discrete heat source ===================
@@ -3350,15 +3333,43 @@ def main(argv=None):
                         help="run the complete A-K validation suite")
     parser.add_argument("--linear", action="store_true",
                         help="disable nonlinear convection/radiation for --board")
+    from pathlib import Path
+    parser.add_argument("--scenario", type=Path,
+                        help="JSON with net_currents, src_sink_override, stackup_oz and/or component_power")
+    parser.add_argument("--unloaded", action="store_true", help="Explicit zero-power diagnostic")
+    parser.add_argument("--grid-mm", type=float, default=.3)
     args = parser.parse_args(argv)
 
     if args.self_test:
         ok, _ = run_self_tests()
         return 0 if ok else 1
 
-    result = solve_board_thermal(args.board, verbose=True,
-                                 nonlinear=not args.linear)
+    if bool(args.scenario) == args.unloaded:
+        parser.error("--board requires --scenario FILE or explicit --unloaded")
+    import json
+    scenario = json.loads(args.scenario.read_text(encoding="utf-8-sig")) if args.scenario else {}
+    from cec_thermal_validation import scenario_inputs
+    try:
+        scenario = (dict(nonlinear=not args.linear) if args.unloaded else
+                    scenario_inputs(scenario, linear=args.linear))
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.unloaded:
+        print("UNLOADED diagnostic only. No electrical or temperature acceptance.")
+    from cec_thermal_validation import sweep
+    from functools import partial
+    solve = solve_board_thermal if args.unloaded else partial(sweep, solve_board_thermal)
+    result = solve(args.board, verbose=True, grid_mm=args.grid_mm, **scenario)
+    if not args.unloaded:
+        print(json.dumps(result.meta["mesh_review"], indent=2))
     print(result.summary())
+    print(json.dumps(result.meta.get("energy_balance", {}), indent=2))
+    if result.nets_dropped or result.nets_absent or not result.meta.get("operation_complete"):
+        return 1
+    if not args.unloaded and (result.total_input_W <= 0 or not result.meta.get("outer_converged")
+                              or not result.meta["energy_balance"]["balanced"]
+                              or not result.meta["grid_convergence_verified"]):
+        return 1
     return 0
 
 

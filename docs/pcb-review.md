@@ -1,0 +1,137 @@
+# Repeatable PCB review
+
+Use the [board toolkit](pcb-agent-toolkit.md) on the initial design and each proposed handoff. The same operations are exposed through the CLI and MCP. The workspace contains the private history and reports. A successful invocation means the operation ran. Native checks, engineering review and release authority are separate results.
+
+Try the [three native examples](examples/pcb-review/README.md) to see a solid pour, an open, and a thin track bridge with their profiles and expected dispositions.
+
+## Use the design's declared constraints
+
+Start with [the design intent workflow](pcb-intent.md). The project file `pcb-intent.json` connects functional paths to native terminals, circuit modes, return contacts, service buses, pair budgets and allowed edits. Both `bulk_receive` and `board_thermal` load it automatically. Use the individual profiles below for existing jobs or additional compatible checks. A conflicting definition stops the review.
+
+## Make the review repeatable
+
+1. Capture project intent with the board. Place the profiles below beside the PCB before `bulk_begin`. The session retains these files. For an existing session, supply `review_profile`, `return_profile` or `pour_profile` explicitly, or capture a revised family with `bulk_checkpoint` and `replace_family`.
+2. Record a baseline. Run `bulk_receive` on the selected revision. It refills a private copy and binds the reports to `checked_board_sha256`. Keep the original hash too. Rebind external models whenever the checked board changes.
+3. Inspect `state`, `review_state`, `review_scope`, `inventory_review` and the repair queue. Start with native errors, missing evidence and priority 1 sites. Confirm each target with the native UUIDs and the measured evidence. Several reasons can concern the same site. Read the separate heading and drill inventories as well.
+4. For a verified disposable tip, supply its current queue ID to `bulk_trim_stub`. For another improvement, edit a `bulk_open` copy and pass it to `bulk_trial`. Both tools refill baseline and proposal independently, keep rejected trials on disk and advance the private revision only after the comparison passes. The original project stays unchanged.
+5. Recheck the resulting revision and keep its operating, timing, fabrication, mechanical and assembly evidence together. Record intended parallel paths or exceptions with the reason, owner, board digest and supporting measurement. An ID that disappeared after a geometry edit may have moved or been replaced. Resolve by remeasurement. Hardware release requires the applicable independent gates.
+
+```sh
+node scripts/cec-mcp-host.mjs board run bulk_begin --json '{"board":"design/module.kicad_pcb","intent":"Baseline the power and signal routes"}'
+node scripts/cec-mcp-host.mjs board run bulk_receive --json '{"session":"<session>","revision":"<revision>"}'
+node scripts/cec-mcp-host.mjs board run bulk_trim_stub --json '{"session":"<session>","expected_revision":"<revision>","trim_id":"<queue id>","intent":"Remove one verified bare tip"}'
+node scripts/cec-mcp-host.mjs board run bulk_trial --json '{"session":"<session>","expected_revision":"<current revision>","board":"work/proposal.kicad_pcb","intent":"Restore local return"}'
+```
+
+`bulk_trial` is for routing alternatives in the same design. Optional `target_ids` must be present on the baseline and gone on the proposal. It compares individual native and engineering witnesses, protects pad identity and geometry, board outline, stack and locked traces, and refuses incomplete required checks. Use ordinary private checkpoints during placement, partial reroutes or changes to the project family. Rejecting a trial does not remove prior work. Confirm `accepted` before using a new revision.
+
+## Project inputs
+
+This illustrative `pcb-review-profile.json` uses one operating mode and an example stack. Replace all names, budgets, loads, contacts and foils with the project's actual constraints. No example limit is a manufacturing or system rating.
+
+```json
+{
+  "format": "cec.pcb-review.v1",
+  "critical_nets": ["CLK"],
+  "route_limits": {
+    "CLK": {"min_width_mm": 0.14, "max_width_mm": 0.16, "max_vias": 2,
+            "max_total_length_mm": 40, "allowed_layers": ["F.Cu", "B.Cu"]}
+  },
+  "returns": {
+    "references": {"F.Cu": ["In1.Cu"], "B.Cu": ["In2.Cu"]},
+    "max_via_distance_mm": 1.5,
+    "max_reference_gap_mm": 0.65,
+    "net_pattern": "^CLK$"
+  },
+  "required_pour_connections": ["feed"],
+  "thermal_modes": [
+    {
+      "id": "run",
+      "grid_mm": 0.4,
+      "rise_limit_K": 20,
+      "max_drop_mV": {"VCC": 15},
+      "max_copper_W": {"VCC": 0.03},
+      "scenario": {
+        "ambient": 25,
+        "net_currents": {"VCC": 2, "GND": 2},
+        "src_sink_override": {
+          "VCC": {"refs_src": ["J1"], "refs_sink": ["J2"]},
+          "GND": {"refs_src": ["J2"], "refs_sink": ["J1"]}
+        },
+        "component_power": {"U1": 0.12},
+        "t_plating_um": 25
+      }
+    }
+  ]
+}
+```
+
+The same directory may contain `return-profile.json` with the standalone `returns` object. A CLI override takes precedence over the embedded object. The return check examines all matching signal runs and transitions, including unchanged ones. `max_reference_gap_mm` is the sum of uncovered centerline intervals per signal, layer and reference foil. It defaults to zero and includes launch antipads. Local stitching uses saved fill and actual plated lands. A projected gap is a review prompt, separate from field-solved impedance or transfer inductance. Exact-name `route_limits` sum all routed arms of that net. Use the timing tools for individual pad-to-pad flight time. `allow_curved_nets`, `bend_threshold_deg`, `drill_reserve_mm` and a `low_speed` Manhattan audit object are optional.
+
+Use `pour-fill-profile.json` to express continuity that must exist **in the saved fill on one foil**. A routed detour through a via or trace can satisfy electrical connectivity while this check fails.
+
+```json
+{
+  "format": "cec.pour-fill.v1",
+  "connections": [
+    {"id":"feed", "net":"VCC", "layer":"F.Cu",
+     "source":{"uuid":"<source pad UUID>"}, "sink":{"uuid":"<load pad UUID>"},
+     "min_neck_mm":0.5}
+  ]
+}
+```
+
+The optional neck screen erodes each filled component by half the requested width and checks for a surviving core reaching both endpoint lands or selected points. Pad entries and relief spokes can limit this conservative test. The direct probe reports gaps even where the fill takes a legitimate detour. Use `min_fill_fraction` only when it has a design basis. A profile pinned by `board_sha256` applies only to that exact checked board. Missing coverage remains unassessed and an empty declared contract cannot pass.
+
+## Reading the reports
+
+| Report | What to inspect |
+| --- | --- |
+| `repair-plan.json` and `.csv` | Grouped actions in repair order. Each `target_ids` array links to the full queue for that revision. |
+| `repair-queue.json` and `.csv` | Priorities, sites, rules, UUIDs, locations and suggested actions. JSON retains evidence and comparison identities. |
+| `bends.json`, `whole-board/bends.json`, `route-craft.json` | Changed routes, inherited junctions, acute departures, loops, wide contours, stubs and heading inventory. Keep intentional stitches and parallel feeds under review. |
+| `drill-margin.json` | Supplier and engineering reference floors, reserves and via finish flags. Check the actual supplier and process separately. |
+| `pour-fill.json`, `return-paths.json` | Filled-component IDs, terminal checks, neck witnesses, projected voids and local references. |
+| `thermal-modes.json` | One row per simultaneous operating mode with terminal proof, dropped loads, rise, loss, equivalent drop and the heat ledger. |
+| `trial.json`, `baseline/`, `trial/` | Added, persisting and disappeared findings, both native reports, rejection reasons and any private checkpoint. |
+
+## Thermal validation
+
+`board_thermal` looks for the board’s `pcb-intent.json`. When the project has no design file it accepts a profile containing `thermal_modes`. It refills independently and runs the same modes as `bulk_receive`. For a single saved-fill diagnostic, the standalone `--scenario` file contains only the inner scenario object.
+
+```sh
+node scripts/cec-mcp-host.mjs board run board_thermal --json '{"board":"design/module.kicad_pcb","profile":"design/pcb-review-profile.json"}'
+.venv/bin/python scripts/cec_thermal2d.py --board design/module.kicad_pcb --scenario run.json
+.venv/bin/python scripts/cec_thermal2d.py --self-test
+```
+
+Dashboard loads inferred from net names or the legacy project tables are labeled as assumptions. A numerically sound envelope stays in review because it may energize mutually exclusive paths. Declare simultaneous modes with the profile for a pass decision. Prefer explicit source and sink banks, exact pad UUIDs for shared footprint roles, and explicit return current. Automatic J_IN, J_OUT, TB and shunt roles undergo native connectivity checks. The solver cannot infer design intent, simultaneous load combinations or all return currents from a net name. Separate mutually exclusive modes. Keep quiescent copper as thermal mass and spreading material. A warm island can dissipate zero electrical power. Inspect local current density in A/mm², copper loss in W and the equivalent bank drop P/I. A bank equivalent does not bound the worst branch drop.
+
+The model uses saved physical stack data when available. Explicit `stackup_oz` overrides foil weights. Optional `dielectric_mm` uses rows such as `["F.Cu","In1.Cu",0.20]` for every adjacent pair. Review any inferred spacing and plating. Use `linear: true` at mode level with `h_eff` or pass `--linear` for the standalone linear law. Nonlinear cooling uses natural convection and radiation. Supplying `--h-eff` to the overlay explicitly selects the linear law. Omit it to use the nonlinear law. The dashboard withholds a clean rollup on an unverified field, including older cached passes. `additional_h_W_m2K` is additive. The chassis conductance is total W/K per selected reference distributed by projected pad area. Installed contact conductance and package junction temperatures need independent evidence.
+
+The ordinary screen compares three grids with two halvings. It requires native bank parity, closed outline, positive load, balanced heat, completed temperature iteration, stable loss/drop within 5%, regional loss within 15% in 5 mm bins, rise within 1 K and consistent peak location or a common near-peak region. These thresholds screen numerical sensitivity. An unresolved subcell split, resource limit or missing evidence requires review. The separate resumable campaign compares two distinct pitches and retains its independent qualification requirements. Use the raw mesh and energy records to assess the design margin. The model remains a 2.5D sheet approximation.
+
+## Elmer coupon
+
+`elmer_coupon` accepts the ATX TB2 PCB and its matching floor-boss-fit JSON. It requires ElmerSolver on PATH. The same exporter can prepare a deck without solving by omitting `--solve`.
+
+```sh
+.venv/bin/python scripts/cec_elmer_coupon.py board.kicad_pcb floor-boss-fit.json new-run \
+  --variant with-boss --plating-mm 0.025 --step 0.43 --time-step 5 --power-w 0.4 --solve
+```
+
+For the repeatable study use `elmer_coupon` with `variant` set to `compare`. This runs both variants at 0.85 and 0.43 mm with 10 s steps, then repeats the fine boss case at 5 s. Omit the single-case grid and timestep options. The result includes both peak rises, their difference, the mesh and timestep changes, the actual heat residuals and `sensitivity_within_limits`. At 300 s each mesh change must be under 0.25 K and the timing change under 0.01 K. These are numerical screening limits for this coupon. An unchanged result at 300 s says little about the early transient.
+
+```sh
+node scripts/cec-mcp-host.mjs board run elmer_coupon --json '{"board":"board.kicad_pcb","contact_plan":"floor-boss-fit.json","variant":"compare","plating_mm":0.025,"power_W":0.4}'
+.venv/bin/python scripts/cec_elmer_coupon.py board.kicad_pcb floor-boss-fit.json study \
+  --variant compare --plating-mm 0.025 --solve
+.venv/bin/python scripts/cec_elmer_coupon.py board.kicad_pcb floor-boss-fit.json study \
+  --variant compare --plating-mm 0.025 --verify-existing
+```
+
+Use a fresh directory for a new solve. The final command rereads an existing study without changing it. It checks the input identity, schedule and field hashes and integrates the terminal reaction again. For single cases, compare both contact variants, at least two mesh steps and a smaller timestep. Inspect `mesh-report.json`, `result.json` and `elmer.log`. The fixed tray and cut faces define zero **rise**. The exporter reads all foils, drills and the saved stack and assembles common six-node prisms. The exporter and reader reject missing foils or area errors of 1% or more on any foil, the total drill area or the total barrel area. The endpoint check independently integrates the emitted source and reactions at the clamps. A residual can include stored energy before equilibrium. The input loss, plating, contact stack and material values are assumptions. The current exporter is specific to this contact plan and window. It cannot predict an absolute enclosure temperature.
+
+## Regression checks
+
+The board toolkit CI job includes the coupled native examples, route rules, return checks, thermal controls and the standalone solver self-test. Run the focused checks with `.venv/bin/python -m pytest -q tests/test_pcb_intent.py tests/test_pcb_review_repairs.py tests/test_pcb_review_examples.py`. Use a compatible KiCad installation and the Python dependencies in the workflow. External Elmer and physical coupon runs require their separately supplied native inputs.

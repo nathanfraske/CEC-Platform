@@ -12,7 +12,23 @@ from .spec import (
     limit,
 )
 
+review_inputs = (
+    file("pour_profile", "Saved-pour terminal contract, defaults to project pour-fill-profile.json.", True),
+    file("review_profile", "Routing budgets and coverage, defaults to project pcb-review-profile.json.", True),
+    file("return_profile", "Reference foil and stitch checks, defaults to project return-profile.json.", True),
+)
+
 TOOLS = [
+    Tool(
+        "board_review",
+        "bulk",
+        "Capture and independently review one or more boards. Return a combined repair plan and a resumable session per board.",
+        "@portfolio.review",
+        params=(
+            Param("boards", "files", "Distinct native .kicad_pcb paths with their project profiles."),
+        ),
+        mutates_session=True,
+    ),
     Tool(
         "bulk_begin",
         "bulk",
@@ -21,6 +37,7 @@ TOOLS = [
         params=(
             board,
             intent,
+            file("design_profile", "Capture a pcb-intent.json design contract in this project family.", True),
             Param("expected_sha256", "sha", "Optional input board identity.", True),
             extra,
         ),
@@ -91,8 +108,26 @@ TOOLS = [
     Tool(
         "bulk_receive",
         "bulk",
-        "Refill an independent copy of a selected revision, run native DRC, uncapped connectivity and available schematic parity/ERC. Report outstanding physical checks.",
+        "Refill a private copy, check DRC, connectivity, parity/ERC and whole-board engineering intent. Inspect review_state and repair_queue.",
         "@receiving.bulk_receive",
-        params=(session, optional_revision),
+        params=(session, optional_revision, *review_inputs),
+    ),
+    Tool(
+        "bulk_trim_stub",
+        "bulk",
+        "Trial a single exposed straight tip selected by repair queue ID. Refuse locked copper and retain a private checkpoint only after remeasurement.",
+        "@review.trial",
+        params=(session, expected, Param("trim_id", "string", "Exact trace_overshoot_stub queue ID."),
+                intent, *review_inputs),
+        mutates_session=True,
+    ),
+    Tool(
+        "bulk_trial",
+        "bulk",
+        "Compare a proposed PCB with the current revision after independent refills. Checkpoint only a verified improvement in the private session.",
+        "@review.trial",
+        params=(session, expected, board, intent, *review_inputs,
+                Param("target_ids", "strings", "Optional repair queue IDs which must disappear.", True)),
+        mutates_session=True,
     ),
 ]

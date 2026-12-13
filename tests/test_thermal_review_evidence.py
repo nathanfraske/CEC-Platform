@@ -22,7 +22,7 @@ def test_render_summary_cannot_claim_thermal_pass_after_dropped_current(entry,dr
     with mock.patch.object(overlay,'_solve_thermal',return_value=(result,'filled','test')):
         with mock.patch.object(overlay,'_draw_detail_blend'):
             report=getattr(overlay,entry)('input.kicad_pcb','output.png')
-    assert report['verdict']==('FAIL' if dropped else 'PASS')
+    assert report['verdict']==('FAIL' if dropped else 'REVIEW')  # no mesh or native evidence
     assert report['current_injection_complete'] is (not bool(dropped))
     assert report['component_temperature_qualified'] is False
 

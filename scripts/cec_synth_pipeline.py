@@ -31091,7 +31091,7 @@ def _oracle_pair_quality(routed_board_path, *, max_skew_mm=4.0):
         "authority": "cec_constraints.high_speed_pair_summary",
     }
 
-def _oracle_thermal(board_path, *, ambient, gate_dt, grid_mm):
+def _oracle_thermal(board_path, *, ambient, gate_dt, grid_mm, currents=None, h_eff=None):
     """The THERMAL gate term: the dashboard solve recipe (cec_thermal_overlay._solve_thermal -> the 2.5D
     cec_thermal2d field solver, with the per-board currents/stackup/cooling) -> dT <= gate_dt. FAIL-CLOSED:
     a solver error is NOT a pass (the false-summit hazard is exactly a board that LOOKS routed but cooks).
@@ -31104,7 +31104,12 @@ def _oracle_thermal(board_path, *, ambient, gate_dt, grid_mm):
     CONFIRMED by a second independent solve -- disagreement (>max(2C, 20%)) or a failing re-solve FAILS,
     and the REPORTED dT is the worst of the two. A thermal-mirage pass now needs two lucky solves."""
     import cec_thermal_overlay as _tov
-    res, _filled, label = _tov._solve_thermal(board_path, ambient=ambient, grid_mm=grid_mm)
+    load = {}
+    if currents is not None:
+        load["currents"] = dict(currents)
+    if h_eff is not None:
+        load["h_eff"] = float(h_eff)
+    res, _filled, label = _tov._solve_thermal(board_path, ambient=ambient, grid_mm=grid_mm, **load)
     dT = float(res.max_T) - float(res.ambient)
     expected_geometry = getattr(
         _tov, "THERMAL_GEOMETRY_SOURCE", "source-declared-copper-only:v1")
@@ -31176,12 +31181,20 @@ def _oracle_thermal(board_path, *, ambient, gate_dt, grid_mm):
                 "ambient": round(float(res.ambient), 2), "dT": round(dT, 2),
                 "gate_dt": gate_dt, "cooling": label, **inj,
                 "error": "solver returned dT~0 -- impossible for a powered board (broken solve)"}
+    def verified(observation):
+        return (observation["load_basis"] == "explicit"
+                and observation["native_terminals_verified"] and observation["board_outline_used"]
+                and observation["outer_converged"] and observation["grid_convergence_verified"]
+                and (observation["energy_balance"] or {}).get("balanced") is True)
+    if dT <= gate_dt and (not req or not verified(inj)):
+        return {"ok": False, "gate_dt": gate_dt, **inj,
+                "error": "THERMAL EVIDENCE INCOMPLETE: verify explicit loads, native banks, energy and mesh sensitivity"}
     if dT <= gate_dt:
-        res2, _f2, _l2 = _tov._solve_thermal(board_path, ambient=ambient, grid_mm=grid_mm)
+        res2, _f2, _l2 = _tov._solve_thermal(board_path, ambient=ambient, grid_mm=grid_mm, **load)
         dT2 = float(res2.max_T) - float(res2.ambient)
         meta2 = dict(getattr(res2, "meta", None) or {})
         confirmation = _tov._thermal_operation_report(res2)
-        if (not confirmation["operation_complete"]
+        if (not confirmation["operation_complete"] or not verified(confirmation)
                 or not confirmation["current_injection_complete"]
                 or dict(getattr(res2, "nets_requested", None) or {}) != req):
             return {"ok": False, "max_T": round(float(res2.max_T), 2),
@@ -38465,7 +38478,8 @@ def route_oracle_grade(placement_or_board, *, cfg=None, passes=8, opt=12, ambien
             else:
                 try:
                     therm = _oracle_thermal(routed, ambient=ambient, gate_dt=gate_dt,
-                                            grid_mm=grid_mm)
+                                            grid_mm=grid_mm, currents=policy_params.get("net_currents"),
+                                            h_eff=policy_params.get("thermal_h_eff_W_m2K"))
                 except Exception as e:                        # noqa: BLE001 -- FAIL-CLOSED
                     therm = {"ok": False, "error": "%s: %s" % (type(e).__name__, e),
                              "injection_complete": False,
@@ -46305,7 +46319,7 @@ def field_electrothermal_solve(board_path, cfg, *, grid_mm=None, backend="auto")
                 (None if configured is not None else _net_currents(cfg, board_nets)))
     fr, solved_board, cooling = tov._solve_thermal(
         board_path, currents=currents, ambient=amb, grid_mm=grid,
-        h_eff=float(cfg.params.get("thermal_h_eff_W_m2K", 15.0)),
+        h_eff=cfg.params.get("thermal_h_eff_W_m2K"),
         time_budget_s=cfg.params.get("thermal_time_budget_s"),
         backend=backend, board_hint=getattr(cfg, "board", None))
     ncur = dict(fr.nets_requested)

@@ -1,0 +1,185 @@
+{
+  "format": "cec.pcb-intent.v1",
+  "design": "Two loads on a shared supply",
+  "scope": "Steady 2 A external loads and DATA routing",
+  "basis": "Synthetic regression fixture. Numeric values exercise constraints and do not represent a product rating.",
+  "stack": [
+    "F.Cu",
+    "B.Cu"
+  ],
+  "components": {
+    "J1": "SOURCE",
+    "J2": "LOAD",
+    "J3": "LOAD"
+  },
+  "connections": {
+    "J2_VIN": {
+      "net": "VIN",
+      "role": "power",
+      "source": [
+        "J1.1"
+      ],
+      "sink": [
+        "J2.1"
+      ],
+      "pour": {
+        "layer": "F.Cu",
+        "min_neck_mm": 0.5
+      },
+      "protect": true
+    },
+    "J2_GND": {
+      "net": "GND",
+      "role": "return",
+      "source": [
+        "J2.2"
+      ],
+      "sink": [
+        "J1.2"
+      ],
+      "pour": {
+        "layer": "F.Cu",
+        "min_neck_mm": 0.5
+      },
+      "protect": true
+    },
+    "J3_VIN": {
+      "net": "VIN",
+      "role": "power",
+      "source": [
+        "J1.1"
+      ],
+      "sink": [
+        "J3.1"
+      ],
+      "pour": {
+        "layer": "F.Cu",
+        "min_neck_mm": 0.5
+      },
+      "protect": true
+    },
+    "J3_GND": {
+      "net": "GND",
+      "role": "return",
+      "source": [
+        "J3.2"
+      ],
+      "sink": [
+        "J1.2"
+      ],
+      "pour": {
+        "layer": "F.Cu",
+        "min_neck_mm": 0.5
+      },
+      "protect": true
+    },
+    "data": {
+      "net": "DATA",
+      "role": "signal",
+      "source": [
+        "J1.3"
+      ],
+      "sink": [
+        "J2.3"
+      ],
+      "allow_trim": true
+    }
+  },
+  "circuits": {
+    "J2": {
+      "out": [
+        "J2_VIN"
+      ],
+      "back": [
+        "J2_GND"
+      ],
+      "max_A": 2,
+      "max_loop_drop_mV": 10
+    },
+    "J3": {
+      "out": [
+        "J3_VIN"
+      ],
+      "back": [
+        "J3_GND"
+      ],
+      "max_A": 2,
+      "max_loop_drop_mV": 10
+    }
+  },
+  "source_limits_A": {
+    "J1": 2
+  },
+  "budgets": {
+    "VIN": {
+      "max_A": 2,
+      "max_terminal_drop_mV": 10,
+      "max_drop_mV": 10,
+      "max_copper_W": 0.02
+    },
+    "GND": {
+      "max_A": 2,
+      "max_terminal_drop_mV": 10,
+      "max_drop_mV": 10,
+      "max_copper_W": 0.02
+    }
+  },
+  "route_limits": {
+    "DATA": {
+      "max_total_length_mm": 20,
+      "max_vias": 0,
+      "allowed_layers": [
+        "F.Cu"
+      ],
+      "min_width_mm": 0.2
+    }
+  },
+  "returns": {
+    "references": {
+      "F.Cu": [
+        "B.Cu"
+      ]
+    },
+    "max_via_distance_mm": 1,
+    "max_reference_gap_mm": 0.25,
+    "anchors": {
+      "GND": [
+        "J1.2",
+        "J2.2"
+      ]
+    }
+  },
+  "modes": {
+    "single": {
+      "currents_A": {
+        "J2": 2,
+        "J3": 0
+      },
+      "grid_mm": 0.5,
+      "rise_limit_K": 10,
+      "linear": true,
+      "boundary": {
+        "ambient": 25,
+        "h_eff": 15,
+        "t_plating_um": 25
+      }
+    },
+    "split": {
+      "currents_A": {
+        "J2": 1.5,
+        "J3": 0.5
+      },
+      "grid_mm": 0.5,
+      "rise_limit_K": 10,
+      "linear": true,
+      "boundary": {
+        "ambient": 25,
+        "h_eff": 15,
+        "t_plating_um": 25
+      }
+    }
+  },
+  "exclusions": [
+    "Connector losses and external load temperatures"
+  ]
+}

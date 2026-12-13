@@ -12,6 +12,25 @@ def ray_angle(left, right):
     return math.degrees(math.atan2(abs(ax * by - ay * bx), ax * bx + ay * by))
 
 
+def planar_nodes(board, selected, k):
+    """Collect native endpoints and outward tangents on their actual foils."""
+    nodes = defaultdict(list)
+    for t in board.GetTracks():
+        if isinstance(t, k.PCB_VIA) or not selected(t.GetNetname()):
+            continue
+        ends = (t.GetStart(), t.GetEnd())
+        for a, z in (ends, ends[::-1]):
+            dx, dy = z.x - a.x, z.y - a.y
+            if isinstance(t, k.PCB_ARC):
+                center = t.GetCenter()
+                dx, dy = -(a.y - center.y), a.x - center.x
+                mid = t.GetMid()
+                if dx * (mid.x - a.x) + dy * (mid.y - a.y) < 0:
+                    dx, dy = -dx, -dy
+            nodes[t.GetNetCode(), t.GetLayer(), a.x, a.y].append((t, dx, dy))
+    return nodes
+
+
 def _cells(left, top, right, bottom):
     pitch = 2_000_000
     return (
@@ -67,10 +86,10 @@ def measure(board, nodes, selected, review_angle, k, landing_nodes=None):
             store[item.GetNetCode(), cell].append(item)
 
     for pad in board.GetPads():
-        if selected.search(pad.GetNetname()):
+        if selected(pad.GetNetname()):
             index(contacts, pad)
     for item in board.GetTracks():
-        if selected.search(item.GetNetname()):
+        if selected(item.GetNetname()):
             index(contacts if isinstance(item, k.PCB_VIA) else trunks, item)
 
     groups = defaultdict(dict)
@@ -140,12 +159,23 @@ def measure(board, nodes, selected, review_angle, k, landing_nodes=None):
             (ray_angle(a, b), ka[0], kb[0]) for (ka, a), (kb, b) in combinations(rays.items(), 2)
         ]
         angle, first, second = min(pairs)
+        rework = None
+        if angle <= review_angle:
+            rework = dict(
+                tool="route_junction_repair",
+                guidance=(
+                    "Keep the connected branches and their widths. Shift a free split or "
+                    "spread the departures at a fixed pad or via. Use tangent arcs to meet "
+                    "the retained routes and measure the resulting path lengths."
+                ),
+            )
         results.append(
             dict(
                 **metadata[group],
                 arms=len(rays),
                 min_departure_deg=round(angle, 5),
                 review=angle <= review_angle,
+                rework=rework,
                 closest_pair=[first, second],
                 directions=[
                     dict(

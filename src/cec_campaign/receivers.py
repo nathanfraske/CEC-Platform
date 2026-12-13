@@ -145,6 +145,7 @@ def worker(job_path, step, output):
         topology=json.loads((Path(job_path).parent/'thermal_topology.json').read_text())
         require(topology.get('complete')is True,'completed_thermal_topology_leaf_required')
         result=thermal_solve(candidate,topology['result'],board_hint=job['board'],
+            confirmation_index=int(parts[2]),
             continuation_dir=Path(job_path).parent/('thermal-numerical-'+parts[2]))
         if result.get('pending')is True:
             # The job already binds the full native family and observer tree.

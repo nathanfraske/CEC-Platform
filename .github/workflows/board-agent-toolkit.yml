@@ -1,9 +1,43 @@
 name: Agent PCB toolkit
 on:
   push:
-    paths: ['.agents/skills/**', '.codex/config.toml', '.mcp.json', 'src/**', 'scripts/cec*', 'tests/**', 'docs/examples/bus-timing/**', 'pyproject.toml', '.github/workflows/board-agent-toolkit.yml']
+    paths:
+      - '.agents/skills/**'
+      - '.codex/config.toml'
+      - '.mcp.json'
+      - 'src/**'
+      - 'scripts/cec*'
+      - 'experiments/route-ranker/**'
+      - 'tests/**'
+      - 'docs/examples/bus-timing/**'
+      - 'docs/examples/pcb-review/**'
+      - 'docs/examples/pcb-intent/**'
+      - 'beta/*/*.kicad_pcb'
+      - 'beta/*/pcb-intent.json'
+      - 'beta/*/candidate/*.kicad_pcb'
+      - 'beta/*/candidate/pcb-intent.json'
+      - 'beta/*/pipeline-policy.json'
+      - 'pyproject.toml'
+      - '.github/workflows/board-agent-toolkit.yml'
   pull_request:
-    paths: ['.agents/skills/**', '.codex/config.toml', '.mcp.json', 'src/**', 'scripts/cec*', 'tests/**', 'docs/examples/bus-timing/**', 'pyproject.toml', '.github/workflows/board-agent-toolkit.yml']
+    paths:
+      - '.agents/skills/**'
+      - '.codex/config.toml'
+      - '.mcp.json'
+      - 'src/**'
+      - 'scripts/cec*'
+      - 'experiments/route-ranker/**'
+      - 'tests/**'
+      - 'docs/examples/bus-timing/**'
+      - 'docs/examples/pcb-review/**'
+      - 'docs/examples/pcb-intent/**'
+      - 'beta/*/*.kicad_pcb'
+      - 'beta/*/pcb-intent.json'
+      - 'beta/*/candidate/*.kicad_pcb'
+      - 'beta/*/candidate/pcb-intent.json'
+      - 'beta/*/pipeline-policy.json'
+      - 'pyproject.toml'
+      - '.github/workflows/board-agent-toolkit.yml'
   workflow_dispatch:
 
 permissions:
@@ -25,11 +59,19 @@ jobs:
               apt-get update -qq
               apt-get install -y --no-install-recommends git nodejs python3-venv python3-pytest
               python3 -m venv --system-site-packages .venv
-              .venv/bin/python -m pip install -e ".[board-tools]"
+              .venv/bin/python -m pip install -e ".[board-tools]" pillow matplotlib pyamg pyyaml
               node scripts/cec-mcp-host.mjs board doctor
               .venv/bin/python -m pytest -q --tb=short \
                 tests/test_board_agent_toolkit.py tests/test_bulk_*.py tests/dense_pack \
+                tests/test_{dashboard,route_craft_consumer_completeness,wave_new_best_thermal}.py \
                 tests/test_bga_breakout.py tests/test_bus_geometry.py tests/test_bus_timing.py \
                 tests/test_hf_channel.py tests/test_lane_groups.py tests/test_timed_copper.py \
+                tests/test_route_junctions.py tests/test_route_forks.py tests/test_trace_overshoot.py \
+                tests/test_drill_margin.py tests/test_return_paths.py \
+                tests/test_{route_quality,trace_loops,route_reverse_diagonal_jog,junction_repair}.py \
+                tests/test_{manhattan_audit,multiconductor,pour_copper,pour_fill}.py \
+                tests/test_{routing_readability,routing_si_policy,pcb_review_repairs,pcb_review_examples,pcb_intent}.py \
+                tests/test_thermal*.py tests/test_{power_solve_status,spice_runners,spice_sanity,agentic_spice_identity}.py \
                 tests/test_via_{fill_guard,graph,planner,sites,trial_gate}.py
+              .venv/bin/python scripts/cec_thermal2d.py --self-test
             '

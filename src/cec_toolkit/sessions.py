@@ -135,7 +135,10 @@ def begin(workspace, args, out):
     directory.mkdir(parents=True)
     store = directory / "objects.git"
     git(store, "init", "--bare", "--object-format=sha1", str(store))
-    tree = save_tree(store, {p.relative_to(source.parent).as_posix(): p for p in paths})
+    from .paths import captured_files
+    files = captured_files(source, paths, native_path(args["design_profile"], workspace)
+                           if "design_profile" in args else None)
+    tree = save_tree(store, files)
     if sha(source) != source_sha:
         raise ValueError("The input board changed during intake")
     info = dict(
@@ -153,7 +156,9 @@ def begin(workspace, args, out):
         session=session,
         revision=key,
         source_sha256=source_sha,
-        files=len(paths),
+        files=len(files),
+        design_intent={name: sha(path) for name, path in files.items()
+                       if name in ("pcb-intent.json", "pipeline-policy.json")},
         external_references=external,
         state="private_draft",
     )
@@ -170,7 +175,13 @@ def snapshot(workspace, args, out, *, via_intents=None):
     digest = sha(board)
     if args.get("replace_family", False):
         paths, external = project_files(board, args.get("extra_files", []))
-        tree = save_tree(store, {p.relative_to(board.parent).as_posix(): p for p in paths})
+        from .paths import captured_files
+        files = captured_files(board, paths)
+        required = {"pcb-intent.json", "pipeline-policy.json"}.intersection(
+            git(store, "ls-tree", "--name-only", expected).splitlines())
+        if required - files.keys():
+            raise ValueError("Replacement project would silently lose captured design intent")
+        tree = save_tree(store, files)
         name = board.name
     else:
         if args.get("extra_files"):

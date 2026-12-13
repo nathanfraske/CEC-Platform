@@ -3,10 +3,55 @@
 import hashlib
 import json
 import math
+from pathlib import Path
 
 import pytest
 
 from cec_toolkit.observations import bends
+from cec_toolkit.runtime import invoke
+
+
+def test_bend_audit_includes_the_shoved_neighbor(tmp_path):
+    k = pytest.importorskip("pcbnew")
+    board = k.BOARD()
+
+    def xy(pos):
+        return k.VECTOR2I(*(k.FromMM(value) for value in pos))
+
+    def trace(net, start, end, mid=None):
+        item = k.PCB_TRACK(board) if mid is None else k.PCB_ARC(board)
+        item.SetStart(xy(start))
+        if mid is not None:
+            item.SetMid(xy(mid))
+        item.SetEnd(xy(end))
+        item.SetWidth(k.FromMM(0.16))
+        item.SetLayer(k.F_Cu)
+        item.SetNet(net)
+        board.Add(item)
+        return item
+
+    clock, data, legacy = (k.NETINFO_ITEM(board, name) for name in ("CK1", "DQ32", "LEGACY"))
+    for net in (clock, data, legacy):
+        board.Add(net)
+    trace(clock, (1, 2), (5, 2))
+    trace(data, (1, 6), (2, 7), mid=(1 + math.sqrt(0.5), 7 - math.sqrt(0.5)))
+    tail = trace(data, (2, 7), (2, 9))
+    trace(legacy, (10, 10), (12, 10))
+    trace(legacy, (12, 10), (12, 12))
+
+    baseline, revised = tmp_path / "baseline.kicad_pcb", tmp_path / "revised.kicad_pcb"
+    assert k.SaveBoard(str(baseline), board)
+    tail.SetEnd(xy((4, 8)))  # The shove kept the UUID but broke tangency to the arc.
+    assert k.SaveBoard(str(revised), board)
+    args = {"board": str(revised), "net_regex": "^CK1$", "threshold_deg": 45}
+    old_scope = invoke("route_bends", args, tmp_path)
+    assert old_scope["ok"] and old_scope["abrupt"] == 0
+    measured = invoke("route_bends", {**args, "baseline_board": str(baseline)}, tmp_path)
+    assert measured["ok"] and measured["abrupt"] == 1
+    detail = json.loads((Path(measured["directory"]) / "bends.json").read_text())
+    assert detail["changed_nets"] == ["DQ32"]
+    assert detail["bends"][0]["net"] == "DQ32"
+    assert detail["bends"][0]["turn_deg"] == pytest.approx(63.43495, abs=0.002)
 
 
 def test_native_departure_geometry(tmp_path):

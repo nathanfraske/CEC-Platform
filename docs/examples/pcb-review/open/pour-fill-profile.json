@@ -1,0 +1,17 @@
+{
+  "format": "cec.pour-fill.v1",
+  "connections": [
+    {
+      "id": "BUS-jacks",
+      "net": "BUS",
+      "layer": "F.Cu",
+      "source": {
+        "uuid": "becb7f44-51b6-4770-b211-09d095852a22"
+      },
+      "sink": {
+        "uuid": "007cdb72-8224-4db8-b281-0229e3ec8a7c"
+      },
+      "min_neck_mm": 0.5
+    }
+  ]
+}

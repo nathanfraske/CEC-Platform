@@ -107,6 +107,13 @@ class NativeFlight:
             for p in fp.Pads():
                 if p.GetNetname() in self.targets:
                     self.pads[fp.GetReference(), p.GetNumber()].append(p)
+        planar = defaultdict(list)
+        contacts = defaultdict(list)
+        for group in self.pads.values():
+            for pad in group:
+                for layer in self.layers:
+                    if pad.FlashLayer(self.board.GetLayerID(layer)):
+                        contacts[pad.GetNetname(), layer].append(pad.GetPosition())
         for t in self.board.GetTracks():
             n = t.GetNetname()
             if n not in self.targets:
@@ -114,6 +121,9 @@ class NativeFlight:
             uid = t.m_Uuid.AsString()
             if isinstance(t, pcb.PCB_VIA):
                 ls = [layer for layer in self.layers if t.IsOnLayer(self.board.GetLayerID(layer))]
+                for layer in ls:
+                    if t.FlashLayer(self.board.GetLayerID(layer)):
+                        contacts[n, layer].append(t.GetPosition())
                 for a, b in pairwise(ls):
                     dz = abs(self.depths[b] - self.depths[a])
                     self.edge(
@@ -125,8 +135,11 @@ class NativeFlight:
                         "barrel",
                         uid,
                     )
+            elif t.GetClass() == "PCB_TRACK":
+                planar[n, t.GetLayerName()].append(t)
             else:
                 layer, mm = t.GetLayerName(), t.GetLength() / 1e6
+                contacts[n, layer].extend([t.GetStart(), t.GetEnd()])
                 self.edge(
                     n,
                     node(layer, t.GetStart()),
@@ -137,7 +150,100 @@ class NativeFlight:
                     uid,
                 )
             self.tracks[uid] = t
+        for (net, layer), tracks in planar.items():
+            self._planar_edges(net, layer, tracks, contacts[net, layer])
+        self.contact_access = self._native_contact_access()
         self.topology = native_topology(self.board, set(self.targets), pcb)
+
+    def _planar_edges(self, net, layer, tracks, landings):
+        """Node straight centerlines at interior junctions before timing or loop detection."""
+        from shapely import STRtree, get_coordinates
+        from shapely.geometry import LineString, Point
+
+        lines = [LineString([(p.x, p.y) for p in (t.GetStart(), t.GetEnd())]) for t in tracks]
+        tree = STRtree(lines)
+        cuts = [{0.: line.coords[0], line.length: line.coords[-1]} for line in lines]
+        for left, right in zip(*tree.query(lines, predicate="intersects")):
+            if left >= right:
+                continue
+            for xy in get_coordinates(lines[left].intersection(lines[right])):
+                for i in (left, right):
+                    cuts[i][lines[i].project(Point(xy))] = xy
+        for pos in landings:
+            point = Point(pos.x, pos.y)
+            for i in tree.query(point, predicate="intersects"):
+                cuts[i][lines[i].project(point)] = (pos.x, pos.y)
+        for track, vertices in zip(tracks, cuts):
+            def station(distance):
+                x, y = vertices[distance]
+                return layer, round(x / 1000), round(y / 1000)
+            for start, end in pairwise(sorted(vertices)):
+                mm = (end - start) / 1e6
+                self.edge(net, station(start), station(end), mm * self.rate(net, layer),
+                          mm, layer, track.m_Uuid.AsString())
+
+    def _native_contact_access(self):
+        """Resolve entry points within flashed metal separately from routed centerline topology."""
+        by_layer = defaultdict(set)
+        vias = []
+        for item in self.tracks.values():
+            net = item.GetNetname()
+            if isinstance(item, pcb.PCB_VIA):
+                for layer in self.layers:
+                    layer_id = self.board.GetLayerID(layer)
+                    if item.FlashLayer(layer_id):
+                        by_layer[net, layer].add(node(layer, item.GetPosition()))
+                        vias.append((net, layer, layer_id, item))
+            else:
+                layer = item.GetLayerName()
+                by_layer[net, layer].update(
+                    (node(layer, item.GetStart()), node(layer, item.GetEnd()))
+                )
+
+        # Node coordinates are micrometres. Only physical foil endpoints and
+        # flashed annuli participate; unused foil stations in a via barrel do not.
+        links = defaultdict(dict)
+        def link(net, a, b, mm):
+            if a == b:
+                return
+            for src, end in ((a, b), (b, a)):
+                edges = links[net].setdefault(src, {})
+                if end not in edges or mm < edges[end].mm:
+                    edges[end] = Edge(end, mm * self.rate(net, src[0]), mm, src[0], None)
+
+        buckets = defaultdict(list)
+        cell_um = 250
+        for (net, layer), stations in by_layer.items():
+            for station in stations:
+                _, x, y = station
+                buckets[net, layer, x // cell_um, y // cell_um].append(station)
+                # Native arc and line endpoints can round into adjacent micron
+                # bins although their end caps overlap. Charge the real distance.
+                for dx, dy in ((0, 1), (1, -1), (1, 0), (1, 1), (0, 2), (2, 0)):
+                    other = (layer, x + dx, y + dy)
+                    if other in stations:
+                        link(net, station, other, math.hypot(dx, dy) / 1000)
+
+        for net, layer, layer_id, via in vias:
+            point = via.GetPosition()
+            origin = node(layer, point)
+            radius_nm = via.GetWidth(layer_id) / 2
+            min_x = math.floor((point.x - radius_nm) / (1000 * cell_um))
+            max_x = math.floor((point.x + radius_nm) / (1000 * cell_um))
+            min_y = math.floor((point.y - radius_nm) / (1000 * cell_um))
+            max_y = math.floor((point.y + radius_nm) / (1000 * cell_um))
+            for x in range(min_x, max_x + 1):
+                for y in range(min_y, max_y + 1):
+                    for station in buckets.get((net, layer, x, y), ()):
+                        distance_nm = math.hypot(
+                            point.x - station[1] * 1000, point.y - station[2] * 1000
+                        )
+                        if distance_nm <= radius_nm:
+                            link(net, origin, station, distance_nm / 1e6)
+        return {
+            net: {station: tuple(edges.values()) for station, edges in stations.items()}
+            for net, stations in links.items()
+        }
 
     def key(self, n, layer):
         return self.sections.get(layer, self.sections.get("*")), self.targets[n]
@@ -208,7 +314,11 @@ class NativeFlight:
         cycles = self.topology.get(n, {}).get("native_multilayer_cycle_count", 0)
         # Detect loops on one foil as well as parallel barrels between native islands.
         seen, graph_cycles = set(), 0
-        for first in start:
+        # Access links can expose another physical component. Do not count
+        # motion inside a shared land as an extra routed edge.
+        pending = list(start)
+        while pending:
+            first = pending.pop()
             if first in seen:
                 continue
             todo, degree, vertices = [first], 0, 0
@@ -219,6 +329,7 @@ class NativeFlight:
                 seen.add(u)
                 degree += len(g[u])
                 vertices += 1
+                pending.extend(e.end for e in self.contact_access.get(n, {}).get(u, ()) if e.end not in seen)
                 todo.extend(e.end for e in g[u] if e.end not in seen)
             graph_cycles += max(0, degree // 2 - vertices + 1)
         base = dict(
@@ -244,7 +355,8 @@ class NativeFlight:
                 continue
             if u == dest:
                 break
-            options = g[u]
+            # Access through a shared metal land is not a second routed branch.
+            options = [*g[u], *self.contact_access.get(n, {}).get(u, ())]
             if u in end:
                 e = end[u]
                 options = [*options, Edge(dest, e.ps, e.mm, e.layer, None, e.pad_barrel_mm)]

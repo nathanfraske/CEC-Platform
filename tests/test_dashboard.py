@@ -313,7 +313,7 @@ class TestDashboard(unittest.TestCase):
             ("FAIL", True))
         self.assertEqual(
             cec_thermal_overlay._blend_thermal_verdict(complete, 40),
-            ("PASS", False))
+            ("REVIEW", False))
 
     def test_analyzer_exposes_complete_six_layer_stack(self):
         self.assertEqual([panel for panel, _filename, _layers
@@ -437,15 +437,31 @@ class TestDashboard(unittest.TestCase):
         self.assertEqual(verdict, "FAILED")
         self.assertEqual(failing, ["thermal-geometry"])
 
+    @staticmethod
+    def _verified_thermal():
+        return dict(ok=True, verdict="PASS", operation_complete=True, budget_exhausted=False,
+                    thermal_iterations_completed=1, geometry_source=dashboard.THERMAL_GEOMETRY_SOURCE,
+                    source_geometry_sha256="a" * 64, analysis_geometry_sha256="a" * 64,
+                    load_basis="explicit", native_terminals_verified=True,
+                    current_injection_complete=True, board_outline_used=True, outer_converged=True,
+                    grid_convergence_verified=True, energy_balance={"balanced": True})
+
+    def test_dashboard_withholds_clean_for_incomplete_thermal_evidence(self):
+        gates = dict(ok=True, kelvin_ok=True, route_sanity=dict(
+            craft_ok=True, craft_policy_identity=dashboard._current_craft_policy_identity()))
+        for key, value in [("verdict", "REVIEW"), ("native_terminals_verified", False),
+                           ("load_basis", "configured_envelope"), ("grid_convergence_verified", False),
+                           ("energy_balance", None), ("analysis_geometry_sha256", "b" * 64)]:
+            field = self._verified_thermal()
+            field[key] = value
+            self.assertEqual(dashboard._verdict(gates, field), ("UNKNOWN", ["thermal-unverified"]))
+
     def test_source_only_thermal_pass_can_be_clean(self):
         gates = {"ok": True, "kelvin_ok": True, "drc": 0, "unconnected": 0,
                  "route_sanity": {"craft_ok": True,"craft_policy_identity":dashboard._current_craft_policy_identity()},
                  "foreign": {"status": "na"}}
         verdict, failing = dashboard._verdict(
-            gates, {"ok": True, "verdict": "PASS",
-                    "operation_complete": True, "budget_exhausted": False,
-                    "thermal_iterations_completed": 1,
-                    "geometry_source": dashboard.THERMAL_GEOMETRY_SOURCE})
+            gates, self._verified_thermal())
         self.assertEqual((verdict, failing), ("CLEAN", []))
         self.assertIn("geometry unproven", dashboard.PAGE)
 
@@ -456,10 +472,7 @@ class TestDashboard(unittest.TestCase):
                                   "craft_ok": False,
                                   "craft_issue_count": 1}}
         verdict, failing = dashboard._verdict(
-            gates, {"ok": True, "verdict": "PASS",
-                    "operation_complete": True, "budget_exhausted": False,
-                    "thermal_iterations_completed": 1,
-                    "geometry_source": dashboard.THERMAL_GEOMETRY_SOURCE})
+            gates, self._verified_thermal())
         self.assertEqual((verdict, failing), ("FAILED", ["route-craft"]))
         self.assertIn("route craft", dashboard.PAGE)
 

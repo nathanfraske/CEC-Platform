@@ -1,0 +1,170 @@
+{
+  "format": "cec.pcb-intent.v1",
+  "design": "atx-24pin-rev3 native source board",
+  "product": "atx-24pin-rev3",
+  "stack": ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"],
+  "scope": "USB, CAN, three shared shunt pickups and dedicated RS4 sense leads. No ATX load mix assumed.",
+  "basis": "Captured candidate pinout and product limits. Ground-truth section 6 sizing table. Trace, via, return and placement budgets are layout screening assumptions. Current limits are not operating points.",
+  "exclusions": ["Standby, control rail loads, transients, connector loss and enclosure heating", "Impedance, system timing, downstream equipment and production qualification"],
+  "components": {
+    "J5": "USB-C 2.0",
+    "U1": "ESP32-C6-MINI-1-N4",
+    "D_USB1": "USBLC6-2SC6",
+    "U2": "TJA1051T/3",
+    "R_BYP_H1": "0Ω",
+    "J1": "TO-HUB",
+    "J6": "TO-HUB-STACK",
+    "R_BYP_L1": "0Ω",
+    "RS4": "25mΩ",
+    "U13": "INA238",
+    "J3": "ATX-24 PSU",
+    "RS1": "2mΩ",
+    "U10": "INA238",
+    "U612V1": "INA181A2IDBVR",
+    "TB1": "XFCN T34069",
+    "RS2": "2mΩ",
+    "U11": "INA238",
+    "U65V1": "INA181A2IDBVR",
+    "TB2": "XFCN T34069",
+    "U5": "TPS2121RUXR",
+    "R52": "100kΩ",
+    "RS3": "2mΩ",
+    "U12": "INA238",
+    "TB4": "XFCN T34069"
+  },
+  "connections": {
+    "usb_P": {
+      "net": "/USB_DP",
+      "role": "differential",
+      "source": ["J5.A6", "J5.B6"],
+      "sink": ["U1.18", "D_USB1.1", "D_USB1.6"]
+    },
+    "usb_N": {
+      "net": "/USB_DM",
+      "role": "differential",
+      "source": ["J5.A7", "J5.B7"],
+      "sink": ["U1.17", "D_USB1.3", "D_USB1.4"]
+    },
+    "can_H": {"net": "/CAN_H", "role": "differential", "source": ["U2.7"], "sink": ["R_BYP_H1.2"]},
+    "port_H": {"net": "/CAN_H_BUS", "role": "differential", "source": ["R_BYP_H1.1"], "sink": ["J1.3", "J6.5"]},
+    "can_L": {"net": "/CAN_L", "role": "differential", "source": ["U2.6"], "sink": ["R_BYP_L1.2"]},
+    "port_L": {"net": "/CAN_L_BUS", "role": "differential", "source": ["R_BYP_L1.1"], "sink": ["J1.6", "J6.6"]},
+    "standby_hi": {"net": "/SENSE5VSB_HI", "role": "sense", "source": ["RS4.2"], "sink": ["U13.10"]},
+    "standby_lo": {"net": "/SENSE5VSB_LO_KELVIN", "role": "sense", "source": ["RS4.3"], "sink": ["U13.9"]},
+    "monitor1_HI": {
+      "net": "/SENSE12V_HI",
+      "role": "kelvin",
+      "source": ["RS1.1"],
+      "sink": ["U10.10"],
+      "force": ["J3.10", "J3.11"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "fast1_HI": {
+      "net": "/SENSE12V_HI",
+      "role": "kelvin",
+      "source": ["RS1.1"],
+      "sink": ["U612V1.3"],
+      "force": ["J3.10", "J3.11"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "monitor1_LO": {
+      "net": "/SENSE12V_LO",
+      "role": "kelvin",
+      "source": ["RS1.2"],
+      "sink": ["U10.9"],
+      "force": [{"bank": "TB1.1", "count": 4}],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "fast1_LO": {
+      "net": "/SENSE12V_LO",
+      "role": "kelvin",
+      "source": ["RS1.2"],
+      "sink": ["U612V1.4"],
+      "force": [{"bank": "TB1.1", "count": 4}],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "monitor2_HI": {
+      "net": "/SENSE5V_HI",
+      "role": "kelvin",
+      "source": ["RS2.1"],
+      "sink": ["U11.10"],
+      "force": ["J3.21", "J3.22", "J3.23", "J3.4", "J3.6"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "fast2_HI": {
+      "net": "/SENSE5V_HI",
+      "role": "kelvin",
+      "source": ["RS2.1"],
+      "sink": ["U65V1.3"],
+      "force": ["J3.21", "J3.22", "J3.23", "J3.4", "J3.6"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "monitor2_LO": {
+      "net": "+5V_MAIN",
+      "role": "kelvin",
+      "source": ["RS2.2"],
+      "sink": ["U11.9"],
+      "force": [{"bank": "TB2.1", "count": 4}, "U5.7", "R52.1"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "fast2_LO": {
+      "net": "+5V_MAIN",
+      "role": "kelvin",
+      "source": ["RS2.2"],
+      "sink": ["U65V1.4"],
+      "force": [{"bank": "TB2.1", "count": 4}, "U5.7", "R52.1"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "monitor3_HI": {
+      "net": "/SENSE3V3_HI",
+      "role": "kelvin",
+      "source": ["RS3.1"],
+      "sink": ["U12.10"],
+      "force": ["J3.1", "J3.12", "J3.13", "J3.2"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "monitor3_LO": {
+      "net": "/SENSE3V3_LO",
+      "role": "kelvin",
+      "source": ["RS3.2"],
+      "sink": ["U12.9"],
+      "force": [{"bank": "TB4.1", "count": 4}],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    }
+  },
+  "pairs": {
+    "usb": {"members": ["usb_P", "usb_N"], "max_total_delta_mm": 1, "max_via_delta": 0},
+    "can": {"members": ["can_H", "can_L"], "max_total_delta_mm": 5, "max_via_delta": 1},
+    "port": {"members": ["port_H", "port_L"], "max_total_delta_mm": 5, "max_via_delta": 1}
+  },
+  "route_limits": {
+    "/USB_DP": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/USB_DM": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/CAN_H": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/CAN_H_BUS": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/CAN_L": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/CAN_L_BUS": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/SENSE5VSB_HI": {"max_total_length_mm": 15, "max_vias": 0, "allowed_layers": ["F.Cu"]},
+    "/SENSE5VSB_LO_KELVIN": {"max_total_length_mm": 15, "max_vias": 0, "allowed_layers": ["F.Cu"]}
+  },
+  "returns": {
+    "references": {"F.Cu": ["In1.Cu"], "B.Cu": ["In2.Cu"]},
+    "max_via_distance_mm": 1.5,
+    "max_reference_gap_mm": 0.65,
+    "groups": {
+      "usb": {"connections": ["usb_N", "usb_P"], "anchors": {"GND": ["J5.A1", "U1.1"]}},
+      "can": {"connections": ["can_H", "can_L", "port_H", "port_L"], "anchors": {"GND": ["U2.2", "J1.2", "J6.4"]}},
+      "standby": {"connections": ["standby_hi", "standby_lo"], "anchors": {"GND": ["J3.3", "U13.7"]}}
+    }
+  }
+}

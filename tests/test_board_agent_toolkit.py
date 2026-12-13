@@ -99,6 +99,10 @@ def test_atomic_bulk_resume_and_receive_on_an_open_board(adc, tmp_path):
     checked = call("bulk_receive", session=session, revision=new["revision"])
     assert checked["state"] == "findings" and checked["unconnected_items"] == 1
     assert checked["schematic_parity"] is None and not checked["release_authority"]
+    assert checked["route_bends"]["changed_net_count"] == 1
+    bend_report = json.loads((Path(checked["directory"]) / "bends.json").read_text())
+    assert bend_report["changed_nets"] == ["A"]
+    assert bend_report["baseline_board_sha256"] == source_hash
     old = call(
         "bulk_restore",
         session=session,
@@ -140,6 +144,44 @@ def test_single_sweeping_selection_exceeds_old_object_cap(adc, tmp_path):
     assert candidate["ok"], candidate
     final_board = k.LoadBoard(candidate["board"])
     assert len(list(final_board.GetTracks())) == 9
+
+
+def test_bulk_receive_finds_inherited_cardinal_to_diagonal_backtrack(adc, tmp_path):
+    import pcbnew as k
+
+    board = k.LoadBoard(str(adc))
+    width = 700000
+    points = [(33500000, 27500000), (33500000, 35760000),
+              (33280000, 35980000), (37620000, 40320000)]
+    ids = []
+    for start, end in zip(points, points[1:]):
+        track = k.PCB_TRACK(board)
+        track.SetLayer(k.B_Cu)
+        track.SetNet(board.FindNet("A"))
+        track.SetWidth(width)
+        track.SetStart(k.VECTOR2I(*start))
+        track.SetEnd(k.VECTOR2I(*end))
+        board.Add(track)
+        ids.append(track.m_Uuid.AsString())
+    assert k.SaveBoard(str(adc), board)
+    baseline = invoke("bulk_begin", {"board": str(adc), "intent": "Independently check inherited route geometry"}, tmp_path)
+    assert baseline["ok"], baseline
+    checked = invoke("bulk_receive", {
+        "session": baseline["session"], "revision": baseline["revision"]
+    }, tmp_path)
+    assert checked["ok"], checked
+    assert checked["route_bends"]["changed_net_count"] == 0
+    assert checked["review_required"] and checked["review_scope"]["pours"] == "unassessed"
+    assert checked["review_scope"]["returns"] == "unassessed"
+    queue = json.loads(Path(checked["repair_queue"]["report"]).read_text())
+    assert queue["board_sha256"] == checked["checked_board_sha256"]
+    assert any(row["rule"] == "reverse_diagonal_jog" for row in queue["rows"])
+    summary = checked["route_craft"]
+    assert summary["complete"] and not summary["craft_ok"]
+    report = json.loads(Path(summary["report"]).read_text(encoding="utf-8"))
+    assert report["board_sha256"] == checked["checked_board_sha256"]
+    assert any(r["type"] == "reverse_diagonal_jog" and set(r["track_uuids"]) == set(ids)
+               for r in report["issues"])
 
 
 def test_capture_nested_sheets_and_local_library(tmp_path):

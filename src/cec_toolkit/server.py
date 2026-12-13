@@ -14,7 +14,7 @@ async def serve(workspace):
 
     server = Server(
         "cec-board",
-        instructions="Use bulk_begin and bulk_open for sweeping changes. Checkpoint incomplete routing freely and run bulk_receive on the selected final revision. Detailed evidence lives in each returned run directory.",
+        instructions="Use board_review for a combined repair plan and a private session per project. Use board_intent to resolve project roles, loads and terminal identities. Preserve pcb-intent.json during edits. Use bulk_begin and bulk_open for sweeping changes. Checkpoint incomplete routing freely. Use bulk_receive on the baseline and every proposed handoff. Inspect review_state, review_scope, repair_plan and repair_queue. Use bulk_trial or bulk_trim_stub to remeasure private improvements. Detailed evidence lives in each returned run directory.",
     )
 
     @server.list_tools()

@@ -1,0 +1,264 @@
+{
+  "format": "cec.pcb-intent.v1",
+  "design": "12vhpwr-standard native source board",
+  "product": "12vhpwr-standard",
+  "stack": ["F.Cu", "GND1", "GND2", "B.Cu"],
+  "scope": "USB, both CAN segments and force isolation at the shunts. Balanced steady transport through the cable interfaces.",
+  "basis": "Captured candidate pinout and product limits. Ground-truth section 6 sizing table. 50 A shared equally by six pins, shared ground bank. Trace, via, return and placement budgets are layout screening assumptions. Temperature rise, plating, ambient, voltage budgets, even bank sharing and aggregate return limit are provisional screening inputs.",
+  "exclusions": ["Standby, control rail loads, transients, connector loss and enclosure heating", "Impedance, system timing, downstream equipment and production qualification", "Auxiliary feed at R5.1"],
+  "components": {
+    "J5": "USB-C 2.0",
+    "U1": "ESP32-S3-MINI-1-N4R2",
+    "D3": "USBLC6-2SC6",
+    "U2": "TJA1051T/3",
+    "J1": "TO-HUB",
+    "J3": "12V-2x6 IN",
+    "RS1": "1mΩ",
+    "RFH1": "10Ω",
+    "J4": "12V-2x6 OUT pigtail",
+    "RFL1": "10Ω",
+    "RS2": "1mΩ",
+    "RFH2": "10Ω",
+    "RFL2": "10Ω",
+    "RS3": "1mΩ",
+    "RFH3": "10Ω",
+    "RFL3": "10Ω",
+    "RS4": "1mΩ",
+    "RFH4": "10Ω",
+    "RFL4": "10Ω",
+    "RS5": "1mΩ",
+    "RFH5": "10Ω",
+    "RFL5": "10Ω",
+    "R5": "47kΩ",
+    "RS6": "1mΩ",
+    "RFH6": "10Ω",
+    "RFL6": "10Ω"
+  },
+  "connections": {
+    "usb_P": {"net": "/USB_DP", "role": "differential", "source": ["J5.A6", "J5.B6"], "sink": ["U1.24", "D3.1", "D3.6"]},
+    "usb_N": {"net": "/USB_DM", "role": "differential", "source": ["J5.A7", "J5.B7"], "sink": ["U1.23", "D3.3", "D3.4"]},
+    "can_H": {"net": "/CAN_H", "role": "differential", "source": ["U2.7"], "sink": ["J1.3"]},
+    "can_L": {"net": "/CAN_L", "role": "differential", "source": ["U2.6"], "sink": ["J1.6"]},
+    "filter1_HI": {
+      "net": "/SENSEP1_HI",
+      "role": "kelvin",
+      "source": ["RS1.1"],
+      "sink": ["RFH1.1"],
+      "force": ["J3.1"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin1_HI": {"net": "/SENSEP1_HI", "role": "power", "source": ["J3.1"], "sink": ["RS1.1"]},
+    "filter1_LO": {
+      "net": "/SENSEP1_LO",
+      "role": "kelvin",
+      "source": ["RS1.2"],
+      "sink": ["RFL1.1"],
+      "force": ["J4.6"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin1_LO": {"net": "/SENSEP1_LO", "role": "power", "source": ["RS1.2"], "sink": ["J4.6"]},
+    "pin1_return": {
+      "net": "GND",
+      "role": "return",
+      "source": ["J4.10", "J4.11", "J4.12", "J4.7", "J4.8", "J4.9"],
+      "sink": ["J3.10", "J3.11", "J3.12", "J3.7", "J3.8", "J3.9"],
+      "protect": true
+    },
+    "filter2_HI": {
+      "net": "/SENSEP2_HI",
+      "role": "kelvin",
+      "source": ["RS2.1"],
+      "sink": ["RFH2.1"],
+      "force": ["J3.2"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin2_HI": {"net": "/SENSEP2_HI", "role": "power", "source": ["J3.2"], "sink": ["RS2.1"]},
+    "filter2_LO": {
+      "net": "/SENSEP2_LO",
+      "role": "kelvin",
+      "source": ["RS2.2"],
+      "sink": ["RFL2.1"],
+      "force": ["J4.5"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin2_LO": {"net": "/SENSEP2_LO", "role": "power", "source": ["RS2.2"], "sink": ["J4.5"]},
+    "pin2_return": {
+      "net": "GND",
+      "role": "return",
+      "source": ["J4.10", "J4.11", "J4.12", "J4.7", "J4.8", "J4.9"],
+      "sink": ["J3.10", "J3.11", "J3.12", "J3.7", "J3.8", "J3.9"],
+      "protect": true
+    },
+    "filter3_HI": {
+      "net": "/SENSEP3_HI",
+      "role": "kelvin",
+      "source": ["RS3.1"],
+      "sink": ["RFH3.1"],
+      "force": ["J3.3"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin3_HI": {"net": "/SENSEP3_HI", "role": "power", "source": ["J3.3"], "sink": ["RS3.1"]},
+    "filter3_LO": {
+      "net": "/SENSEP3_LO",
+      "role": "kelvin",
+      "source": ["RS3.2"],
+      "sink": ["RFL3.1"],
+      "force": ["J4.4"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin3_LO": {"net": "/SENSEP3_LO", "role": "power", "source": ["RS3.2"], "sink": ["J4.4"]},
+    "pin3_return": {
+      "net": "GND",
+      "role": "return",
+      "source": ["J4.10", "J4.11", "J4.12", "J4.7", "J4.8", "J4.9"],
+      "sink": ["J3.10", "J3.11", "J3.12", "J3.7", "J3.8", "J3.9"],
+      "protect": true
+    },
+    "filter4_HI": {
+      "net": "/SENSEP4_HI",
+      "role": "kelvin",
+      "source": ["RS4.1"],
+      "sink": ["RFH4.1"],
+      "force": ["J3.4"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin4_HI": {"net": "/SENSEP4_HI", "role": "power", "source": ["J3.4"], "sink": ["RS4.1"]},
+    "filter4_LO": {
+      "net": "/SENSEP4_LO",
+      "role": "kelvin",
+      "source": ["RS4.2"],
+      "sink": ["RFL4.1"],
+      "force": ["J4.3"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin4_LO": {"net": "/SENSEP4_LO", "role": "power", "source": ["RS4.2"], "sink": ["J4.3"]},
+    "pin4_return": {
+      "net": "GND",
+      "role": "return",
+      "source": ["J4.10", "J4.11", "J4.12", "J4.7", "J4.8", "J4.9"],
+      "sink": ["J3.10", "J3.11", "J3.12", "J3.7", "J3.8", "J3.9"],
+      "protect": true
+    },
+    "filter5_HI": {
+      "net": "/SENSEP5_HI",
+      "role": "kelvin",
+      "source": ["RS5.1"],
+      "sink": ["RFH5.1"],
+      "force": ["J3.5"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin5_HI": {"net": "/SENSEP5_HI", "role": "power", "source": ["J3.5"], "sink": ["RS5.1"]},
+    "filter5_LO": {
+      "net": "/SENSEP5_LO",
+      "role": "kelvin",
+      "source": ["RS5.2"],
+      "sink": ["RFL5.1"],
+      "force": ["J4.2"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin5_LO": {"net": "/SENSEP5_LO", "role": "power", "source": ["RS5.2"], "sink": ["J4.2"]},
+    "pin5_return": {
+      "net": "GND",
+      "role": "return",
+      "source": ["J4.10", "J4.11", "J4.12", "J4.7", "J4.8", "J4.9"],
+      "sink": ["J3.10", "J3.11", "J3.12", "J3.7", "J3.8", "J3.9"],
+      "protect": true
+    },
+    "filter6_HI": {
+      "net": "/SENSEP6_HI",
+      "role": "kelvin",
+      "source": ["RS6.1"],
+      "sink": ["RFH6.1"],
+      "force": ["J3.6", "R5.1"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin6_HI": {"net": "/SENSEP6_HI", "role": "power", "source": ["J3.6"], "sink": ["RS6.1"]},
+    "filter6_LO": {
+      "net": "/SENSEP6_LO",
+      "role": "kelvin",
+      "source": ["RS6.2"],
+      "sink": ["RFL6.1"],
+      "force": ["J4.1"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "pin6_LO": {"net": "/SENSEP6_LO", "role": "power", "source": ["RS6.2"], "sink": ["J4.1"]},
+    "pin6_return": {
+      "net": "GND",
+      "role": "return",
+      "source": ["J4.10", "J4.11", "J4.12", "J4.7", "J4.8", "J4.9"],
+      "sink": ["J3.10", "J3.11", "J3.12", "J3.7", "J3.8", "J3.9"],
+      "protect": true
+    }
+  },
+  "pairs": {
+    "usb": {"members": ["usb_P", "usb_N"], "max_total_delta_mm": 1, "max_via_delta": 0},
+    "can": {"members": ["can_H", "can_L"], "max_total_delta_mm": 5, "max_via_delta": 1}
+  },
+  "route_limits": {
+    "/USB_DP": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/USB_DM": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/CAN_H": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/CAN_L": {"max_total_length_mm": 40, "max_vias": 2, "allowed_layers": ["F.Cu", "B.Cu"]}
+  },
+  "returns": {
+    "references": {"F.Cu": ["GND1"], "B.Cu": ["GND2"]},
+    "max_via_distance_mm": 1.5,
+    "max_reference_gap_mm": 0.65,
+    "groups": {
+      "usb": {"connections": ["usb_N", "usb_P"], "anchors": {"GND": ["J5.A1", "U1.1"]}},
+      "can": {"connections": ["can_H", "can_L"], "anchors": {"GND": ["U2.2", "J1.2"]}}
+    }
+  },
+  "circuits": {
+    "pin1": {"out": ["pin1_HI", "pin1_LO"], "back": ["pin1_return"], "max_A": 9.2},
+    "pin2": {"out": ["pin2_HI", "pin2_LO"], "back": ["pin2_return"], "max_A": 9.2},
+    "pin3": {"out": ["pin3_HI", "pin3_LO"], "back": ["pin3_return"], "max_A": 9.2},
+    "pin4": {"out": ["pin4_HI", "pin4_LO"], "back": ["pin4_return"], "max_A": 9.2},
+    "pin5": {"out": ["pin5_HI", "pin5_LO"], "back": ["pin5_return"], "max_A": 9.2},
+    "pin6": {"out": ["pin6_HI", "pin6_LO"], "back": ["pin6_return"], "max_A": 9.2}
+  },
+  "source_limits_A": {"J3": 50},
+  "series_ohm": {"RS1": 0.001, "RS2": 0.001, "RS3": 0.001, "RS4": 0.001, "RS5": 0.001, "RS6": 0.001},
+  "budgets": {
+    "GND": {"max_A": 50.0, "max_terminal_drop_mV": 50},
+    "/SENSEP1_HI": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP1_LO": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP2_HI": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP2_LO": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP3_HI": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP3_LO": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP4_HI": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP4_LO": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP5_HI": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP5_LO": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP6_LO": {"max_A": 9.2, "max_terminal_drop_mV": 25},
+    "/SENSEP6_HI": {"max_A": 9.2, "max_terminal_drop_mV": 25}
+  },
+  "modes": {
+    "balanced": {
+      "currents_A": {
+        "pin1": 8.333333333333334,
+        "pin2": 8.333333333333334,
+        "pin3": 8.333333333333334,
+        "pin4": 8.333333333333334,
+        "pin5": 8.333333333333334,
+        "pin6": 8.333333333333334
+      },
+      "grid_mm": 0.8,
+      "rise_limit_K": 30,
+      "boundary": {"ambient": 50, "t_plating_um": 25}
+    }
+  }
+}

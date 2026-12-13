@@ -6,6 +6,22 @@ children = file(
     "children", "Owner/child pad relationships, placement patterns and allowable distances."
 )
 TOOLS = [
+    Tool("board_intent", "board",
+         "Inspect project intent, bind critical paths to refilled copper and export an editable terminal inventory and routing plan.",
+         "@design.inspect", params=(board, file("design_profile", "Optional pcb-intent.json for this board.", True))),
+    Tool("board_thermal", "board",
+         "Refill a private board, run native checks and compare three thermal grids for each declared load mode.",
+         "@thermal.run", params=(board, file("profile", "Design intent or thermal modes, defaults to captured project file.", True))),
+    Tool("elmer_coupon", "board",
+         "Solve a board-bound ATX TB2 local sensitivity using ElmerSolver and check emitted energy and geometry.",
+         "@thermal.coupon", params=(
+             board, file("contact_plan", "ATX floor-boss-fit.json with the matching native board digest."),
+             Param("variant", "string", "Use compare for both contacts, mesh and timestep checks. Omit grid_mm and time_step_s with compare.", enum=("compare", "with-boss", "no-boss")),
+             Param("plating_mm", "number", "Assumed plated wall thickness in mm.", minimum=0.),
+             Param("grid_mm", "number", "Planar mesh subdivision step in mm.", True, minimum=0.),
+             Param("time_step_s", "number", "Constant time step in seconds.", True, enum=(1., 2.5, 5., 10.)),
+             Param("power_W", "number", "Total imposed terminal loss in watts.", True, minimum=0.))),
+
     Tool(
         "board_objects",
         "board",
@@ -83,13 +99,58 @@ TOOLS = [
         params=(board,),
     ),
     Tool(
+        "pour_fill_audit",
+        "power",
+        "Measure actual filled area versus authored pour area, disconnected sections and declared terminal-to-terminal pour continuity. Does not bridge gaps with traces or vias.",
+        "@pour_fill.run",
+        params=(
+            board,
+            Param("layers", "strings", "Optional distinct native copper foils; default all enabled foils.", True),
+            file("profile", "Optional cec.pour-fill.v1 terminal connections, paths and fill-fraction requirements.", True),
+        ),
+    ),
+    Tool(
+        "fab_margins",
+        "fabrication",
+        "Audit drill-to-copper process margins, local return paths and fully covered routes on saved pours.",
+        "@fabrication.margins",
+        params=(
+            board,
+            Param(
+                "reserve_mm",
+                "number",
+                "Design reserve above the JLCPCB drill-to-copper process floors, default 0.05 mm.",
+                True,
+                minimum=0,
+            ),
+            file("return_profile", "Board-specific reference foils and transition review limits.", True),
+            file("pour_profile", "Optional cec.pour-fill.v1 terminal continuity and fill-fraction requirements.", True),
+            Param(
+                "pour_layers",
+                "strings",
+                "Optional enabled copper foils to check for fully covered traces and fill without metallic contacts.",
+                True,
+            ),
+        ),
+    ),
+    Tool(
         "route_bends",
         "routing",
-        "Measure native tangent turns and departures. Optionally follow fork arms for downstream copper overlaps and rejoins.",
+        "Measure native tangent turns and departures, including nets changed since an optional baseline.",
         "@observations.bends",
         params=(
             board,
-            Param("net_regex", "string", "Matched net names; defaults to all routed nets.", True),
+            file(
+                "baseline_board",
+                "Native board before the edit. Include every net with changed tracks, arcs or vias.",
+                True,
+            ),
+            Param(
+                "net_regex",
+                "string",
+                "Explicit nets to include. Without a baseline or expression, audit all routed nets.",
+                True,
+            ),
             Param(
                 "threshold_deg",
                 "number",

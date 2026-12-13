@@ -182,7 +182,13 @@ def test_random_native_material_and_active_graph_exactly_equal_legacy(seed, acti
     _assert_dict_arrays_equal(new['layer_copper_mask'], old['layer_copper_mask'])
     for key in ['net_layer_mask', 'net_width_frac', 'net_zone_mask', 'net_pad_mask']:
         _assert_dict_arrays_equal(new[key], {n: v for n, v in old[key].items() if n in active})
-    assert new['pad_map'] == old['pad_map']
+    # Inactive copper remains material. Only active banks receive terminal roles.
+    assert new['pad_map'].keys() == old['pad_map'].keys()
+    for net, refs in old['pad_map'].items():
+        assert new['pad_map'][net].keys() == refs.keys()
+        for ref, cells in refs.items():
+            expected = cells if net in active or ref == '__pads__' else []
+            assert new['pad_map'][net][ref] == expected
     assert set(new['inactive_packed']) == set(names) - active
     for net, by_layer in new['inactive_packed'].items():
         for std, packed in by_layer.items():
@@ -271,8 +277,8 @@ def test_raster_deadline_is_incomplete_before_temperature_not_a_cool_pass(tmp_pa
     with mock.patch.object(th, '_stream_copper_rasters', side_effect=th.TimeBudgetExceeded):
         with mock.patch.object(th, '_thermal_solve', side_effect=AssertionError('called')):
             result = th.solve_board_thermal(str(path), net_currents={},
-                stackup_oz={'F.Cu': 1., 'B.Cu': 1.}, grid_mm=.25,
-                time_budget_s=30, ambient=50.)
+                stackup_oz={'F.Cu': 1., 'B.Cu': 1., 'In1.Cu': .5, 'In2.Cu': .5},
+                grid_mm=.25, time_budget_s=30, ambient=50., board_mask_enable=False)
     assert result.meta['operation_complete'] is False
     assert result.meta['field_computed'] is False
     assert result.meta['budget_exhausted'] is True

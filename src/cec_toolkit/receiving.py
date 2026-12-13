@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 from .paths import sha
 
 
@@ -27,12 +28,15 @@ def inventory(path, selected=None):
                 nets[name].append(pad)
 
     def uid(item):
-        return item.m_Uuid.AsString()
+        from cec_thermal_terminal_selection import scoped_pad_id
 
-    opens = {}
+        return scoped_pad_id(item)
+
+    opens, open_contacts = {}, {}
     for name, pads in sorted(nets.items()):
         remaining = {uid(p): p for p in pads}
         clusters = []
+        contacts = []
         while remaining:
             _, pad = remaining.popitem()
             local = {uid(pad): pad}
@@ -41,6 +45,16 @@ def inventory(path, selected=None):
                     local[uid(item)] = item
             for key in local:
                 remaining.pop(key, None)
+            contacts.append(
+                [
+                    dict(
+                        uuid=identity,
+                        pin=p.GetParentFootprint().GetReference() + "." + p.GetNumber(),
+                        at_mm=[p.GetPosition().x / 1e6, p.GetPosition().y / 1e6],
+                    )
+                    for identity, p in sorted(local.items())
+                ]
+            )
             clusters.append(
                 sorted(
                     {
@@ -51,6 +65,7 @@ def inventory(path, selected=None):
             )
         if len(clusters) > 1:
             opens[name] = clusters
+            open_contacts[name] = sorted(contacts, key=lambda group: (len(group), group[0]["uuid"]))
     objects = Counter(t.GetClass() for t in b.GetTracks())
     return dict(
         board_sha256=sha(path),
@@ -63,6 +78,7 @@ def inventory(path, selected=None):
         pad_connections_missing=sum(len(v) - 1 for v in opens.values()),
         open_nets=len(opens),
         open_pad_groups=opens,
+        open_contacts=open_contacts,
     )
 
 
@@ -154,9 +170,117 @@ def examine(board, out, *, refill=False, parity=True, erc=False):
     )
 
 
-def bulk_receive(workspace, args, out):
-    from .sessions import open_copy
+def bulk_receive(workspace, args, out, *, trial_board=None):
+    from .observations import bends
+    from .sessions import git, open_copy, store_for
+
+    from .review import profile_for, review
 
     checked = open_copy(workspace, args, out)
+    if trial_board is not None:
+        # Replace only the copper file on this disposable copy. Keep the
+        # session's rule files, profiles and schematic identical on both sides.
+        import shutil
+
+        shutil.copyfile(trial_board, checked["board"])
+        checked["board_sha256"] = sha(checked["board"])
+    policy = profile_for(workspace, args, Path(checked["board"]))
     result = examine(Path(checked["board"]), out, refill=True, parity=True, erc=True)
+    from .design import compile_design, enroll, summary
+    from .paths import native_path
+
+    design = compile_design(checked["board"], out)
+    result["design_intent"] = summary(design, out)
+    profile_path = (
+        native_path(args["pour_profile"], workspace)
+        if "pour_profile" in args
+        else Path(checked["board"]).parent / "pour-fill-profile.json"
+    )
+    profile = (
+        json.loads(profile_path.read_text(encoding="utf-8-sig")) if profile_path.is_file() else None
+    )
+    if "pour_profile" in args and profile is None:
+        raise ValueError("Missing explicit pour profile")
+    profile = enroll(design, policy, profile)
+    store = store_for(workspace, args["session"])
+    session = json.loads((store.parent / "session.json").read_text())
+    with tempfile.TemporaryDirectory(dir=out, prefix=".routing-baseline-") as stage:
+        baseline = Path(stage) / session["board"]
+        baseline.write_bytes(
+            git(store, "show", f"{session['baseline']}:{session['board']}", binary=True)
+        )
+        result["route_bends"] = bends(
+            workspace, {"board": checked["board"], "baseline_board": str(baseline)}, out
+        )
+    # A reverse jog can have individually legal turns (e.g. 45° then 90°).
+    # Audit the entire saved board; changed-net bend inspection alone also
+    # misses inherited examples, which still need to appear in the handoff.
+    report_path = out / "route-craft.json"
+    try:
+        from cec_route_quality import analyze
+
+        craft = analyze(
+            checked["board"],
+            critical_nets=policy.get("critical_nets", []),
+            allow_curved_nets=policy.get("allow_curved_nets", []),
+        )
+        if (craft.get("power_contours") or {}).get("reason") == "track_inventory_bound":
+            # A full receive has more time than the in-flight route scorer.
+            import pcbnew
+            from cec_power_contours import audit_board
+
+            contour = audit_board(
+                pcbnew.LoadBoard(checked["board"]), max_tracks=32768, timeout_s=10.0
+            )
+            craft.update(
+                power_contours=contour,
+                power_contour_review_ok=contour["complete"] and not contour["findings"],
+            )
+    except Exception as exc:
+        craft = {"complete": False, "craft_ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    craft["board_sha256"] = result["checked_board_sha256"]
+    report_path.write_text(json.dumps(craft, indent=2) + "\n", encoding="utf-8")
+    loops = craft.get("trace_loops") or {}
+    result["route_craft"] = {
+        "complete": craft["complete"],
+        "craft_ok": craft["craft_ok"],
+        "reverse_jog_count": craft.get("reverse_diagonal_jog_count"),
+        "trace_overshoot_stub_count": craft.get("trace_overshoot_stub_count"),
+        "planar_trace_loop_count": loops.get("planar_count"),
+        "cross_layer_trace_loop_count": loops.get("cross_layer_count"),
+        "finding_count": craft.get("issue_count"),
+        "report": str(report_path),
+    }
+    if not craft["craft_ok"]:
+        result["outstanding_checks"].append(
+            "resolve or review route-craft findings on the saved board"
+        )
+    # Filled geometry is a separate observation from electrical connectivity.
+    # A same-net trace/barrel can close DRC while the intended bus remains split.
+    from .pour_fill import audit_pour_fill
+
+    try:
+        fills = audit_pour_fill(Path(checked["board"]), profile=profile)
+    except Exception as exc:
+        fills = dict(
+            board_sha256=result["checked_board_sha256"],
+            complete=False,
+            summary={},
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    fill_report = out / "pour-fill.json"
+    fill_report.write_text(json.dumps(fills, indent=2) + "\n", encoding="utf-8")
+    result["pour_fill"] = dict(
+        complete=fills["complete"], summary=fills["summary"], report=str(fill_report)
+    )
+    if (
+        not fills["complete"]
+        or fills["summary"].get("fragmented_fields")
+        or fills["summary"].get("empty_fields")
+        or fills["summary"].get("connections_failed")
+    ):
+        result["outstanding_checks"].append(
+            "review actual pour coverage, fragmentation and declared endpoint continuity"
+        )
+    review(workspace, result, out, policy, profile, craft, fills, design=design)
     return {**checked, **result}

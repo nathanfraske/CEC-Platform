@@ -67,7 +67,7 @@ ARCHIVE_BOARD_SIDECARS = (
 )
 
 # ---- the owner-validated solve recipe (KEEP/REUSE) --------------------------
-SOLVE = {"ambient": 50.0, "grid_mm": 0.2, "h_eff": 15.0}   # board_thermal_config -> _prepare_filled -> solve
+SOLVE = {"ambient": 50.0, "grid_mm": 0.2, "h_eff": None}   # board_thermal_config -> _prepare_filled -> solve
 PANEL_W = 1400                # final_board_w; total PNG >= ~1772px (board + 372px legend) -> the >=1600px ask
 GATE_DT = 30.0               # dT-over-ambient PASS gate
 THERMAL_GEOMETRY_SOURCE = "source-declared-copper-only:v1"
@@ -1008,9 +1008,9 @@ def _current_craft_policy_identity():
 
 
 def _verdict(gates, thermal, *, craft_policy_identity=None):
-    """Roll gates into CLEAN / FAILED / UNKNOWN and ordered withholding gates. Thermal counts
-    only on an actual FAIL (a thermal that did not solve is shown 'n/a', it does not by itself fail the
-    board)."""
+    """Reserve CLEAN for verified gates. An optional absent screen stays N/A.
+    A claimed field with insufficient evidence requires review, including in archives.
+    """
     failing = []
     if not gates.get("ok"):
         return "FAILED", ["gate-eval"]
@@ -1039,6 +1039,7 @@ def _verdict(gates, thermal, *, craft_policy_identity=None):
                  else _current_craft_policy_identity())
         if type(current)is not dict or route_sanity.get('craft_policy_identity')!=current:
             craft_unknown=True
+    thermal_unknown = False
     geometry_source = thermal.get("geometry_source")
     if geometry_source == "INVALID" or (
             thermal.get("ok") and geometry_source != THERMAL_GEOMETRY_SOURCE):
@@ -1053,10 +1054,28 @@ def _verdict(gates, thermal, *, craft_policy_identity=None):
         failing.append("thermal-completion")
     elif thermal.get("ok") and thermal.get("verdict") == "FAIL":
         failing.append("thermal")
+    elif thermal.get("ok"):
+        balance = thermal.get("energy_balance")
+        thermal_unknown = not (
+            thermal.get("verdict") == "PASS"
+            and thermal.get("load_basis") == "explicit"
+            and thermal.get("native_terminals_verified") is True
+            and thermal.get("current_injection_complete") is True
+            and thermal.get("board_outline_used") is True
+            and thermal.get("outer_converged") is True
+            and thermal.get("grid_convergence_verified") is True
+            and isinstance(balance, dict) and balance.get("balanced") is True
+            and thermal.get("source_geometry_sha256")
+            and thermal.get("source_geometry_sha256") == thermal.get("analysis_geometry_sha256")
+        )
+    elif thermal.get("error") and thermal.get("verdict") != "N/A":
+        thermal_unknown = True
+    failed = bool(failing)
     if craft_unknown:
-        failing.append('route-craft-unverified')
-        return ('FAILED' if len(failing)>1 else 'UNKNOWN'),failing
-    return ("CLEAN" if not failing else "FAILED"), failing
+        failing.append("route-craft-unverified")
+    if thermal_unknown:
+        failing.append("thermal-unverified")
+    return ("FAILED" if failed else "UNKNOWN" if failing else "CLEAN"), failing
 
 
 def archive_board(pcb_path, name, provenance_path=None, *,
@@ -1777,6 +1796,7 @@ function renderBadges(){
  const fieldComplete=t.operation_complete===true&&t.budget_exhausted===false&&Number.isInteger(t.thermal_iterations_completed)&&t.thermal_iterations_completed>0;
  if(t.ok&&!geomOk) h+=`<span class="pill bad" title="Legacy or unproven FEM geometry; re-run this board with source-only copper verification">thermal INVALID · geometry unproven</span>`;
  else if(t.ok&&!fieldComplete) h+=`<span class="pill bad" title="${esc(t.operation_refusal||'Temperature-field completion was not proven; this is diagnostic data, not a thermal pass')}">thermal UNVERIFIED · partial or legacy field</span>`;
+ else if(t.ok&&(cur.failing||[]).includes('thermal-unverified')) h+=`<span class="pill bad" title="Verify source geometry, operating mode, terminals, mesh convergence and heat balance">thermal REVIEW · field unverified</span>`;
  else if(t.ok) h+=`<span class="pill ${t.verdict==='PASS'?'ok':'bad'}" title="2.5D electro-thermal on source-declared copper only, grid ${t.grid_mm}mm, amb ${t.ambient}C, gate dT<=${30}C. cooling: ${esc(t.cooling||'')}">thermal ${t.verdict} · θmax ${t.max_T}°C dT ${t.dT}°C</span>`;
  else if(t.geometry_source==='INVALID') h+=`<span class="pill bad" title="${esc(t.error||'FEM geometry parity failed')}">thermal INVALID · geometry parity</span>`;
  else h+=`<span class="pill dim" title="${esc(t.error||'')}">thermal n/a</span>`;

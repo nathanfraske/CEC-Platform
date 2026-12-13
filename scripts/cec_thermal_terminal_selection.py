@@ -9,6 +9,11 @@ import time
 import os
 
 
+def scoped_pad_id(pad):
+    """Legacy boards can reuse library pad UUIDs across distinct footprints."""
+    return pad.GetParentFootprint().m_Uuid.AsString() + "/" + pad.m_Uuid.AsString()
+
+
 def transport_pads(pads):
     """Resolve only banks which actually contain a known nonload function.
 
@@ -45,6 +50,7 @@ def pads(board, net, refs, layer_names_by_id, *, allowed_layers=None,
             raise ValueError('thermal_terminal_unique_nonempty_pad_scope_required')
         selected=set(pad_uuids)
     else:selected=None
+    scoped = selected is not None and all("/" in value for value in selected)
     enabled={int(layer) for layer in board.GetEnabledLayers().CuStack()}
     layer_names_by_id={layer:name for layer,name in layer_names_by_id.items() if int(layer) in enabled}
     allowed=set(layer_names_by_id.values()) if allowed_layers is None else set(allowed_layers)
@@ -55,7 +61,7 @@ def pads(board, net, refs, layer_names_by_id, *, allowed_layers=None,
                 raise ValueError('thermal_terminal_selection_deadline')
             count+=1
             if count>50000:raise ValueError('thermal_terminal_native_inventory_bound')
-            uid=str(pad.m_Uuid.AsString())
+            uid=scoped_pad_id(pad) if scoped else str(pad.m_Uuid.AsString())
             if uid in all_ids:raise ValueError('thermal_terminal_ambiguous_native_identity')
             all_ids.add(uid)
             ref=str(fp.GetReference())
@@ -67,7 +73,7 @@ def pads(board, net, refs, layer_names_by_id, *, allowed_layers=None,
             rows.append(dict(uuid=uid,ref=ref,pad=str(pad.GetNumber()),layers=layers,native=pad))
             if len(rows)>max_pads:raise ValueError('thermal_terminal_pad_inventory_bound')
     kept,excluded=transport_pads([row['native']for row in rows])
-    kept_ids={str(p.m_Uuid.AsString())for p in kept}
+    kept_ids={scoped_pad_id(p) if scoped else str(p.m_Uuid.AsString()) for p in kept}
     if selected is not None and selected&{row['uuid']for row in excluded}:
         raise ValueError('thermal_terminal_explicit_scope_contains_nontransport_pin')
     rows=[row for row in rows if row['uuid']in kept_ids]

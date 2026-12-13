@@ -129,6 +129,10 @@ def reduce_solution(solution, grid, width_frac, oz_by_layer, current_A, net):
         if wm is not None:
             wa, wb = wm.ravel()[ca[selected]], wm.ravel()[cb[selected]]
             frac = np.maximum(np.minimum(np.where(wa > 0, wa, 1.), np.where(wb > 0, wb, 1.)), 1e-3)
+        caps = width_frac.get((int(lid), "faces"))
+        if caps is not None:
+            ia, ib = ca[selected], cb[selected]
+            frac = np.minimum(frac, caps[(np.abs(ib-ia) != 1).astype(int), np.minimum(ia, ib)])
         t_cu = max(oz_by_layer.get(int(lid), 1.), 1e-6) * OZ_M
         maxJ = max(maxJ, float(np.max(np.abs(currents[selected]) / grid.cell_m / (t_cu * frac))))
         widths[selected] = grid.grid_mm * frac

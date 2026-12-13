@@ -117,6 +117,11 @@ def _build(path, *, strip, width=.20):
     _pad_smd(ina, "10", hi, 28.0, 25.0, 1.45, 0.30)         # Vin+ (high-Z current sense)
     _pad_smd(ina, "9",  lo, 28.0, 27.0, 1.45, 0.30)         # Vin- (high-Z current sense)
     _pad_smd(ina, "8",  lo, 28.0, 29.0, 1.45, 0.30)         # Vbus (high-Z voltage tap)
+    # Preserve full physical identity for the non-transport pin classification.
+    for number in range(1, 8):
+        unused = pcbnew.NETINFO_ITEM(b, f"unused_{number}")
+        b.Add(unused)
+        _pad_smd(ina, str(number), unused, 32.0, 22.0 + number, 1.45, .30)
     # FORCE POUR on _HI: covers the connector but stops short of the shunt (y<=20).
     _zone(b, hi, 18.0, 3.0, 32.0, 20.0)
     # legit thin Kelvin stub shunt-inner -> Vin+ (dead-ends at the high-Z INA input)

@@ -39,6 +39,34 @@ URIS = re.compile(r'\(uri\s+"((?:\\.|[^"\\])*)"')
 MODELS = re.compile(r'\(model\s+"((?:\\.|[^"\\])*)"')
 
 
+def product_policy(board):
+    """Only a direct product candidate inherits a parent policy, never a filename match."""
+    root = board.resolve().parent
+    policy = root / "pipeline-policy.json"
+    if policy.is_file():
+        return policy
+    if root.name == "candidate":
+        path = root.parent / "pipeline-policy.json"
+        if path.is_file():
+            import json
+            definition = json.loads(path.read_text(encoding="utf-8-sig"))
+            if definition.get("board") == root.parent.name:
+                return path
+    return None
+
+
+def captured_files(board, files, profile=None):
+    result = {p.relative_to(board.parent).as_posix(): p for p in files}
+    policy = product_policy(board)
+    if policy:
+        result["pipeline-policy.json"] = policy
+    if profile:
+        if "pcb-intent.json" in result and sha(profile) != sha(result["pcb-intent.json"]):
+            raise ValueError("A different project intent already exists beside the board")
+        result["pcb-intent.json"] = profile
+    return result
+
+
 def project_files(board, extra=()):
     """Follow local hierarchy, library tables and models. Keep external references visible."""
     board = board.resolve(strict=True)
@@ -54,6 +82,7 @@ def project_files(board, extra=()):
             if p.is_file()
         ),
         *(root / n for n in ("fp-lib-table", "sym-lib-table") if (root / n).is_file()),
+        *(root / n for n in ("pour-fill-profile.json", "pcb-review-profile.json", "return-profile.json", "pcb-intent.json", "pipeline-policy.json") if (root / n).is_file()),
     ]
 
     def add(text, relative):

@@ -86,11 +86,22 @@ The points follow incoming-to-outgoing travel. Nets are ordered by increasing si
 
 For an existing route, run `route_bends` before and after editing the same set of nets. Supply the native board path and, optionally, a `net_regex`. The detailed `bends.json` identifies nets, layers, positions and native trace IDs. A free two-leg join has a **turn** of 0° when tangent. A pad, via or tee has a **departure angle** of 180° between opposite outgoing rays. A via can have different departures on different layers. A pad can collect connections at several positions on its land. `departure_review_deg` selects the included angles to review (default 60°). An angle alone cannot establish electrical performance.
 
-For a turn of θ and selected centerline radius R, trim each adjoining straight by R tan(θ/2) and join the tangent points with a native arc. Verify that both trims fit, including trims made for the next bend. For a pair of center pitch p, the concentric radii are R − p/2 and R + p/2. The outer conductor gains p × θ of length relative to the inner, with θ in radians. Inspect the smaller radius, the actual copper edge gap and both fanout transitions. Use `bus_spine` for common bends and `hf_return_cap` for a coupled reversal. If there is too little straight run, open the corridor or move the bend. Save the native revision and rerun geometry, fill, reference-plane, endpoint timing and DRC checks.
+For a turn of θ and selected centerline radius R, trim each adjoining straight by R tan(θ/2) and join the tangent points with a native arc. Verify that both trims fit, including trims made for the next bend. Inspect the printed land when a reported turn lies beside a via. An off-center joint can be fully inside the plated annulus. Record exposed bends separately from corners covered by pads or annuli. For a signal via, count the foils with actual pad, track or filled-plane contact. Before removing a power or return via, compare distribution or return paths on the refilled candidate.
+
+When a plated hole constrains a corner, check the clearance to its barrel and to the annulus on the actual routing layer. An inside fillet can cut into that clearance. Move the bend a short distance away from the hole and join both incident traces with tangent arcs. Preserve the trace width and the pair spacing through the bend. Remeasure the full pin-to-pin path, including package and barrel delay, after the copper pours have been refilled.
+
+For two vias that take a signal off a layer and then return it to that layer, follow the route through both vias to the nearest fixed pads, branches or changes in trace width. Test a curved connection on the original layer against nearby copper, holes and return planes. If the replacement passes, check the resulting pad connectivity and the timing of the whole bus. Short same-net track ends can be removed when the refilled layout preserves every intended pad connection. Measure any change to a high-current supply or return path before accepting a similar edit on a power net.
+
+
+When adding tuned copper in successive passes, allocate new primitive IDs against every ID already on that board. Check that every planned addition survives a native save and reload, and compare the full endpoint-to-endpoint route. A tuning loop that touches the same plated land twice can be electrically bypassed across the land.
+
+For a pair of center pitch p, the concentric radii are R − p/2 and R + p/2. The outer conductor gains p × θ of length relative to the inner, with θ in radians. Inspect the smaller radius, the actual copper edge gap and both fanout transitions. Use `bus_spine` for common bends and `hf_return_cap` for a coupled reversal. If there is too little straight run, open the corridor or move the bend. Save the native revision and rerun geometry, fill, reference-plane, endpoint timing and DRC checks.
 
 At a fork, trace the driver, both destinations and return path. Keep point-to-point lanes continuous. For a required multidrop bus, preserve the specified ordering and termination and judge the branch electrical length against driver rise time. Examine pad and via launches and any unused via barrel separately. A bypass fork calls for a short, wide connection to the capacitor and a local return to the corresponding ground. Removing a redundant copper detour can improve the loop more than rounding it. For an example of interface-specific routing guidance, see [TI's high-speed layout guide](https://www.ti.com/lit/an/scaa082a/scaa082a.pdf).
 
 ## Follow a branch beyond its root
+
+An `acute_branch_junction` row in `route-craft.json` measures the opening between the actual departures. Its `rework` field gives the minimum opening, the incident endpoint coordinates and the route to review. Trace those endpoints to the physical anchors before moving the tee. Use tangent curves where space permits and verify the entire fork after the edit.
 
 The optional fork audit follows every selected pair of same-net departures on the same copper layer to the next pad, flashed via, branch or track end. It splits continuous native tracks and arcs analytically for graph traversal at recognized tee locations. It measures trace copper with each piece's actual width and bounded-error arc contours. A pad or a via includes its native land in the root region.
 
@@ -113,3 +124,19 @@ The inside and outside conductors in this example differ by π × 0.230 mm aroun
 Provide CSV columns `group,member,board_ps,package_min_ps,package_max_ps,external_min_ps,external_max_ps,tuning_ps_per_mm,tolerance_ps`. `board_ps` is a measured or extracted pin-to-endpoint PCB delay, including the portion of each via actually traversed. External terms can include DIMM or carrier travel. Enter explicit zeros for a module-boundary comparison. Match each row's tuning rate to the layer and cross-section where extra copper can be added. A group uses a common tolerance between all distinct members. Different constraints can be analysed in separate groups.
 
 `tune` computes independent worst-case skew and the minimum additive delay needed at each member. It reports infeasible package or external uncertainty even when nominal lengths match perfectly. The output gives additional physical length to route and recheck in KiCad. Multiple groups sharing conductors require a joint layout decision before editing the master. Via stubs, dielectric production tolerance, jig and connector skew need separate allowance in the timing budget.
+### Repair an acute native fork
+
+Run `cec-board run route_junction_repair` or the matching MCP operation on the nets whose schematic topology permits a fork. Give the search an arm length allowance from the applicable timing budget.
+
+```json
+{
+  "board": "module/V7-SOM.kicad_pcb",
+  "net_regex": "^REC_SPI_CS_N$",
+  "minimum_opening_deg": 110,
+  "anchor_reach_mm": 1.75,
+  "max_shift_mm": 0.8,
+  "max_arm_delta_mm": 0.6
+}
+```
+
+The repair walks the same-foil arms to their retained attachments, tests a new split location and fits a straight departure and tangent arcs on each arm. It keeps the original foil and trace widths on the rebuilt span. `junction-repair.json` records the old and new openings, retained contacts, per-arm length changes, and forks requiring further review. The operation writes a separate project copy and compares native DRC and connectivity. Inspect `state` and `introduced` before checkpointing the candidate. Use `route_bends`, `hf_audit`, and the interface timing profile after loading the saved board.

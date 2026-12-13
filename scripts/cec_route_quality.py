@@ -13,10 +13,12 @@ The audit is deliberately conservative:
 * only same-net, same-layer native track junctions are considered;
 * sub-micrometre endpoint aliases need positive native copper contact;
 * exposed acute sectors at real branch junctions are review findings too;
-* an isolated 90-degree or gentler corner is accepted, but consecutive
-  diagonal right-angle turns that reverse one coordinate are reported;
+* an isolated 90-degree or gentler corner is accepted, but backwards
+  diagonal jogs are reported even next to a cardinal approach;
 * an opening angle below 90 degrees is an acute backtrack;
-* collinear/covered duplicates are reported separately.
+* collinear/covered duplicates and exposed copper beyond a junction are
+  reported separately.
+* Whole-board reviews also inventory same-net loops across and within foils.
 * straight copper is limited to the 0/45/90-degree heading family, within a
   physical endpoint tolerance for KiCad nanometre quantization;
 * curved copper is refused unless its net is named by an explicit caller
@@ -44,7 +46,8 @@ def _read_policy_identity():
     """Small explicit code closure of this read-only native craft observer."""
     root=Path(__file__).resolve().parent
     return dict(schema=1,modules={name:hashlib.sha256((root/name).read_bytes()).hexdigest()
-        for name in ('cec_route_quality.py','cec_kelvin_copper_cut.py','cec_power_contours.py')})
+        for name in ('cec_route_quality.py','cec_route_stubs.py','cec_route_loops.py','cec_assembly_envelope.py',
+                     'cec_kelvin_copper_cut.py','cec_power_contours.py')})
 
 
 _LOADED_POLICY_IDENTITY=_read_policy_identity()
@@ -365,10 +368,12 @@ def guarded_corner_shortcuts(legs, leg_clear, *, max_corner_nm=1500000,
                 rows[index:index+3] = trial
                 index = max(0, index-1)
                 continue
-        # At least one of the two old joints must actually double back.
+        # A cardinal-to-diagonal notch can reverse a coordinate even when
+        # its two individual turns are 45 and 90 degrees, neither acute.
         dot = lambda u, v: u[0]*v[0] + u[1]*v[1]
         sub = lambda u, v: (u[0]-v[0], u[1]-v[1])
-        if not (dot(sub(a,b), sub(c,b)) > 0 or dot(sub(b,c), sub(d,c)) > 0):
+        if not (_reverse_route_notch(a,b,c,d,tolerance_nm=0)
+                or dot(sub(a,b), sub(c,b)) > 0 or dot(sub(b,c), sub(d,c)) > 0):
             index += 1
             continue
         u, v = sub(b,a), sub(d,c)
@@ -455,7 +460,8 @@ def _reverse_route_notch(a, b, c, d, *, tolerance_nm=1000):
     """Also observe a cardinal approach to an exposed diagonal backstep.
 
     The two outer runs advance in compatible directions with at least one
-    common axis. The diagonal middle run reverses one such axis. This is an
+    common axis. The diagonal middle run can reverse an axis advanced by
+    either outer run, even if the other outer run is cardinal. This is an
     observation, not a three-leg ownership or shortcut/removal permission.
     """
     headings = [canonical_heading(p,q,tolerance_nm=tolerance_nm)
@@ -467,7 +473,7 @@ def _reverse_route_notch(a, b, c, d, *, tolerance_nm=1000):
     step=(c[0]-b[0],c[1]-b[1])
     return (all(u[k]*v[k]>=0 for k in (0,1))
             and sum(u[k]*v[k] for k in (0,1))>0
-            and any(u[k]*v[k]>0 and u[k]*step[k]<0 for k in (0,1)))
+            and any((u[k]+v[k])*step[k]<0 for k in (0,1)))
 
 
 def _pad_notch_core(pad, layer_id):
@@ -682,7 +688,7 @@ def _reverse_jog_inventory(board, rows, junctions, aliases, *, critical, scope,
             junctions_nm=[list(b), list(c)], middle_track_uuid=middle['uuid'],
             middle_track_uuids=sorted(part['uuid'] for part in middle['parts']),
             track_uuids=ids, reversed_axes=[axis for k, axis in enumerate(('x', 'y'))
-                if (b[k]-a[k])*(c[k]-b[k]) < 0],
+                if (b[k]-a[k]+d[k]-c[k])*(c[k]-b[k]) < 0],
             segment_lengths_mm=[row['length_mm'] for row in (first, middle, last)],
             widths_mm=sorted({row['width_mm'] for row in material}),
             segments=[dict(uuid=row['uuid'], width_mm=row['width_mm'],
@@ -1051,6 +1057,24 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
             "junction_degree": len(unique),
             "junction_track_uuids": sorted(row['uuid'] for row,_ in unique.values()),
             "retirement_or_shortcut_authorized": False,
+            "rework": {
+                "action": ("rebuild_branch_departures" if len(unique) > 2
+                           else "review_two_leg_route"),
+                "minimum_opening_angle_deg": min_open_angle_deg,
+                "incident_endpoints_mm": sorted([
+                    [round(p[0] / 1e6, 6), round(p[1] / 1e6, 6)]
+                    for _, p in unique.values()
+                ]),
+                "guidance": (
+                    "Trace all arms to their pad or via anchors, then move the split or "
+                    "change the first leg of each arm to open the acute sector. Use "
+                    "tangent curves after the departures where there is room. Check "
+                    "clearance, connectivity and protected timing on the saved route."
+                    if len(unique) > 2 else
+                    "Inspect whether a shorter route or tangent join can preserve both "
+                    "endpoints and clear the surrounding copper. Verify the saved route."
+                ),
+            },
             "segment_lengths_mm": [round(a["length_mm"], 6),
                                      round(b["length_mm"], 6)],
             "widths_mm": sorted({round(a["width_mm"], 6),
@@ -1075,6 +1099,8 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
     issues.extend(_offset_cap_contact_inventory(board,rows,junction_aliases,
         critical=critical,scope=scope,pad_absorbs_notch=pad_absorbs_notch,
         min_open_angle_deg=min_open_angle_deg))
+    from cec_route_stubs import audit_overshoots
+    issues.extend(audit_overshoots(board, rows, notch_pads, critical=critical, scope=scope))
     issues.sort(key=lambda row: (row["net"], row["layer"], row["at_mm"],
                                  row["type"], row["track_uuids"]))
     blocking = [row for row in issues if row["severity"] == "blocking"]
@@ -1098,6 +1124,13 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
     # Geometric evidence participates in protected-topology comparisons.
     # Execution timing belongs to the direct diagnostic, not that identity.
     power_contours.pop("elapsed_s", None)
+    # A conductive cycle can be deliberate and does not, by itself, establish
+    # a release violation. Keep the review separate from blocking issues.
+    # Scoped generator checks use only their existing local geometry checks.
+    trace_loops = None
+    if scope is None:
+        from cec_route_loops import audit_board as audit_trace_loops
+        trace_loops = audit_trace_loops(board)
     return {
         "policy_identity": policy_identity(),
         "complete": True,
@@ -1114,6 +1147,8 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
         "allow_curved_nets": sorted(curved_allowed),
         "issue_count": len(issues),
         "reverse_diagonal_jog_count": sum(row['type'] == 'reverse_diagonal_jog' for row in issues),
+        "trace_overshoot_stub_count": sum(row["type"] == "trace_overshoot_stub" for row in issues),
+        "trace_loops": trace_loops,
         "blocking_count": len(blocking),
         "advisory_count": len(issues) - len(blocking),
         "critical_nets": sorted(critical),

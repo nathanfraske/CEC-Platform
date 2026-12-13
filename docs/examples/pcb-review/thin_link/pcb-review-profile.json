@@ -1,0 +1,32 @@
+{
+  "format": "cec.pcb-review.v1",
+  "required_pour_connections": [
+    "BUS-jacks"
+  ],
+  "thermal_modes": [
+    {
+      "id": "two_amp",
+      "grid_mm": 0.5,
+      "linear": true,
+      "rise_limit_K": 10,
+      "scenario": {
+        "ambient": 25,
+        "net_currents": {
+          "BUS": 2
+        },
+        "src_sink_override": {
+          "BUS": {
+            "refs_src": [
+              "J_IN1"
+            ],
+            "refs_sink": [
+              "J_OUT1"
+            ]
+          }
+        },
+        "h_eff": 15,
+        "t_plating_um": 25
+      }
+    }
+  ]
+}

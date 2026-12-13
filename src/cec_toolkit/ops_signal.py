@@ -20,6 +20,14 @@ def num(name, description):
 
 TOOLS = [
     Tool(
+        "route_manhattan_audit",
+        "routing",
+        "Audit long diagonal trunks on explicitly selected low-speed nets and screen orthogonal alternatives without editing the board.",
+        "cec_manhattan_audit.py",
+        ("$board", "$profile", *OUTPUT),
+        (board, file("profile", "Low-speed net allowlist and routing guard profile JSON.")),
+    ),
+    Tool(
         "bga_breakout",
         "routing",
         "Plan or write a native BGA escape using the actual ball map, process profile and pair groups.",
@@ -109,6 +117,31 @@ TOOLS = [
             file(
                 "profile",
                 "Named three-point corners and scalar or ordered constant-pitch conductors.",
+            ),
+        ),
+    ),
+    Tool(
+        "route_junction_repair",
+        "routing",
+        "Open acute same-foil forks with tangent copper while preserving their anchors and width. "
+        "Writes a separate candidate and compares native clearance and connectivity.",
+        "@junction_repair.run",
+        params=(
+            board,
+            Param("net_regex", "string", "Route nets selected for this repair; use .* for all nets."),
+            *(
+                Param(n, "number", d, True, minimum=0)
+                for n, d in (
+                    ("review_angle_deg", "Review forks at or below this included angle. Default 60°."),
+                    ("minimum_opening_deg", "Minimum included opening on the new fork. Default 90°."),
+                    ("min_radius_mm", "Minimum centerline arc radius. Default 0.12 mm."),
+                    ("anchor_reach_mm", "Distance to look along an arm for its preserved attachment. Default 2.5 mm."),
+                    ("max_shift_mm", "Maximum movement of a free split. Default 0.75 mm."),
+                    ("clearance_mm", "Additional candidate geometry clearance floor. Default 0.15 mm."),
+                    ("via_bore_clearance_mm", "Via bore to copper clearance floor. Default 0.20 mm."),
+                    ("pth_bore_clearance_mm", "Plated pad bore to copper clearance floor. Default 0.30 mm."),
+                    ("max_arm_delta_mm", "Allowed absolute route length change per arm. Default 1 mm."),
+                )
             ),
         ),
     ),

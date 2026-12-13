@@ -1,0 +1,171 @@
+{
+  "format": "cec.pcb-intent.v1",
+  "design": "pcie-8pin-2port service buses and current monitoring",
+  "product": "pcie-8pin-2port",
+  "stack": ["F.Cu", "GND", "SIG2", "PWR", "GND2", "B.Cu"],
+  "scope": "USB, both CAN segments and force isolation at the shunts. Balanced steady transport through the cable interfaces.",
+  "basis": "Captured candidate pinout and product limits. Ground-truth section 6 sizing table. 150 W at 12 V per cable, separate positive and return blades paired at each external load. Trace, via, return and placement budgets are layout screening assumptions. Temperature rise, plating, ambient, voltage budgets, even bank sharing and aggregate return limit are provisional screening inputs.",
+  "exclusions": ["Standby, control rail loads, transients, connector loss and enclosure heating", "Impedance, system timing, downstream equipment and production qualification"],
+  "components": {
+    "J5": "USB-C 2.0",
+    "U1": "ESP32-C6-MINI-1-N4",
+    "D3": "USBLC6-2SC6",
+    "U2": "TJA1051T/3",
+    "R11": "0Ω",
+    "J1": "TO-HUB",
+    "R12": "0Ω",
+    "J_IN1": "C1 PSU",
+    "RS1": "0.5mΩ",
+    "U10": "INA238",
+    "U20": "INA181A2IDBVR",
+    "TB11": "TTR32100127-0600",
+    "TB13": "TTR32100127-0600",
+    "J_IN2": "C2 PSU",
+    "RS2": "0.5mΩ",
+    "U11": "INA238",
+    "U21": "INA181A2IDBVR",
+    "TB21": "TTR32100127-0600",
+    "TB23": "TTR32100127-0600"
+  },
+  "connections": {
+    "usb_P": {"net": "/USB_D_P", "role": "differential", "source": ["J5.A6", "J5.B6"], "sink": ["U1.18", "D3.1", "D3.6"]},
+    "usb_N": {"net": "/USB_D_N", "role": "differential", "source": ["J5.A7", "J5.B7"], "sink": ["U1.17", "D3.3", "D3.4"]},
+    "can_in_H": {"net": "/CAN_H", "role": "differential", "source": ["U2.7"], "sink": ["R11.2"]},
+    "can_out_H": {"net": "/CAN_H_J1", "role": "differential", "source": ["R11.1"], "sink": ["J1.3"]},
+    "can_in_L": {"net": "/CAN_L", "role": "differential", "source": ["U2.6"], "sink": ["R12.2"]},
+    "can_out_L": {"net": "/CAN_L_J1", "role": "differential", "source": ["R12.1"], "sink": ["J1.6"]},
+    "cable1_HI": {"net": "/SENSEC1_HI", "role": "power", "source": ["J_IN1.1", "J_IN1.2", "J_IN1.3"], "sink": ["RS1.1"]},
+    "monitor1_HI": {
+      "net": "/SENSEC1_HI",
+      "role": "kelvin",
+      "source": ["RS1.1"],
+      "sink": ["U10.10"],
+      "force": ["J_IN1.1", "J_IN1.2", "J_IN1.3"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "fast1_HI": {
+      "net": "/SENSEC1_HI",
+      "role": "kelvin",
+      "source": ["RS1.1"],
+      "sink": ["U20.3"],
+      "force": ["J_IN1.1", "J_IN1.2", "J_IN1.3"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "cable1_LO": {"net": "/SENSEC1_LO", "role": "power", "source": ["RS1.2"], "sink": [{"bank": "TB11.1", "count": 2}]},
+    "monitor1_LO": {
+      "net": "/SENSEC1_LO",
+      "role": "kelvin",
+      "source": ["RS1.2"],
+      "sink": ["U10.9"],
+      "force": [{"bank": "TB11.1", "count": 2}],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "fast1_LO": {
+      "net": "/SENSEC1_LO",
+      "role": "kelvin",
+      "source": ["RS1.2"],
+      "sink": ["U20.4"],
+      "force": [{"bank": "TB11.1", "count": 2}],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "return1": {
+      "net": "GND",
+      "role": "return",
+      "source": [{"bank": "TB13.1", "count": 2}],
+      "sink": ["J_IN1.4", "J_IN1.5", "J_IN1.6", "J_IN1.7", "J_IN1.8"],
+      "protect": true
+    },
+    "cable2_HI": {"net": "/SENSEC2_HI", "role": "power", "source": ["J_IN2.1", "J_IN2.2", "J_IN2.3"], "sink": ["RS2.1"]},
+    "monitor2_HI": {
+      "net": "/SENSEC2_HI",
+      "role": "kelvin",
+      "source": ["RS2.1"],
+      "sink": ["U11.10"],
+      "force": ["J_IN2.1", "J_IN2.2", "J_IN2.3"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "fast2_HI": {
+      "net": "/SENSEC2_HI",
+      "role": "kelvin",
+      "source": ["RS2.1"],
+      "sink": ["U21.3"],
+      "force": ["J_IN2.1", "J_IN2.2", "J_IN2.3"],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "cable2_LO": {"net": "/SENSEC2_LO", "role": "power", "source": ["RS2.2"], "sink": [{"bank": "TB21.1", "count": 2}]},
+    "monitor2_LO": {
+      "net": "/SENSEC2_LO",
+      "role": "kelvin",
+      "source": ["RS2.2"],
+      "sink": ["U11.9"],
+      "force": [{"bank": "TB21.1", "count": 2}],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "fast2_LO": {
+      "net": "/SENSEC2_LO",
+      "role": "kelvin",
+      "source": ["RS2.2"],
+      "sink": ["U21.4"],
+      "force": [{"bank": "TB21.1", "count": 2}],
+      "layer": "F.Cu",
+      "max_span_mm": 15
+    },
+    "return2": {
+      "net": "GND",
+      "role": "return",
+      "source": [{"bank": "TB23.1", "count": 2}],
+      "sink": ["J_IN2.4", "J_IN2.5", "J_IN2.6", "J_IN2.7", "J_IN2.8"],
+      "protect": true
+    }
+  },
+  "pairs": {
+    "usb": {"members": ["usb_P", "usb_N"], "max_total_delta_mm": 1, "max_via_delta": 0},
+    "can_in": {"members": ["can_in_H", "can_in_L"], "max_total_delta_mm": 5, "max_via_delta": 1},
+    "can_out": {"members": ["can_out_H", "can_out_L"], "max_total_delta_mm": 5, "max_via_delta": 1}
+  },
+  "route_limits": {
+    "/USB_D_P": {"max_total_length_mm": 45, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/USB_D_N": {"max_total_length_mm": 45, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/CAN_H": {"max_total_length_mm": 40, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/CAN_H_J1": {"max_total_length_mm": 40, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/CAN_L": {"max_total_length_mm": 40, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/CAN_L_J1": {"max_total_length_mm": 40, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]}
+  },
+  "returns": {
+    "references": {"F.Cu": ["GND"], "B.Cu": ["GND2"], "SIG2": ["GND"], "PWR": ["GND2"]},
+    "max_via_distance_mm": 1.5,
+    "max_reference_gap_mm": 0.65,
+    "groups": {
+      "usb": {"connections": ["usb_N", "usb_P"], "anchors": {"GND": ["J5.A1", "U1.1"]}},
+      "can": {"connections": ["can_in_H", "can_in_L", "can_out_H", "can_out_L"], "anchors": {"GND": ["U2.2", "J1.2"]}}
+    }
+  },
+  "circuits": {
+    "cable1": {"out": ["cable1_HI", "cable1_LO"], "back": ["return1"], "max_A": 39, "external_load": ["TB11", "TB13"]},
+    "cable2": {"out": ["cable2_HI", "cable2_LO"], "back": ["return2"], "max_A": 39, "external_load": ["TB21", "TB23"]}
+  },
+  "source_limits_A": {"J_IN1": 39, "J_IN2": 39},
+  "series_ohm": {"RS1": 0.0005, "RS2": 0.0005},
+  "budgets": {
+    "GND": {"max_A": 25.0, "max_terminal_drop_mV": 50},
+    "/SENSEC1_HI": {"max_A": 39, "max_terminal_drop_mV": 25},
+    "/SENSEC1_LO": {"max_A": 39, "max_terminal_drop_mV": 25},
+    "/SENSEC2_HI": {"max_A": 39, "max_terminal_drop_mV": 25},
+    "/SENSEC2_LO": {"max_A": 39, "max_terminal_drop_mV": 25}
+  },
+  "modes": {
+    "balanced": {
+      "currents_A": {"cable1": 12.5, "cable2": 12.5},
+      "grid_mm": 0.8,
+      "rise_limit_K": 30,
+      "boundary": {"ambient": 50, "t_plating_um": 25}
+    }
+  }
+}

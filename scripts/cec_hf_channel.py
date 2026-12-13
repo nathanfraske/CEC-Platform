@@ -73,6 +73,33 @@ def stretch(start, stop, first_step):
     return np.array(result)
 
 
+def mesh_terms(x, y):
+    """Assemble the triangular cell terms shared by the electrostatic solvers."""
+    yy = np.broadcast_to(y[:, None], x.shape)
+    ids = np.arange(x.size).reshape(x.shape)
+    lower_left, lower_right, upper_left, upper_right = (
+        ids[:-1, :-1], ids[:-1, 1:], ids[1:, :-1], ids[1:, 1:],
+    )
+    triangles = np.concatenate((
+        np.stack((lower_left, lower_right, upper_right), axis=-1).reshape(-1, 3),
+        np.stack((lower_left, upper_right, upper_left), axis=-1).reshape(-1, 3),
+    ))
+    tx, ty = x.ravel()[triangles], yy.ravel()[triangles]
+    twice_area = (tx[:, 1] - tx[:, 0]) * (ty[:, 2] - ty[:, 0]) - (tx[:, 2] - tx[:, 0]) * (
+        ty[:, 1] - ty[:, 0]
+    )
+    if (twice_area <= 0).any():
+        raise ValueError("The cross-section produced a degenerate mesh")
+    bx = np.roll(ty, -1, axis=1) - np.roll(ty, -2, axis=1)
+    by = np.roll(tx, -2, axis=1) - np.roll(tx, -1, axis=1)
+    local = (bx[:, :, None] * bx[:, None, :] + by[:, :, None] * by[:, None, :]) / (
+        2 * twice_area[:, None, None]
+    )
+    rows = np.broadcast_to(triangles[:, :, None], local.shape).ravel()
+    cols = np.broadcast_to(triangles[:, None, :], local.shape).ravel()
+    return triangles, local, rows, cols, np.mean(tx, axis=1), np.mean(ty, axis=1)
+
+
 @lru_cache(maxsize=1024)
 def field(section, width, gap=None, step=0.008, extent=10.0):
     """Return (impedance in ohms, ps/mm) for a symmetric differential pair or one isolated trace."""
@@ -116,34 +143,7 @@ def field(section, width, gap=None, step=0.008, extent=10.0):
     shift = np.interp(xp, anchors, destination) - xp
     taper = np.clip((y - h) / t, 0, 1) if t else np.zeros(len(y))
     x = xp[None, :] + taper[:, None] * shift[None, :]
-    yy = np.broadcast_to(y[:, None], x.shape)
-    ids = np.arange(x.size).reshape(x.shape)
-    lower_left, lower_right, upper_left, upper_right = (
-        ids[:-1, :-1],
-        ids[:-1, 1:],
-        ids[1:, :-1],
-        ids[1:, 1:],
-    )
-    triangles = np.concatenate(
-        (
-            np.stack((lower_left, lower_right, upper_right), axis=-1).reshape(-1, 3),
-            np.stack((lower_left, upper_right, upper_left), axis=-1).reshape(-1, 3),
-        )
-    )
-    tx, ty = x.ravel()[triangles], yy.ravel()[triangles]
-    twice_area = (tx[:, 1] - tx[:, 0]) * (ty[:, 2] - ty[:, 0]) - (tx[:, 2] - tx[:, 0]) * (
-        ty[:, 1] - ty[:, 0]
-    )
-    if (twice_area <= 0).any():
-        raise ValueError("The cross-section produced a degenerate mesh")
-    bx = np.roll(ty, -1, axis=1) - np.roll(ty, -2, axis=1)
-    by = np.roll(tx, -2, axis=1) - np.roll(tx, -1, axis=1)
-    local = (bx[:, :, None] * bx[:, None, :] + by[:, :, None] * by[:, None, :]) / (
-        2 * twice_area[:, None, None]
-    )
-    rows = np.broadcast_to(triangles[:, :, None], local.shape).ravel()
-    cols = np.broadcast_to(triangles[:, None, :], local.shape).ravel()
-    cx, cy = np.mean(tx, axis=1), np.mean(ty, axis=1)
+    triangles, local, rows, cols, cx, cy = mesh_terms(x, y)
     er = np.ones(len(triangles))
     bottom = h
     for height, dk in section.below:

@@ -67,6 +67,35 @@ def test_differential_mean_independent_package_corners_and_internal_skew(adc):
         validate(p)
 
 
+def test_flashed_via_land_shortcuts_a_returning_tune(adc):
+    board, profile, sections = adc
+    native = pcb.LoadBoard(str(board))
+    incoming = next(
+        t for t in native.GetTracks()
+        if not isinstance(t, pcb.PCB_VIA) and t.GetNetname() == "C"
+        and t.GetLayer() == pcb.F_Cu and t.GetStart() == fixture.xy(4, 18)
+    )
+    near_annulus = fixture.xy(6.9, 18)
+    incoming.SetEnd(near_annulus)
+    far = fixture.xy(6.6, 20)
+    for start, end in [(near_annulus, far), (far, fixture.xy(7, 18))]:
+        track = pcb.PCB_TRACK(native)
+        track.SetNet(incoming.GetNet())
+        track.SetLayer(pcb.F_Cu)
+        track.SetWidth(incoming.GetWidth())
+        track.SetStart(start)
+        track.SetEnd(end)
+        native.Add(track)
+    native.BuildConnectivity()
+    pcb.SaveBoard(str(board), native)
+
+    result, _, _ = analyze(board, profile, sections)
+    copper = result["channels"]["C"]["legs"][0]
+    assert copper["status"] == "ok"
+    assert copper["foil_and_barrel_mm"]["F.Cu"] == pytest.approx(6)
+    assert copper["board_ps"] == pytest.approx(6 * 6 + 13 * 7 + 2.2 * 6)
+
+
 def test_open_and_parallel_copper_fail_closed(adc):
     board, p, sections = adc
     b = pcb.LoadBoard(str(board))
@@ -192,3 +221,26 @@ def test_shared_tap_edits_and_bad_package_values_are_rejected():
     c["legs"][0]["source_ps"] = [0.0, float("nan"), 4.0]
     with pytest.raises(ValueError, match="Package delay"):
         validate(profile)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_timing_loop_is_independent_of_native_partition(adc, split):
+    from cec_bus_routing import NativeFlight
+    path, profile, sections = adc
+    board = pcb.LoadBoard(str(path))
+    route = next(t for t in board.GetTracks() if t.GetNetname() == "A")
+    if split:
+        route.SetEnd(pcb.VECTOR2I_MM(9, 6))
+    for seq in [[(9, 6), (9, 7), (16, 7), (16, 6)], [(9, 6), (16, 6), (22, 6)] if split else []]:
+        for a, b in zip(seq, seq[1:]):
+            t = pcb.PCB_TRACK(board)
+            t.SetNet(board.FindNet("A"))
+            t.SetLayer(pcb.F_Cu)
+            t.SetWidth(route.GetWidth())
+            t.SetStart(pcb.VECTOR2I_MM(*a))
+            t.SetEnd(pcb.VECTOR2I_MM(*b))
+            board.Add(t)
+    assert pcb.SaveBoard(str(path), board)
+    reader = NativeFlight(path, profile, sections)
+    result, _ = reader.trace(profile["channels"]["A"]["legs"][0])
+    assert result["status"] == "ambiguous" and result["centerline_cycles"] == 1

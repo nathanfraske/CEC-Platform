@@ -159,11 +159,23 @@ def _native_plan(board, currents, overrides, stds, limits, deadline):
     for net in sorted(wanted):
         _check(deadline)
         ov = (overrides or {}).get(net)
+        if ov is None:
+            # Run the very same selector on physical references, then require
+            # full native bank verification before any automatic injection.
+            from cec_thermal2d import _default_src_sink
+            refs = {}
+            for pad in by_net.get(net, ()):
+                ref = str(pad.GetParentFootprint().GetReference())
+                refs[ref] = [ref]
+            sources, sinks = _default_src_sink(net, {net: refs})
+            if not sources or not sinks:
+                raise PreflightRefusal('automatic_terminal_bank_unresolved:' + net)
+            selected = set(sources + sinks)
+            if sum(fp.GetReference() in selected for fp in board.GetFootprints()) != len(selected):
+                raise PreflightRefusal('automatic_terminal_bank_ambiguous:' + net)
+            ov = dict(refs_src=sources, refs_sink=sinks)
         if not isinstance(ov, dict):
-            # Legacy centroid/auto endpoints have no declared native pad bank.
-            # Preserve legacy execution but do not claim or adapt their topology.
-            legacy.append(net)
-            continue
+            raise PreflightRefusal('native_terminal_bank_required:' + net)
         sides = {}
         for side in ('src', 'sink'):
             refs = set(ov.get('refs_' + side) or ())
@@ -188,11 +200,15 @@ def _native_plan(board, currents, overrides, stds, limits, deadline):
         if source_ids & sink_ids:
             raise PreflightRefusal('native_source_sink_pad_overlap:' + net)
         component_by_id = {}
+        # Use the actual selected native pads. Library pad UUIDs can repeat
+        # on different footprints and must never join disconnected banks.
+        native_ids = {int(r['native'].this): r['uuid'] for r in rows}
         for row in rows:
             _check(deadline)
             if row['uuid'] in component_by_id:
                 continue
-            members = {_uid(it) for it in conn.GetConnectedItems(row['native'])}
+            members = {native_ids[int(it.this)] for it in conn.GetConnectedItems(row['native'])
+                       if int(it.this) in native_ids}
             members.add(row['uuid'])
             if not (members & source_ids) or not (members & sink_ids):
                 raise PreflightRefusal('native_terminal_disconnected:' + net)
@@ -203,7 +219,7 @@ def _native_plan(board, currents, overrides, stds, limits, deadline):
     return plans, legacy
 
 
-def _component_labels(masks, vertical, grid, deadline):
+def _component_labels(masks, vertical, grid, deadline, faces=None):
     """The solver's four-neighbor graph and real positive barrel links only."""
     parent, labels = [], {}
 
@@ -220,7 +236,11 @@ def _component_labels(masks, vertical, grid, deadline):
 
     for std, mask in masks.items():
         _check(deadline)
-        values, count = label(mask)  # default is 4-neighbor, never 8-neighbor
+        if faces and std in faces:
+            from cec_thermal_faces import components
+            values, count = components(mask, faces[std])
+        else:
+            values, count = label(mask)  # default is 4-neighbor, never 8-neighbor
         offset = len(parent)
         parent.extend(range(offset, offset + count))
         labels[std] = np.where(values, values - 1 + offset, -1)
@@ -492,7 +512,7 @@ def _raster(board, th, grid, nets, stackup, include_traces, deadline):
     return masks, th._collect_vertical_connectors(board, grid, stds)
 
 
-def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery_cache=None):
+def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery_cache=None, metal=None):
     total_nodes, results, mismatch = 0, {}, []
     for net, plan in plans.items():
         _check(deadline)
@@ -501,7 +521,13 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery
         total_nodes += nodes
         if nodes > limits['max_net_nodes'] or total_nodes > limits['max_total_nodes']:
             raise PreflightRefusal('topology_node_limit')
-        labels = _component_labels(own, vertical.get(net, {}), grid, deadline)
+        from cec_thermal_faces import face_widths
+        faces, evidence = {}, {}
+        for std, mask in own.items():
+            if mask.any():
+                faces[std], evidence[std] = face_widths(metal.get((net, std)), mask, grid,
+                                                        lambda: _check(deadline))
+        labels = _component_labels(own, vertical.get(net, {}), grid, deadline, faces)
         sides, terminal_rows, missing = {}, [], False
         raster_to_native = {}
         for side in ('src', 'sink'):
@@ -534,6 +560,7 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery
         if false_merge:
             complete = False
         results[net] = dict(native_terminal_connected=True, raster_terminal_complete=complete,
+                            sheet_contacts=evidence,
                             raster_merges_native_components=false_merge, nodes=nodes,
                             terminals=terminal_rows)
         if not complete:
@@ -572,7 +599,7 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
     report = dict(schema=1, complete=False, requested_pitch_mm=grid_mm,
                   selected_pitch_mm=None, attempts=[], limits=bounds,
                   refinement_changed_copper=False, added_graph_shortcuts=False,
-                  native_scope='declared terminal component parity only',
+                  native_scope='selected terminal component parity and local metal faces',
                   local_material_conductance_qualified=False,
                   grid_convergence_verified=False, numerical_qualification=False,
                   inherited_deadline_monotonic=deadline, preflight_deadline_monotonic=stop)
@@ -591,8 +618,11 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
         verify_epoch()
         report['legacy_unverified_nets'] = legacy
         report['native_terminal_nets'] = sorted(plans)
+        report['automatic_terminal_nets'] = sorted(set(plans) - set(overrides or {}))
         if plans and (not area_injection or ideal_pad_faces):
             raise PreflightRefusal('unsupported_legacy_terminal_discretization')
+        from cec_thermal_faces import conductors
+        metal = conductors(board, stds, plans, include_traces, lambda: _check(stop)) if plans else {}
         pairs = _geometry_pairs(board, th)
         bbox = th._board_geometry(board)
         pitch = grid_mm
@@ -621,7 +651,7 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
                                       include_traces, stop)
             verify_epoch()
             results, mismatch, nodes = _compare(board, th, grid, plans, masks, vertical,
-                                                bounds, stop, recovery_cache)
+                                                bounds, stop, recovery_cache, metal)
             _check(stop)
             verify_epoch()
             report['attempts'].append(dict(index=attempt, pitch_mm=pitch,

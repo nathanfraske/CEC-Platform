@@ -1,0 +1,15 @@
+{
+  "boards": [
+    "beta/12vhpwr-standard/12vhpwr-standard-module.kicad_pcb",
+    "beta/12vhpwr-standard/candidate/12vhpwr-standard-candidate.kicad_pcb",
+    "beta/atx-24pin-rev3/24pin-module.kicad_pcb",
+    "beta/atx-24pin-rev3/candidate/atx-24pin-rev3-candidate.kicad_pcb",
+    "beta/eps-8pin-rev3/candidate/eps-8pin-rev3-candidate.kicad_pcb",
+    "beta/eps-8pin-rev3/eps-8pin-rev3.kicad_pcb",
+    "beta/hub-standard-rev2/candidate/hub-standard-rev2-candidate.kicad_pcb",
+    "beta/pcie-8pin-2port/candidate/pcie-8pin-2port-candidate.kicad_pcb",
+    "beta/pcie-8pin-2port/pcie8pin-2port-module.kicad_pcb",
+    "beta/pcie-8pin-3port/candidate/pcie-8pin-3port-candidate.kicad_pcb",
+    "beta/pcie-8pin-3port/pcie8pin-3port-module.kicad_pcb"
+  ]
+}

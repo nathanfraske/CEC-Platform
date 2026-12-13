@@ -64,7 +64,7 @@ def test_native_temperature_deadline_latches_completion_without_dropped_nets(
     assert result.meta["budget_exhausted"] is (not complete)
     assert result.meta["thermal_iterations_completed"] == (2 if complete else successful_iterations)
     if complete:
-        assert overlay._blend_thermal_verdict(result, 30.0)[0] == "PASS"
+        assert overlay._blend_thermal_verdict(result, 30.0)[0] == "REVIEW"  # single mocked field
     else:
         assert result.meta["budget_phase"] == "temperature"
         assert overlay._blend_thermal_verdict(result, 30.0)[0] == "FAIL"

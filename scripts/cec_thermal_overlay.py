@@ -20,9 +20,9 @@ Usage (inside the routing container):
   python3 scripts/cec_thermal_overlay.py --board <board.kicad_pcb> --out <overlay.png> \
       [--grid-mm 0.4] [--ambient 50] [--currents '{"GND":29.2,...}'] [--stackup '{...}']
 
-The default currents are the BALANCED EPS case (300-350W CPU): ~14.6 A per cable
-on each *_HI/*_LO 12V net and the full ~29 A on the shared GND return. The
-default stackup is the cost-down baseline F/B=1oz, In1/In2=0.5oz.
+Default current tables and inferred EPS loads are envelope sensitivities.
+Declare simultaneous loads to assess an operating mode. Use --h-eff only
+to select a linear boundary. Inspect the actual stack and energy ledger.
 """
 from __future__ import annotations
 
@@ -578,7 +578,7 @@ def _prepare_filled(board_path, *, return_provenance=False):
 
 
 def _solve_thermal(board_path, currents=None, stackup=None, ambient=50.0,
-                   grid_mm=0.3, h_eff=15.0, src_sink_override=None,
+                   grid_mm=0.3, h_eff=None, src_sink_override=None,
                    time_budget_s=None, backend="auto", board_hint=None,
                    additional_h_W_m2K=0.0, case_cooling=False,
                    raster_topology_receipt=None, continuation_dir=None,
@@ -645,6 +645,10 @@ def _solve_thermal(board_path, currents=None, stackup=None, ambient=50.0,
         with os.fdopen(fd, 'wb') as target:
             target.write(native.tobytes())
         _register_temp_analysis_path(board_path)
+    # Project lookup tables include envelopes that energize mutually
+    # exclusive paths. Keep that sensitivity distinct from a declared mode.
+    load_basis = ("explicit" if currents is not None else
+                  "configured_envelope" if cfg_nc is not None else "inferred_from_nets")
     if currents is None:
         currents = cfg_nc if cfg_nc is not None else default_currents(board_path)
     if stackup is None:
@@ -652,6 +656,8 @@ def _solve_thermal(board_path, currents=None, stackup=None, ambient=50.0,
     if src_sink_override is None:
         src_sink_override = cfg_ov                        # 12VHPWR -> J3/J4 lanes; cable boards -> auto J_IN/J_OUT
 
+    if h_eff is not None and (type(h_eff) not in (int, float) or not np.isfinite(h_eff) or h_eff <= 0):
+        raise ValueError("The linear heat transfer coefficient must be positive")
     cool_kw, cool_label = {}, "still-air (no case)"
     if case_cooling and cfg_cool and os.environ.get("CEC_THERMAL_NO_COOLING", "") not in ("1", "true", "True"):
         g_tim = float(os.environ.get("CEC_THERMAL_TIM_WK", cfg_cool["g_chassis_W_per_K"]))
@@ -669,9 +675,17 @@ def _solve_thermal(board_path, currents=None, stackup=None, ambient=50.0,
         cool_label = cfg_cool.get("label", "production case-cooled")
         if g_tim != cfg_cool["g_chassis_W_per_K"] or g_mnt != cfg_cool["g_mount_W_per_K"]:
             cool_label += " [TIM=%.2f mount=%.2f W/K]" % (g_tim, g_mnt)
-    res = t2.solve_board_thermal(
+    from cec_thermal_validation import sweep
+    from functools import partial
+    # Receipt-bound, resumable and time-leased screens retain their own pitch.
+    # Dashboard/standalone runs validate mesh sensitivity before a green stamp.
+    refine = (time_budget_s is None and continuation_dir is None and raster_topology_receipt is None
+              and np.ndim(additional_h_W_m2K) == 0)
+    solve = partial(sweep, t2.solve_board_thermal) if refine else t2.solve_board_thermal
+    res = solve(
         board_path, stackup_oz=stackup, net_currents=currents,
-        ambient=ambient, h_eff=h_eff, grid_mm=grid_mm, verbose=False,
+        ambient=ambient, nonlinear=h_eff is None, h_eff=15.0 if h_eff is None else h_eff,
+        grid_mm=grid_mm, verbose=False,
         src_sink_override=src_sink_override, time_budget_s=time_budget_s,
         dielectric_mm=dielectric,
         component_power=heat["component_power_W"],
@@ -684,6 +698,11 @@ def _solve_thermal(board_path, currents=None, stackup=None, ambient=50.0,
                           ("In1.Cu", "In2.Cu")),
         **cool_kw)
     res.meta.update(geometry)
+    res.meta["load_basis"] = load_basis
+    if h_eff is not None:
+        cool_label = f"linear h = {h_eff:g} W/m²K" + (" + case" if cool_kw else "")
+    if load_basis != "explicit":
+        cool_label += " | assumed loads, verify operating modes"
     res.meta["component_heat_contract"] = heat
     res.meta["air_cooling_case"] = air
     res.meta["component_temperature_qualified"] = False
@@ -971,10 +990,8 @@ def _draw_thermal_detail(board_path, res, out_png, cool_label="still-air (no cas
 #  other out: the field shows through the translucent pours while the structure
 #  (which layers are present, where they overlap, every via) stays legible.
 #
-#  The SAME routine renders the CURRENT TWIN (mode="current"): identical geometry
-#  / layers / features / vias, but every copper region is coloured by the CURRENT
-#  of its NET (default_currents) through a current LUT + legend instead of the
-#  temperature field -- a cross-check (heat should track current).
+#  Current mode displays the local solved planar density in A/mm².
+#  Compare it with the temperature field to distinguish spreading from generation.
 # ---------------------------------------------------------------------------
 _BLEND_STACK_BU = ["B.Cu", "In4.Cu", "In3.Cu", "In2.Cu", "In1.Cu", "F.Cu"]
 _BLEND_LEDGE = {"F.Cu": (255, 96, 72), "In1.Cu": (90, 214, 120),     # pour-edge identity colour
@@ -1004,7 +1021,19 @@ def _thermal_operation_report(res):
         refusal = "no completed temperature iteration is proven"
     else:
         refusal = None
+    topology = meta.get("raster_topology") or {}
+    requested = getattr(res, "nets_requested", {}) or {}
+    native_ok = (not requested or (topology.get("native_identity_verified") is True
+                 and not topology.get("legacy_unverified_nets")
+                 and set(topology.get("native_terminal_nets", ())) == set(requested)))
     return {"operation_complete": refusal is None,
+            "native_terminals_verified": native_ok,
+            "load_basis": meta.get("load_basis", "unverified"),
+            "outer_converged": meta.get("outer_converged") is True,
+            "energy_balance": meta.get("energy_balance"),
+            "grid_convergence_verified": meta.get("grid_convergence_verified") is True,
+            "mesh_review": meta.get("mesh_review"),
+            "board_outline_used": meta.get("board_outline_used") is True,
             "budget_exhausted": budget if type(budget) is bool else None,
             "thermal_iterations_completed": (
                 iterations if type(iterations) is int and iterations >= 0 else None),
@@ -1020,7 +1049,14 @@ def _blend_thermal_verdict(res, gate_dt):
     operation = _thermal_operation_report(res)
     incomplete = (not operation["operation_complete"]
                   or not operation["current_injection_complete"])
-    return ("PASS" if 0.05 < dt <= gate_dt and not incomplete else "FAIL"), incomplete
+    if incomplete or not 0.05 < dt <= gate_dt:
+        return "FAIL", incomplete
+    if not (operation["load_basis"] == "explicit"
+            and operation["native_terminals_verified"] and operation["outer_converged"]
+            and operation["board_outline_used"] and operation["grid_convergence_verified"]
+            and (operation["energy_balance"] or {}).get("balanced") is True):
+        return "REVIEW", False
+    return "PASS", False
 
 
 def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
@@ -1030,18 +1066,17 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
 
     mode="thermal"  -> colour = the solved temperature field (smooth spatial base + copper coloured by the
                        field it sits in); contrast-stretched copper percentile scale + hottest-net (°C) legend.
-    mode="current"  -> colour = per-net CURRENT (from `currents`, default default_currents): the base field is
-                       the dominant (max) net current per pixel, each stacked copper layer is coloured by ITS
-                       OWN net's current, 0..max(A) scale + per-net (A) legend. Same geometry/vias as thermal.
+    mode="current"  -> spatial planar current density (A/mm²) on each foil.
+    Requested amps are legend metadata. An uncomputed field never paints a net.
 
     Drawn at ss x supersample then downsampled LANCZOS for crisp edges. Returns out_png."""
     import pcbnew
     from PIL import Image, ImageDraw
 
     b = pcbnew.LoadBoard(board_path)
-    STD = t2.STD_CU_LAYERS                       # lid -> standard copper-layer name
+    STD = t2._enabled_std_layers(b, t2.STD_CU_LAYERS)
     STD_BY_NAME = {v: k for k, v in STD.items()}
-    blend_stack = [name for name in _BLEND_STACK_BU
+    blend_stack = [name for name in reversed(t2.STACK_ORDER)
                    if name in STD_BY_NAME and b.IsLayerEnabled(STD_BY_NAME[name])]
 
     # ---- geometry transform (working == FINAL * ss) ------------------------
@@ -1057,27 +1092,11 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
     def Xb(x_nm): return (x_nm / 1e6 - minx) * scale
     def Yb(y_nm): return (y_nm / 1e6 - miny) * scale
 
-    # ---- per-net current lookup (current mode) -----------------------------
-    is_cur = (mode == "current")
-    if is_cur and currents is None:
-        # The current panel is a cross-check of THIS solved field, so its
-        # labels/colors must use the exact scenario sent to the solver. Falling
-        # back to basename-derived defaults after the board was renamed to a
-        # temp path previously mislabeled ATX as balanced EPS.
-        currents = dict(getattr(res, "nets_requested", None) or {})
-        if not currents:
-            cfg_nc, _stk, _ss, _cool = board_thermal_config(board_path)
-            currents = cfg_nc if cfg_nc else default_currents(board_path)
-    currents = currents or {}
-
-    def cur_of(net):
-        if net in currents:
-            return float(currents[net])
-        n2 = (net or "").lstrip("/")
-        for k, v in currents.items():
-            if k.lstrip("/") == n2:
-                return float(v)
-        return 0.0
+    is_cur = mode == "current"
+    currents = dict(res.nets_requested or {})
+    fields = res.layer_current_density if is_cur else {}
+    if is_cur and not fields:
+        raise ValueError("No spatial current field was solved")
 
     cmap = plt.get_cmap(cmap_name)
     lut = (np.asarray(cmap(np.linspace(0, 1, 256)))[:, :3] * 255.0).astype(np.uint8)
@@ -1092,7 +1111,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
 
     # ---- value scale -------------------------------------------------------
     if is_cur:
-        vlo, vhi = 0.0, max([max(currents.values()) if currents else 1.0, 1.0])
+        vlo, vhi = 0., max(1.e-9, max(float(f.max()) for f in fields.values()))
     else:
         cu_any = res.copper_mask
         _vmin_pct = float(os.environ.get("CEC_THERMAL_VMIN_PCT", "2"))
@@ -1104,7 +1123,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
         else:
             vlo, vhi = float(res.ambient), max(float(res.max_T), float(res.ambient) + 1.0)
 
-    # ---- the SMOOTH base field (thermal: bilinear T everywhere; current: dominant net current) --
+    # ---- the SMOOTH base field (thermal: bilinear T everywhere; current: solved local sheet density) --
     if not is_cur:
         rxmin, rymin, _rxmax, _rymax = res.extent_mm
         gm, (ny, nx) = res.grid_mm, res.T.shape
@@ -1126,18 +1145,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
                    "pad": Image.new("L", (bw, bh), 0)} for std in STD.values()}
     md = {std: {k: ImageDraw.Draw(v) for k, v in masks[std].items()} for std in masks}
     pour_edges = {std: [] for std in STD.values()}
-    cur_lv = {std: {} for std in STD.values()}               # std -> {current_value: (Image, Draw)}
-
-    def cur_draw(std, net):
-        if not is_cur:
-            return None
-        cv = cur_of(net)
-        d = cur_lv[std]
-        if cv not in d:
-            img = Image.new("L", (bw, bh), 0)
-            d[cv] = (img, ImageDraw.Draw(img))
-        return d[cv][1]
-
+    # Retain exact native edges independently of the numerical field.
     # filled pours (honour clearance voids = holes)
     for z in b.Zones():
         net = z.GetNetname()
@@ -1145,15 +1153,12 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
             std = STD.get(lid)
             if std is None:
                 continue
-            cd = cur_draw(std, net)
             poly = z.GetFilledPolysList(lid)
             for oi in range(poly.OutlineCount()):
                 ol = poly.Outline(oi)
                 pts = [(Xb(ol.CPoint(k).x), Yb(ol.CPoint(k).y)) for k in range(ol.PointCount())]
                 if len(pts) >= 3:
                     md[std]["pour"].polygon(pts, fill=255)
-                    if cd is not None:
-                        cd.polygon(pts, fill=255)
                     pour_edges[std].append(pts)
                 try:
                     for hi in range(poly.HoleCount(oi)):
@@ -1161,8 +1166,6 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
                         hp = [(Xb(hl.CPoint(k).x), Yb(hl.CPoint(k).y)) for k in range(hl.PointCount())]
                         if len(hp) >= 3:
                             md[std]["pour"].polygon(hp, fill=0)
-                            if cd is not None:
-                                cd.polygon(hp, fill=0)
                             pour_edges[std].append(hp)
                 except Exception:                            # noqa: BLE001
                     pass
@@ -1190,7 +1193,6 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
             net = tk.GetNetname()
         except Exception:                                    # noqa: BLE001
             net = ""
-        cd = cur_draw(std, net)
         w = max(1, int(round(tk.GetWidth() / 1e6 * scale)))
         if tp == pcbnew.PCB_ARC_T:
             try:
@@ -1202,19 +1204,13 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
                 pts = [(Xb(s.x), Yb(s.y)), (Xb(e.x), Yb(e.y))]
             if len(pts) >= 2:
                 md[std]["trace"].line(pts, fill=255, width=w, joint="curve")
-                if cd is not None:
-                    cd.line(pts, fill=255, width=w, joint="curve")
         else:
             s, e = tk.GetStart(), tk.GetEnd()
             a, c = (Xb(s.x), Yb(s.y)), (Xb(e.x), Yb(e.y))
             md[std]["trace"].line([a, c], fill=255, width=w)
-            if cd is not None:
-                cd.line([a, c], fill=255, width=w)
             r = w / 2.0
             for (xx, yy) in (a, c):
                 md[std]["trace"].ellipse([xx - r, yy - r, xx + r, yy + r], fill=255)
-                if cd is not None:
-                    cd.ellipse([xx - r, yy - r, xx + r, yy + r], fill=255)
 
     # pads (real shape: rect / roundrect -> rect, circle / oval -> ellipse)
     pad_outlines = []
@@ -1237,30 +1233,30 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
             for lid in STD:
                 if ls.Contains(lid):
                     std = STD[lid]
-                    cd = cur_draw(std, net)
                     if is_round:
                         md[std]["pad"].ellipse(box, fill=255)
-                        if cd is not None:
-                            cd.ellipse(box, fill=255)
                     else:
                         md[std]["pad"].rectangle(box, fill=255)
-                        if cd is not None:
-                            cd.rectangle(box, fill=255)
             pad_outlines.append((box, is_round))
 
     # ---- per-layer VALUE colour arrays -------------------------------------
     #   thermal: every layer uses the spatial field at each pixel.
-    #   current: each layer is coloured by its OWN net current; the base is the dominant (max) current.
+    # Current: sample the solved field without interpolating across a gap.
     layer_color = {}
     if is_cur:
+        gx, gy = res.extent_mm[:2]
+        xx = np.floor(((np.arange(bw)+.5)/scale + minx - gx)/res.grid_mm).astype(int)
+        yy = np.floor(((np.arange(bh)+.5)/scale + miny - gy)/res.grid_mm).astype(int)
+        rows, cols = res.T.shape
+        valid = ((yy >= 0) & (yy < rows))[:,None] & ((xx >= 0) & (xx < cols))[None,:]
+        selectors = np.ix_(yy.clip(0, rows-1), xx.clip(0, cols-1))
         base_cur = np.zeros((bh, bw), np.float32)
         for std in STD.values():
-            cf = np.zeros((bh, bw), np.float32)
-            for cv in sorted(cur_lv[std]):                   # ascending -> higher current overwrites (== max)
-                m = np.asarray(cur_lv[std][cv][0]) > 127
-                cf[m] = cv
+            cf = np.zeros_like(base_cur)
+            if std in fields:
+                cf[valid] = fields[std][selectors][valid]
             layer_color[std] = colorize(cf, vlo, vhi)
-            base_cur = np.maximum(base_cur, cf)
+            np.maximum(base_cur, cf, out=base_cur)
         base_rgb = colorize(base_cur, vlo, vhi)
     else:
         for std in STD.values():
@@ -1287,7 +1283,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
         alpha[pour] = a_pour
         alpha = np.maximum(alpha, trace.astype(np.float32) * A_TRACE)
         alpha = np.maximum(alpha, pad.astype(np.float32) * A_PAD)
-        tint = np.array(_BLEND_LTINT[std], np.float32)
+        tint = np.array(_BLEND_LTINT.get(std, (180, 180, 180)), np.float32)
         lc = np.clip(layer_color[std] * COPPER_GAIN, 0, 255)
         layer_rgb = lc * (1.0 - K_TINT) + tint[None, None, :] * K_TINT
         a3 = alpha[..., None]
@@ -1302,7 +1298,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
     legend_nets = (sorted(currents.items(), key=lambda kv: -kv[1]) if is_cur else nets_T)
     NSHOW = min(len(legend_nets), 13)
     cbh = int(bh * 0.32)
-    legend_h = 14 * ss + cbh + (250 + 20 * NSHOW) * ss
+    legend_h = 14 * ss + cbh + (250 + 22 * len(blend_stack) + 20 * NSHOW) * ss
     H = max(bh, legend_h) + top + 22 * ss
 
     canvas = Image.new("RGB", (W, H), BG)
@@ -1328,7 +1324,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
 
     for std in blend_stack:                                   # per-layer pour EDGES (layer identity)
         outer = std in ("F.Cu", "B.Cu")
-        col = _BLEND_LEDGE[std] + (235 if outer else 150,)
+        col = _BLEND_LEDGE.get(std, (188, 188, 188)) + (235 if outer else 150,)
         ew = (ss + 1) if outer else max(1, ss)
         for pts in pour_edges[std]:
             pp = [(x, y + top) for (x, y) in pts]
@@ -1356,16 +1352,15 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
     base_title = title or os.path.basename(board_path)
     if is_cur:
         g.text((14 * ss, 10 * ss),
-               "%s  -  per-net CURRENT cross-check (heat should track current)" % base_title,
+               "%s  -  planar current density [A/mm²]  ·  %s" % (base_title, verdict),
                fill=(238, 241, 244), font=_pil_font(22 * ss))
         topcur = "  ·  ".join("%s %.1fA" % (k.lstrip("/"), v)
                               for k, v in legend_nets[:4])
         g.text((14 * ss, 44 * ss),
-               "colour = current carried by each net's copper   ·   %s" % topcur,
+               "Assigned net currents (A)   ·   %s" % topcur,
                fill=(180, 196, 208), font=_pil_font(15 * ss, False))
         g.text((14 * ss, 68 * ss),
-               "smooth dominant-current base + translucent stacked copper (each layer = its own net's current)   ·   "
-               "twin of the temperature map -- compare the hot regions",
+               "Peak over visible layers   ·   dark copper may be idle or outside the load scenario   ·   barrel current shown separately",
                fill=(150, 165, 178), font=_pil_font(13 * ss, False))
     else:
         vcol = (165, 220, 167) if verdict == "PASS" else (239, 154, 154)
@@ -1393,7 +1388,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
         col = tuple(int(v) for v in lut[int((1 - i / max(cbh - 1, 1)) * 255)])
         g.line([(lx, cby + i), (lx + cbw, cby + i)], fill=col)
     g.rectangle([lx, cby, lx + cbw, cby + cbh], outline=(120, 132, 142), width=ss)
-    cb_label = "net current (A)" if is_cur else "copper T (°C)"
+    cb_label = "planar J (A/mm²)" if is_cur else "copper T (°C)"
     g.text((lx, cby - 22 * ss), cb_label, fill=(210, 218, 222), font=fmd)
     for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
         tval = vlo + frac * (vhi - vlo)
@@ -1401,9 +1396,9 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
         g.line([(lx + cbw, yy), (lx + cbw + 6 * ss, yy)], fill=(150, 162, 172), width=ss)
         g.text((lx + cbw + 10 * ss, yy - 8 * ss), "%.1f" % tval, fill=(208, 217, 220), font=fsm)
     if is_cur:
-        g.text((lx, cby + cbh + 8 * ss), "scale 0–%.1f A" % vhi, fill=(146, 166, 176), font=fsm)
+        g.text((lx, cby + cbh + 8 * ss), "scale 0–%.2g A/mm²" % vhi, fill=(146, 166, 176), font=fsm)
         g.text((lx, cby + cbh + 26 * ss),
-               "same net-current scenario used by FEM", fill=(146, 166, 176), font=fsm)
+               "local mesh values, no ampacity rating", fill=(146, 166, 176), font=fsm)
     else:
         g.text((lx, cby + cbh + 8 * ss),
                "scale %.1f–%.1f (contrast-stretched)" % (vlo, vhi), fill=(146, 166, 176), font=fsm)
@@ -1438,7 +1433,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
     g.text((lx, fy), "COPPER LAYERS (edge = layer)", fill=(210, 218, 222), font=fmd)
     fy += 24 * ss
     for std in reversed(blend_stack):
-        col = _BLEND_LEDGE[std]
+        col = _BLEND_LEDGE.get(std, (188, 188, 188))
         g.rectangle([lx, fy + 2 * ss, lx + sw, fy + 15 * ss],
                     fill=col + (int(255 * 0.55),), outline=col, width=max(1, ss))
         lid = STD_BY_NAME.get(std)
@@ -1449,7 +1444,7 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
 
     # per-net hottest / highest-current legend
     fy += 16 * ss
-    g.text((lx, fy), ("HIGHEST-CURRENT NETS (A)" if is_cur else "HOTTEST NETS (max °C)"),
+    g.text((lx, fy), ("ASSIGNED NET CURRENTS (A)" if is_cur else "HOTTEST NETS (max °C)"),
            fill=(210, 218, 222), font=fmd)
     fy += 24 * ss
     for (n, v) in legend_nets[:NSHOW]:
@@ -1466,10 +1461,10 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
 
 
 def render_detail_blend(board_path, out_png, mode="thermal", currents=None, stackup=None,
-                        ambient=50.0, grid_mm=0.3, h_eff=15.0, gate_dt=30.0,
+                        ambient=50.0, grid_mm=0.3, h_eff=None, gate_dt=30.0,
                         src_sink_override=None, cmap_name="turbo", final_board_w=1180):
     """Solve + draw the blended detail map (mode='thermal') or its current twin (mode='current').
-    Returns a summary dict. The current twin reuses the exact currents recorded by the solve."""
+    Returns a summary dict. The current view samples solved local current density."""
     res, fpath, cool_label = _solve_thermal(board_path, currents=currents, stackup=stackup,
                                             ambient=ambient, grid_mm=grid_mm, h_eff=h_eff,
                                             src_sink_override=src_sink_override)
@@ -1497,7 +1492,7 @@ def render_detail_blend(board_path, out_png, mode="thermal", currents=None, stac
 
 
 def render_thermal_detail(board_path, out_png, currents=None, stackup=None,
-                          ambient=50.0, grid_mm=0.3, h_eff=15.0, gate_dt=30.0,
+                          ambient=50.0, grid_mm=0.3, h_eff=None, gate_dt=30.0,
                           src_sink_override=None, cmap_name="turbo", width=1500):
     """Solve + draw the full-detail electro-thermal copper map for ONE board. Returns a summary dict.
     Now renders the BLENDED smooth-field + translucent-stacked-copper map (the owner's "between" view)."""
@@ -1522,7 +1517,7 @@ def render_thermal_detail(board_path, out_png, currents=None, stackup=None,
 
 
 def render_overlay(board_path, out_png, currents=None, stackup=None,
-                   ambient=50.0, grid_mm=0.4, h_eff=15.0, gate_dt=30.0,
+                   ambient=50.0, grid_mm=0.4, h_eff=None, gate_dt=30.0,
                    gate_J=100.0, src_sink_override=None):
     """Solve + render the composite overlay PNG. Returns the ThermalResult."""
     if plt is None:
@@ -1748,7 +1743,7 @@ def _track_mask_for_layer(board, lid, res):
 
 
 def render_per_layer(board_path, out_dir, currents=None, stackup=None,
-                     ambient=50.0, grid_mm=0.4, h_eff=15.0, gate_dt=30.0, src_sink_override=None):
+                     ambient=50.0, grid_mm=0.4, h_eff=None, gate_dt=30.0, src_sink_override=None):
     """Produce ONE clean, TRANSPARENT thermal PNG per copper layer -- the temperature field masked to that
     layer's OWN copper, nothing else, transparent elsewhere -- plus a colorbar strip. "That layer's copper"
     is FILLED ZONES *AND* ROUTED TRACKS (PCB_TRACK/PCB_ARC, rasterized by width) *AND* PADS: the mask is the
@@ -1890,7 +1885,7 @@ def render_per_layer(board_path, out_dir, currents=None, stackup=None,
 
     # FULL-DETAIL composite (the owner's primary thermal view) + its CURRENT TWIN cross-check. BOTH are the
     # BLENDED smooth-field + translucent-stacked-copper map drawn from the SAME `res` + filled board (no second
-    # solve): _detail.png = temperature, _current.png = per-net current. Each degrades to None on failure so
+    # solve): _detail.png = temperature, _current.png = spatial current density. Each degrades to None on failure so
     # the per-layer raster (and the rest of the dashboard) never break.
     detail_name = None
     try:
@@ -1900,7 +1895,11 @@ def render_per_layer(board_path, out_dir, currents=None, stackup=None,
     except Exception:                                        # noqa: BLE001
         detail_name = None
 
-    current_name = None
+    current_name = density_name = None
+    if res.layer_current_density:
+        density_name = "_current_density.png"
+        draw_current_density_diagnostic(res, os.path.join(out_dir, density_name),
+                                        title=os.path.basename(board_path))
     try:
         current = os.path.join(out_dir, "_current.png")
         _draw_detail_blend(board_path, res, current, mode="current", currents=currents,
@@ -1921,7 +1920,7 @@ def render_per_layer(board_path, out_dir, currents=None, stackup=None,
         "per_net_maxT": {k: round(v, 1) for k, v in res.per_net_maxT.items()},
         "layers": {k: os.path.basename(v) for k, v in layers.items()},
         "detail": detail_name,
-        "current": current_name,
+        "current": current_name, "current_density": density_name,
         "cbar": os.path.basename(cbar), "out_dir": out_dir,
     }
 
@@ -1935,11 +1934,13 @@ def main():
     ap.add_argument("--detail", default=None,
                     help="DETAIL mode: blended smooth-field + detailed-copper map coloured by temperature -> this PNG")
     ap.add_argument("--current", default=None,
-                    help="CURRENT-TWIN mode: the same blended map coloured by per-net current -> this PNG")
+                    help="CURRENT-TWIN mode: the blended map of solved spatial current density -> this PNG")
     ap.add_argument("--cmap", default="turbo", help="detail-mode colormap (default turbo)")
     ap.add_argument("--grid-mm", type=float, default=0.4)
     ap.add_argument("--ambient", type=float, default=50.0)
-    ap.add_argument("--h-eff", type=float, default=15.0)
+    ap.add_argument("--h-eff", type=float,
+                    help="Use this positive linear heat-transfer coefficient in W/(m² K). "
+                         "Omit for natural convection and radiation.")
     ap.add_argument("--currents", default=None, help="JSON dict net->amps (default: balanced EPS)")
     ap.add_argument("--stackup", default=None, help="JSON dict std-layer->oz (default: F/B=1,In=0.5)")
     a = ap.parse_args()
@@ -1983,7 +1984,7 @@ def main():
         "grid_mm": res.grid_mm,
         "joule_W": round(res.total_joule_W, 3),
         "per_net_maxT": {k: round(v, 1) for k, v in res.per_net_maxT.items()},
-        "currents": currents or default_currents(a.board),
+        "currents": res.nets_requested, **_thermal_operation_report(res),
         "png": a.out,
     }
     print(json.dumps(out))      # LAST line = parseable summary
