@@ -26,18 +26,30 @@ def margins(workspace, args, out):
     if "pour_layers" in args or "pour_profile" in args:
         from .pour_fill import audit_pour_fill
 
-        profile = (json.loads(native_path(args["pour_profile"], workspace).read_text(encoding="utf-8-sig"))
-                   if "pour_profile" in args else None)
+        profile = (
+            json.loads(native_path(args["pour_profile"], workspace).read_text(encoding="utf-8-sig"))
+            if "pour_profile" in args
+            else None
+        )
         reports["pour_fill"] = audit_pour_fill(board, args.get("pour_layers"), profile)
 
-    if sha(board) != identity or any(report["board_sha256"] != identity for report in reports.values()):
+    if sha(board) != identity or any(
+        report["board_sha256"] != identity for report in reports.values()
+    ):
         raise ValueError("Board changed while measuring manufacturing margins")
     summaries = {}
     for name, report in reports.items():
         destination = out / (name + ".json")
         destination.write_text(json.dumps(report, indent=2) + "\n")
-        summaries[name] = {"report": str(destination), "summary": report["summary"]}
+        summaries[name] = {
+            "report": str(destination),
+            "summary": report["summary"],
+            "complete": report["complete"],
+        }
+    incomplete = [name for name, report in reports.items() if not report["complete"]]
     return {
+        "complete": not incomplete,
+        "incomplete_checks": incomplete,
         "board_sha256": identity,
         "checks": summaries,
         "return_profile_supplied": "return_profile" in args,

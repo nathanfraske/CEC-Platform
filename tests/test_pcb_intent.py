@@ -460,3 +460,43 @@ def test_loop_voltage_uses_independent_datums_and_shared_series_current(tmp_path
     run["copper_W"]["VIN"] = 0
     with pytest.raises(ValueError, match="reconcile"):
         evaluate(design, "split", mesh, [], [])
+
+
+def test_signal_jumper_declaration_cannot_create_copper_or_bridge_an_open(tmp_path):
+    import cec_component_jumper_metadata as jumpers
+    from test_component_jumper_metadata import board_fixture, exported
+    from cec_toolkit.design_native import bind, inventory
+
+    path = board_fixture(tmp_path)
+
+    def check(role="signal", *, dnp=False, disconnected=False):
+        b = k.LoadBoard(str(path))
+        b.FindFootprintByReference("X72").SetDNP(dnp)
+        target = "X72.6"
+        if disconnected:
+            # A third contact carries the same net label but has no path to either jumper pad.
+            fp = k.FOOTPRINT(b)
+            fp.SetReference("J8")
+            b.Add(fp)
+            pad = k.PAD(fp)
+            pad.SetNumber("1")
+            pad.SetPosition(k.VECTOR2I(50_000_000, 50_000_000))
+            pad.SetNet(b.FindNet("signal-P"))
+            fp.Add(pad)
+            target = "J8.1"
+        data = dict(
+            connections=dict(path=dict(net="signal-P", role=role, source=["X72.1"], sink=[target]))
+        )
+        paths, _, issues, _, _ = bind(b, data, inventory(b))
+        row = paths["path"]
+        assert not row["native_continuity"] and row["copper_unreached"]
+        assert row["intent_continuity"] == (not any(i["type"] == "intent_open" for i in issues))
+        return row
+
+    assert not check()["intent_continuity"]
+    jumpers.apply_saved(path, jumpers.from_export(exported()))
+    row = check()
+    assert row["intent_continuity"] and row["jumper_links"][0]["pins"] == ["1", "6"]
+    assert not check(dnp=True)["intent_continuity"]
+    assert not check(disconnected=True)["intent_continuity"]
+    assert not check("power")["intent_continuity"]

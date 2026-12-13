@@ -399,3 +399,36 @@ def test_bottom_smd_uses_its_copper_set_when_contracting_touching_tracks():
     b.BuildConnectivity()
     result = native_topology(b, {"DATA"}, pcb)["DATA"]
     assert not result["branch_nodes"] and result["native_multilayer_cycle_count"] == 0
+
+
+def test_renamed_foils_bind_by_enabled_layer_id_without_overriding_dielectrics():
+    from types import SimpleNamespace
+
+    def board(names):
+        return SimpleNamespace(
+            GetEnabledLayers=lambda: SimpleNamespace(CuStack=lambda: range(len(names))),
+            GetLayerName=names.__getitem__,
+        )
+
+    pcb = SimpleNamespace(LayerName=["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"].__getitem__)
+    native = [
+        dict(type="copper", layer="F.Cu", sublayers=[dict(thickness=0.035)]),
+        dict(type="prepreg", layer="dielectric 1", sublayers=[dict(thickness=0.1, epsilon_r=4.1)]),
+        dict(type="copper", layer="In1.Cu", sublayers=[dict(thickness=0.0152)]),
+    ]
+    spec = dict(
+        sections=dict(top=dict(copper_mm=0.035, above=[], below=[[0.1, 4.1]])),
+        layers={"F.Cu": dict(section="top", references=["GND"])},
+    )
+    labels = ["F.Cu", "GND", "SIG2", "B.Cu"]
+    stack, local, names = hf.resolve_stack_layers(board(labels), pcb, native, spec)
+    assert names["In2.Cu"] == "SIG2"
+    assert hf.crosscheck_stack(stack, local)["F.Cu"] == "matches copper and laminate"
+    assert native[2]["layer"] == "In1.Cu"
+    spec["layers"]["F.Cu"]["references"] = ["In1.Cu"]
+    spec["sections"]["top"]["copper_mm"] = 0.070
+    stack, local, _ = hf.resolve_stack_layers(board(labels), pcb, native, spec)
+    assert local["layers"]["F.Cu"]["references"] == ["GND"]
+    assert "thickness differs" in hf.crosscheck_stack(stack, local)["F.Cu"]
+    with pytest.raises(ValueError, match="Ambiguous"):
+        hf.resolve_stack_layers(board(["F.Cu", "In2.Cu", "SIG2", "B.Cu"]), pcb, native, spec)

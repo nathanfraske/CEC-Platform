@@ -42,7 +42,7 @@ def section(board, path, region, plating, detail):
         raise ValueError("Native physical stack required for each enabled foil")
     items = [*board.GetPads(), *board.GetTracks()]
     nets = {t.GetNetname() for t in [*items, *board.Zones()]}
-    sheets = conductors(board, layers, nets, True, lambda: None)
+    sheets = conductors(board, layers, nets, True, lambda: None, region=region)
     holes, barrels = [], []
     for item in items:
         if isinstance(item, k.PCB_VIA):

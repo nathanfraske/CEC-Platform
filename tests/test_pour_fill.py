@@ -239,3 +239,38 @@ def test_minimum_neck_is_separate_from_continuity(maker):
     assert not strict["connections"][0]["meets_neck_screen"]
     assert not strict["within_declared_intent"]
     assert audit_pour_fill(path)["endpoint_coverage"] == "unassessed"
+
+
+def test_one_invalid_saved_ring_blocks_only_its_field_and_dependent_solve(maker, tmp_path):
+    import pcbnew as k
+    from cec_filled_geometry import InvalidNativeFill
+    from cec_thermal_faces import conductors
+
+    path, _ = maker(back_only=True)
+    board = k.LoadBoard(str(path))
+    zone = next(z for z in board.Zones() if z.IsOnLayer(k.B_Cu))
+    copper = k.SHAPE_POLY_SET()
+    copper.NewOutline()
+    for x, y in [(5, 1), (9, 1), (9, 5), (7, 5), (8, 4), (7, 3), (7, 5), (5, 5)]:
+        copper.Append(k.FromMM(x), k.FromMM(y), 0, -1)
+    zone.SetFilledPolysList(k.B_Cu, copper)
+    zone.SetIsFilled(True)
+    zone.SetNeedRefill(False)
+    with pytest.raises(InvalidNativeFill) as exc:
+        conductors(board, {k.B_Cu: "B.Cu"}, {"VCC"}, True, lambda: None)
+    assert exc.value.finding["zone_uuids"] == [zone.m_Uuid.AsString()]
+    assert exc.value.finding["at_mm"] == [7, 5]
+    assert k.SaveBoard(str(path), board)
+    original = hashlib.sha256(path.read_bytes()).hexdigest()
+    result = invoke("fab_margins", dict(board=str(path), pour_layers=["F.Cu", "B.Cu"]), tmp_path)
+    assert result["ok"] and not result["complete"] and result["checks"]["drill_margin"]["complete"]
+    assert set(result["incomplete_checks"]) == {"pour_copper", "pour_fill"}
+    reports = {
+        name: json.loads(Path(row["report"]).read_text()) for name, row in result["checks"].items()
+    }
+    layers = reports["pour_copper"]["layers"]
+    assert layers["F.Cu"]["filled_components"]
+    assert not layers["B.Cu"]["filled_components"] and not layers["B.Cu"]["tracks_covered"]
+    assert layers["B.Cu"]["unverified_fields"][0]["at_mm"] == [7, 5]
+    assert reports["pour_fill"]["summary"]["unverified_fields"] == 1
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == original

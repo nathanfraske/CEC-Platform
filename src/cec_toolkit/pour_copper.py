@@ -43,6 +43,7 @@ def _inventory(k, board, layer, nets):
 def _foil(k, board, name):
     from shapely import STRtree, box
     from cec_hf_channel import FilledPlane
+    from cec_filled_geometry import InvalidNativeFill
     from .return_paths import _Plane, _uuid
 
     layer = board.GetLayerID(name)
@@ -51,13 +52,20 @@ def _foil(k, board, name):
         if not zone.GetIsRuleArea() and zone.IsOnLayer(layer) and zone.GetNetCode() > 0
     }
     copper, tracks = _inventory(k, board, layer, nets)
-    planes = {net: _Plane(FilledPlane(board, name, net, k)) for net in sorted(nets)}
+    planes, unavailable = {}, []
+    for net in sorted(nets):
+        try:
+            planes[net] = _Plane(FilledPlane(board, name, net, k))
+        except InvalidNativeFill as exc:
+            # A fragment elsewhere on the same net and foil could still be
+            # connected through this zone. Withhold the entire field.
+            unavailable.append(dict(exc.finding, status="unverified_geometry"))
     trees = {
         net: STRtree([shape for _, _, shape in entries]) for net, entries in copper.items()
     }
     backed = []
     for track, shape in tracks:
-        if shape.is_empty:
+        if shape.is_empty or track.GetNetname() not in planes:
             continue
         net = track.GetNetname()
         # Union only the physically touching filled polygons. Holes and
@@ -92,6 +100,7 @@ def _foil(k, board, name):
             ))
 
     return dict(
+        unverified_fields=unavailable,
         tracks_covered=sorted(backed, key=lambda row: (row["net"], row["uuid"])),
         filled_components=fragments,
         attachment_kinds=dict(Counter(a["kind"] for p in fragments for a in p["attachments"])),
@@ -114,10 +123,12 @@ def audit_pour_copper(path, layers):
         raise ValueError("Board changed while measuring saved copper")
     summary = {
         name: dict(
+            unverified_fields=len(report["unverified_fields"]),
             covered_tracks=len(report["tracks_covered"]),
             filled_components=len(report["filled_components"]),
             components_without_contacts=sum(p["requires_review"] for p in report["filled_components"]),
         )
         for name, report in reports.items()
     }
-    return dict(board_sha256=identity, layers=reports, summary=summary)
+    complete = not any(report["unverified_fields"] for report in reports.values())
+    return dict(board_sha256=identity, layers=reports, summary=summary, complete=complete)

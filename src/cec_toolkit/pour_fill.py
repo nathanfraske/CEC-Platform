@@ -216,8 +216,10 @@ def audit_pour_fill(path, layers=None, profile=None):
         try:
             measured[layer, net] = _field(board, k, layer, net)
         except Exception as error:
-            measured[layer, net] = (dict(layer=layer, net=net, status="unverified_geometry",
-                                        error=f"{type(error).__name__}: {error}"), [])
+            field = dict(layer=layer, net=net, status="unverified_geometry",
+                         error=f"{type(error).__name__}: {error}")
+            field.update(getattr(error, "finding", {}))
+            measured[layer, net] = (field, [])
     from cec_thermal_terminal_selection import scoped_pad_id
     items = {}
     for item in [*board.GetPads(), *board.GetTracks()]:

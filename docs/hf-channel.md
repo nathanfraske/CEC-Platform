@@ -14,6 +14,8 @@ python3 scripts/cec_hf_channel.py fold --added-mm 1.25 --span-mm 1.6 2.0 2.4 3.0
 
 ## Declare a physical cross-section
 
+The audit binds canonical KiCad copper names and project labels through the enabled layer IDs. For example, a saved `In1.Cu` row and the project label `GND` can refer to the same foil. Check `native_copper_names` and `native_stack_check` together. Conflicting aliases are rejected. A name match still requires the specified copper thickness, dielectric sequence and reference planes on the correct sides.
+
 `below` and `above` list dielectric thickness in millimetres and relative permittivity, ordered from the trace towards each reference plane. On an exterior trace `below` means into the laminate on either face of the board. An empty `above` opens the surface to air. `width_mm` and differential `edge_gap_mm` refer to the base of the finished etched conductor. Copper, etch taper and soldermask have independent dimensions. This example sizes a differential route on L1 of a 12-layer board.
 
 ```json

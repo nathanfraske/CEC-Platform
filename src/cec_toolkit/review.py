@@ -332,7 +332,14 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
         if not connections:
             add("pour", {}, "empty_endpoint_scope")
     if not fills["complete"]:
-        add("pour", dict(error=fills.get("error")), "unverified_fill")
+        scope["pours"] = "incomplete"
+        unknown = [
+            row
+            for row in fills.get("fields", [])
+            if row["status"] not in ("measured", "no_authored_pour")
+        ]
+        for row in unknown or [dict(error=fills.get("error"))]:
+            add("pour", row, "unverified_fill")
     for row in fills.get("fields", []):
         if row.get("component_count") == 0 or (row.get("significant_component_count") or 0) > 1:
             add("pour", row, "empty_or_fragmented_field")
@@ -342,7 +349,9 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
         _save(out / "return-paths.json", ret)
         summary = ret["summary"]
         result["return_paths"] = dict(summary=summary, report=str(out / "return-paths.json"))
-        scope["returns"] = "assessed" if summary["projected_runs"] else "incomplete"
+        scope["returns"] = (
+            "assessed" if summary["projected_runs"] and ret["complete"] else "incomplete"
+        )
         if not summary["projected_runs"] or summary["via_without_distinct_planar_layers"]:
             add("return", summary, "incomplete_signal_coverage")
         if design and design.get("returns"):
@@ -581,9 +590,13 @@ def _preserved_contacts(board):
         if t.IsLocked()
     }
     from cec_hf_channel import board_stack
+    from cec_component_jumper_metadata import read_native
 
     return (
         board_stack(board),
+        [b.GetLayerName(lid) for lid in layers],
+        read_native(b),
+        sorted((fp.GetReference(), fp.IsDNP()) for fp in b.GetFootprints()),
         b.GetCopperLayerCount(),
         b.GetDesignSettings().GetBoardThickness(),
         _polyset_signature(outline),

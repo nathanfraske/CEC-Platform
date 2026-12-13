@@ -21,8 +21,10 @@ def test_elmer_refuses_distorted_materials(bad):
     from cec_elmer_validation import check_geometry
 
     geometry = {
-        "bore_mm2": 4.0, "meshed_bore_mm2": 4.01,
-        "wall_mm2": 1.0, "meshed_wall_mm2": 1.005,
+        "bore_mm2": 4.0,
+        "meshed_bore_mm2": 4.01,
+        "wall_mm2": 1.0,
+        "meshed_wall_mm2": 1.005,
         "stack_mm": [["F.Cu", 0.07], [None, 0.3], ["B.Cu", 0.07]],
         "foils": {layer: dict(native_mm2=10, modeled_mm2=10.02) for layer in ("F.Cu", "B.Cu")},
     }
@@ -142,9 +144,13 @@ def test_overlay_explicit_cooling_and_envelope(monkeypatch, tmp_path):
     monkeypatch.setattr(overlay, "board_dielectric_config", lambda *a, **kw: None)
     monkeypatch.setattr(overlay, "board_fab_profile", lambda *a, **kw: None)
     monkeypatch.setattr(overlay, "_prepare_filled", lambda p, **kw: (p, {}))
-    inputs = dict(configured_currents={"BUS": 2.0}, configured_stackup=None,
-                  configured_endpoints=None, historical_cooling=None,
-                  heat_contract=dict(mapping_ok=True, component_power_W={}))
+    inputs = dict(
+        configured_currents={"BUS": 2.0},
+        configured_stackup=None,
+        configured_endpoints=None,
+        historical_cooling=None,
+        heat_contract=dict(mapping_ok=True, component_power_W={}),
+    )
     samples = []
     for coefficient in (None, 10.0, 40.0):
         result, _, _ = overlay._solve_thermal(
@@ -346,3 +352,31 @@ def test_bulk_tip_trial_preserves_source_and_rejects_regression(tmp_path):
     assert not bad["accepted"] and "new_engineering_findings" in bad["reasons"]
     assert run("bulk_history", session=session)["revision"] == improved["revision"]
     assert original == sha(path)
+
+
+@pytest.mark.parametrize("failure", ["exception", "invalid"])
+def test_face_clip_retry_preserves_exact_gap_and_throat(monkeypatch, failure):
+    import shapely as sh
+    import cec_thermal_faces as faces
+
+    grid = th.Grid(0, 0, 3, 1, 1)
+    mask = np.ones((grid.ny, grid.nx), dtype=bool)
+    mask[1] = False
+    metal = sh.union_all([sh.box(0, 0.25, 1.5, 0.75), sh.box(2.1, 0, 3, 1)])
+    bad = sh.Polygon([(0, 0), (1, 1), (1, 0), (0, 1)])
+    assert not bad.is_valid
+
+    def fail(*args):
+        if failure == "exception":
+            raise sh.errors.GEOSException("Invalid number of points in LinearRing")
+        return bad
+
+    monkeypatch.setattr(sh, "clip_by_rect", fail)
+    widths, audit = faces.face_widths(metal, mask, grid, lambda: None)
+    assert widths[0, 0] == pytest.approx(0.5) and widths[0, 1] == 0
+    assert audit["exact_clip_retries"] == 3
+    with pytest.raises(ValueError, match="invalid_sheet_metal"):
+        faces.face_widths(bad, mask, grid, lambda: None)
+    monkeypatch.setattr(sh, "intersection", lambda *a, **kw: bad)
+    with pytest.raises(ValueError, match="invalid_exact_clip"):
+        faces.face_widths(metal, mask, grid, lambda: None)

@@ -74,10 +74,9 @@ def _footprint_extent(item):
 
 
 def _clip(shape, window):
-    from shapely import clip_by_rect
+    from cec_filled_geometry import clip_rectangle
 
-    clipped = clip_by_rect(shape, *window.bounds)
-    return clipped if clipped.is_valid else window.intersection(shape)
+    return clip_rectangle(shape, window.bounds, window, "reference")[0]
 
 
 class _Plane:
@@ -360,7 +359,9 @@ def audit_return_paths(board_path, profile):
         try:
             plane = FilledPlane(board, layer, net, k)
         except ValueError as error:
-            fills.append(dict(layer=layer, net=net, status="unavailable", reason=str(error)))
+            field = dict(layer=layer, net=net, status="unavailable", reason=str(error))
+            field.update(getattr(error, "finding", {}))
+            fills.append(field)
         else:
             if plane.islands:
                 planes[layer, net] = _Plane(plane)
@@ -595,6 +596,7 @@ def audit_return_paths(board_path, profile):
                      min_launch_mm=min_launch, min_contact_mm2=min_contact,
                      **(dict(terminal_pad_reach_mm=terminal_reach,
                              terminal_pad_min_area_mm2=terminal_area) if terminal_reach is not None else {})),
+        complete=all(field["status"] == "saved" for field in fills),
         reference_fills=fills, anchor_checks=anchor_checks, projected_runs=projected, max_reference_gap_mm=max_gap,
         summary=dict(projected_runs=len(projected),
                      projection_reviews=sum(q["status"] != "covered" for q in projected),

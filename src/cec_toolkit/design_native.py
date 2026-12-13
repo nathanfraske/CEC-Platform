@@ -123,6 +123,41 @@ def _contacts(entries, selectors, net, name):
         yield from sorted(matches, key=lambda r: r["uuid"])
 
 
+def _signal_jumpers(board, pads, native, selectors, reached, copper):
+    """Traverse only explicit jumper groups on fitted components on this signal.
+
+    Each numbered terminal must select one physical pad on this exact net.
+    Re-enter the copper graph at each new terminal, never at every same-net pad.
+    """
+    from cec_component_jumper_metadata import read_native
+
+    by_ref = defaultdict(dict)
+    for pad in pads:
+        if len(selectors[pad["selector"]]) == 1:
+            by_ref[pad["ref"]][pad["pad"]] = pad["uuid"]
+    refs = {ref for ref, numbers in by_ref.items() if len(numbers) >= 2}
+    groups = []
+    for ref, declaration in read_native(board, refs=refs).items():
+        for numbers in declaration["groups"]:
+            if not set(numbers) <= by_ref[ref].keys():
+                continue
+            ids = [by_ref[ref][n] for n in numbers]
+            if native[ids[0]].GetParentFootprint().IsDNP():
+                continue
+            groups.append(dict(ref=ref, pins=list(numbers), pad_uuids=ids))
+    links = []
+    while True:
+        before = len(reached)
+        for group in groups:
+            ids = set(group["pad_uuids"])
+            if ids & reached and not ids <= reached:
+                links.append(group)
+                for key in sorted(ids - reached):
+                    reached.update(copper(key))
+        if len(reached) == before:
+            return links
+
+
 def bind(board, data, inventory_data):
     """Return records for the review, not native objects or implied plane connectivity."""
     import pcbnew as k
@@ -135,6 +170,12 @@ def bind(board, data, inventory_data):
     conn = k.CONNECTIVITY_DATA()
     for obj in [*board.GetFootprints(), *board.GetTracks(), *board.Zones()]:
         conn.Add(obj)
+
+    def copper(key):
+        return {key} | {
+            uid(i) for i in conn.GetConnectedItems(native[key]) if i.GetClass() == "PAD"
+        }
+
     roles = defaultdict(set)
     for name, spec in connections.items():
         require(isinstance(name, str) and name.strip(), "Connection ID required")
@@ -188,10 +229,16 @@ def bind(board, data, inventory_data):
             _, ignored = transport_pads([native[identity] for identity in used])
             require(not ignored, f"{name}: measurement or control pin assigned transport current")
         first = row["source"][0]
-        reached = {uid(i) for i in conn.GetConnectedItems(native[first["uuid"]])}
-        reached.add(first["uuid"])
+        reached = copper(first["uuid"])
+        row["native_continuity"] = used <= reached
+        row["copper_unreached"] = sorted(used - reached)
+        row["jumper_links"] = []
+        if role in SIGNAL and not row["native_continuity"]:
+            row["jumper_links"] = _signal_jumpers(
+                board, nets[net], native, selectors, reached, copper
+            )
         missing = sorted(used - reached)
-        row["native_continuity"] = not missing
+        row["intent_continuity"] = not missing
         info = dict(id=name, net=net, role=role, at_mm=first["xy_mm"], native_uuids=sorted(used))
         if missing:
             issues.append(dict(info, type="intent_open", missing=missing))

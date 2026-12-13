@@ -51,6 +51,8 @@ Use format `cec.pcb-intent.v1`. JSON keys must be unique. Use exact native net n
 | `route_limits`, `pairs` | Each signal net needs allowed layers, maximum via count and maximum total length. Optional width bounds apply to individual tracks. Name two differential connections and give maximum total length delta and via count delta. These totals include branches. Use the timing and channel tools for flight time, skew, coupling and impedance. |
 | `returns` | Map every allowed signal layer to reference foils. Set via distance and cumulative projected gap budgets. For a common return, name at least two physical contacts per reference net in `anchors`. For separate return paths, use `groups` instead. Each named group lists `connections` and its own `anchors`. Assign each signal net to exactly one group. This keeps an open CAN ground from invalidating a separate USB return. A saved component needs a positive-area land or barrel contact in the connected anchor network. A trace-only attachment may require manual review. The check does not solve AC return impedance. |
 
+A declared signal may cross an explicitly fitted jumper such as a flow-through protection device. In `design-intent.json`, `native_continuity` describes the bare copper. Check `copper_unreached` for pads outside the first source component. The separate `intent_continuity` result can use the exact numbered groups in a populated footprint’s `jumper_pad_groups`. The report lists the links it used in `jumper_links`. Duplicate pad numbers alone, component names and same-net membership provide no jumper evidence. The pour, transport and Kelvin checks still require physical copper.
+
 ## Allocate actual current
 
 Each circuit has ordered power legs in `out`, ordered return legs in `back` and a current ceiling. Consecutive banks must meet at the same device. An external load across separate blades must explicitly name the positive and return references in `external_load`. The device or load between these contacts is an engineering assumption. The tool checks the copper up to its terminals.
@@ -66,6 +68,8 @@ A thermal verdict and field status answer separate questions. `unavailable` mean
 For a load-specific limit, set `max_loop_drop_mV` on the circuit. Look at `modes[].circuits` for the worst observed drop and usable grid count. Each mesh run breaks the voltage down by outgoing leg, return leg and series device. Each leg subtracts the sink bank mean from the source bank mean on the same sheet. Bank voltage uses exactly the cells carrying that bank’s current. A shared resistor uses the sum of branch currents. The solver checks that the sum of branch current times loop drop agrees with total copper and series dissipation. Unpowered loads are omitted. Missing fields leave the drop unknown.
 
 For the split example, J2 and J3 share 2 A but lose about 5.25 and 3.62 mV respectively. These are modeled losses between the declared contacts. Absolute input voltage, connector contact resistance and external load behavior require separate evidence.
+
+A valid sheet can still produce a degenerate rectangular clip. `exact_clip_retries` counts cuts retried with full intersection on each sheet. If a native ring is invalid before merging, inspect `topology.invalid_native_fill` for its zone UUID, foil and outline. A mode involving that field is unassessed. A successful exact clip on another field cannot clear a native defect.
 
 ## Included CEC scopes
 

@@ -10,8 +10,10 @@ from collections import defaultdict
 import numpy as np
 import shapely as sh
 
+from cec_filled_geometry import InvalidNativeFill, clip_rectangle, rings
 
-def conductors(board, layers, nets, include_traces, check):
+
+def conductors(board, layers, nets, include_traces, check, *, region=None):
     import pcbnew as k
     from cec_assembly_envelope import polygon_from_native
 
@@ -30,7 +32,14 @@ def conductors(board, layers, nets, include_traces, check):
                     # Fractured KiCad contours can contain a cut to a void.
                     copy = k.SHAPE_POLY_SET(poly)
                     copy.Unfracture()
-                    parts[net, name].append(polygon_from_native(copy))
+                    islands = []
+                    for i, shell, holes in rings(zone, name, copy, region):
+                        shape = sh.Polygon(shell.exterior, [h.exterior for h in holes])
+                        if not shape.is_valid:
+                            raise InvalidNativeFill(zone, name, i, None, sh.is_valid_reason(shape))
+                        islands.append(shape)
+                    if islands:
+                        parts[net, name].append(sh.union_all(islands))
     for item in [*board.GetPads(), *board.GetTracks()]:
         net = item.GetNetname()
         if net not in nets:
@@ -66,11 +75,13 @@ def face_widths(metal, mask, grid, check):
     ye = grid.ymin + np.arange(grid.ny + 1) * h
     if metal is None or metal.is_empty:
         raise ValueError("thermal_occupied_layer_without_metal")
+    if not metal.is_valid:
+        raise ValueError("thermal_invalid_sheet_metal:" + sh.is_valid_reason(metal))
     boundary = metal.boundary
     sh.prepare(boundary)
     sh.prepare(metal)
     partial = {}
-    split = 0
+    split = retries = 0
     occupied = np.flatnonzero(mask)
     for i in range(0, len(occupied), 4096):
         check()
@@ -83,9 +94,10 @@ def face_widths(metal, mask, grid, check):
         # Fast rectangular clipping first. Retry an invalid clip with full overlay.
         for loc in np.flatnonzero(cuts):
             xx, yy = x[loc], y[loc]
-            p = sh.clip_by_rect(metal, xe[xx], ye[yy], xe[xx + 1], ye[yy + 1])
-            if not p.is_valid:
-                p = metal.intersection(cells[loc])
+            p, retried = clip_rectangle(
+                metal, (xe[xx], ye[yy], xe[xx + 1], ye[yy + 1]), cells[loc], (xx, yy)
+            )
+            retries += retried
             if p.geom_type != "Polygon":
                 pieces = [g for g in sh.get_parts(p) if g.area > 1.0e-12]
                 if len(pieces) > 1:
@@ -129,6 +141,7 @@ def face_widths(metal, mask, grid, check):
         fractions[direction, a] = frac
     return fractions, dict(
         checked_partial_cells=len(partial),
+        exact_clip_retries=retries,
         split_cells=split,
         blocked_links=blocked,
         narrowed_links=narrowed,

@@ -338,7 +338,7 @@ class FilledPlane:
 
     def __init__(self, board, layer, net, pcb):
         from shapely import STRtree, prepare
-        from shapely.geometry import Polygon
+        from cec_filled_geometry import rings
 
         self.islands = []
         self.holes = []
@@ -348,9 +348,6 @@ class FilledPlane:
         self.native_zones = []
         self.layer_id = layer_id
         self.pcb = pcb
-
-        def xy(ring):
-            return [(v.x / 1e6, v.y / 1e6) for v in (ring.CPoint(i) for i in range(ring.PointCount()))]
 
         for z in board.Zones():
             if z.GetIsRuleArea() or z.GetNetname() != net or not z.GetLayerSet().Contains(layer_id):
@@ -362,11 +359,7 @@ class FilledPlane:
             poly.Unfracture()
             self.zone_count += 1
             self.native_zones.append(z)
-            for i in range(poly.OutlineCount()):
-                shell = Polygon(xy(poly.COutline(i)))
-                voids = [Polygon(xy(poly.CHole(i, j))) for j in range(poly.HoleCount(i))]
-                if not shell.is_valid or any(not v.is_valid for v in voids):
-                    raise ValueError(f"Invalid native reference outline on {layer}")
+            for _, shell, voids in rings(z, layer, poly):
                 prepare(shell)
                 self.islands.append(shell)
                 self.holes.append(STRtree(voids))
@@ -646,6 +639,38 @@ def crosscheck_stack(native, spec):
     return results
 
 
+def resolve_stack_layers(board, pcb, native, spec):
+    """Bind setup copper and profile aliases to enabled KiCad layer IDs."""
+    display = {}
+    aliases = {}
+    for lid in board.GetEnabledLayers().CuStack():
+        label = board.GetLayerName(lid)
+        display[pcb.LayerName(lid)] = label
+        for key in (pcb.LayerName(lid), label):
+            if aliases.setdefault(key, lid) != lid:
+                raise ValueError(f"Ambiguous enabled copper layer {key}")
+
+    def resolve(name):
+        if name not in aliases:
+            raise ValueError(f"Unknown enabled copper layer {name}")
+        return board.GetLayerName(aliases[name])
+
+    stack = [
+        dict(row, layer=resolve(row["layer"])) if row["type"] == "copper" else row for row in native
+    ]
+    foils = [row["layer"] for row in stack if row["type"] == "copper"]
+    if len(foils) != len(set(foils)):
+        raise ValueError("Multiple native stack rows describe the same foil")
+    layers = {}
+    for signal, definition in spec["layers"].items():
+        name = resolve(signal)
+        refs = [resolve(ref) for ref in definition["references"]]
+        if name in layers or name in refs or not refs or len(set(refs)) != len(refs):
+            raise ValueError(f"Invalid signal or reference layers for {signal}")
+        layers[name] = dict(definition, references=refs)
+    return stack, dict(spec, layers=layers), display
+
+
 def audit(path, spec, sample_mm=0.25, mesh_mm=0.009):
     import pcbnew as pcb
     from collections import defaultdict
@@ -656,19 +681,12 @@ def audit(path, spec, sample_mm=0.25, mesh_mm=0.009):
     board = pcb.LoadBoard(str(path))
     if board.GetCopperLayerCount() != spec["copper_layer_count"]:
         raise ValueError("The native layer count differs from the declared analysis stack")
-    layers = {board.GetLayerName(l) for l in board.GetEnabledLayers().CuStack()}
-    for signal, definition in spec["layers"].items():
-        if (
-            signal not in layers
-            or not definition["references"]
-            or not set(definition["references"]) <= layers
-        ):
-            raise ValueError(f"Invalid signal or reference layers for {signal}")
+    stack, spec, layer_names = resolve_stack_layers(board, pcb, board_stack(path), spec)
     records = trace_rows(board, spec, pcb)
     if not records:
         raise ValueError("No routed conductors match the net rules")
     sections = {name: Section.from_json(v) for name, v in spec["sections"].items()}
-    native_check = crosscheck_stack(board_stack(path), spec)
+    native_check = crosscheck_stack(stack, spec)
     plane_layers = sorted({l for cfg in spec["layers"].values() for l in cfg["references"]})
     planes = {l: FilledPlane(board, l, spec["reference_net"], pcb) for l in plane_layers}
     groups = defaultdict(list)
@@ -772,6 +790,7 @@ def audit(path, spec, sample_mm=0.25, mesh_mm=0.009):
         reference_net=spec["reference_net"],
         tolerance_fraction=spec["route_tolerance_fraction"],
         native_stack_check=native_check,
+        native_copper_names=layer_names,
         planes={l: dict(zones=p.zone_count, holes=p.hole_count) for l, p in planes.items()},
         segments=len(records),
         unique_nets=len({r["net"] for r in records}),

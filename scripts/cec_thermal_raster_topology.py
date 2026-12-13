@@ -622,7 +622,12 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
         if plans and (not area_injection or ideal_pad_faces):
             raise PreflightRefusal('unsupported_legacy_terminal_discretization')
         from cec_thermal_faces import conductors
-        metal = conductors(board, stds, plans, include_traces, lambda: _check(stop)) if plans else {}
+        from cec_filled_geometry import InvalidNativeFill
+        try:
+            metal = conductors(board, stds, plans, include_traces, lambda: _check(stop)) if plans else {}
+        except InvalidNativeFill as exc:
+            report['invalid_native_fill'] = exc.finding
+            raise PreflightRefusal('invalid_native_fill:' + exc.finding['net']) from exc
         pairs = _geometry_pairs(board, th)
         bbox = th._board_geometry(board)
         pitch = grid_mm
