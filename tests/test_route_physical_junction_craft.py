@@ -107,6 +107,10 @@ class PhysicalJunctionCraftTests(unittest.TestCase):
                               ([(0,0),(1000000,0),(2000000,1000000)],(2000000,-1000000))):
             board,net,_=self.board(points)
             self.track(board,net,points[1],branch)
+            # Free arms are independently flagged as unterminated tails.
+            # Model a completed fork so this checks the junction itself.
+            for end in (points[0],points[-1],branch):
+                self.pad(board,net,end,(300000,300000))
             self.assertTrue(quality.analyze_board(board)['craft_ok'])
 
     def test_positive_native_cap_contact_cannot_hide_beyond_endpoint_alias_radius(self):

@@ -110,6 +110,29 @@ def test_example_runs_through_design_compiler(reversible, tmp_path):
     assert not report["release_authority"]
 
 
+def test_ordered_link_refuses_a_shortcut_even_if_the_centerline_is_a_tree(reversible):
+    board, data = reversible
+    incoming = next(t for t in board.GetTracks() if t.GetNetname() == "NA")
+    incoming.SetEnd(k.VECTOR2I_MM(2.5, 6))
+    for a, b in [
+        ((2.5, 6), (2.5, 5)),
+        ((2.5, 5), (1.5, 5)),
+        ((1.5, 5), (1.5, 7)),
+        ((1.5, 7), (3, 7)),
+        ((3, 7), (3, 6)),
+    ]:
+        track(board, "NA", a, b)
+    board.BuildConnectivity()
+    _, _, issues, _, pairs = bind(board, data, inventory(board))
+    # The second orientation also sees NA as a branch behind a populated link.
+    for name in ("A", "B"):
+        pair = pairs[name]
+        assert pair["status"] == "unmeasured" and pair["path_delta_mm"] is None
+        assert pair["negative"]["path_mm"] is None and pair["within_limits"] is None
+        assert pair["negative"]["reason"] == "ambiguous_planar_shortcut:NA"
+    assert [r["type"] for r in issues].count("pair_path_unmeasured") == 2
+
+
 def test_budget_failures_surface_independently(reversible):
     board, data = reversible
     data["pairs"]["A"].update(max_path_delta_mm=0.9, max_path_mm=9, max_branch_trace_mm=3)

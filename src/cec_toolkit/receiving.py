@@ -246,6 +246,8 @@ def bulk_receive(workspace, args, out, *, trial_board=None):
         "craft_ok": craft["craft_ok"],
         "reverse_jog_count": craft.get("reverse_diagonal_jog_count"),
         "trace_overshoot_stub_count": craft.get("trace_overshoot_stub_count"),
+        "fillet_contact_count": craft.get("fillet_contact_count"),
+        "copper_shortcut_count": craft.get("copper_shortcut_count"),
         "planar_trace_loop_count": loops.get("planar_count"),
         "cross_layer_trace_loop_count": loops.get("cross_layer_count"),
         "finding_count": craft.get("issue_count"),

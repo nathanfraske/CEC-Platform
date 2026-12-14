@@ -47,7 +47,9 @@ def _read_policy_identity():
     root=Path(__file__).resolve().parent
     return dict(schema=1,modules={name:hashlib.sha256((root/name).read_bytes()).hexdigest()
         for name in ('cec_route_quality.py','cec_route_stubs.py','cec_route_loops.py','cec_assembly_envelope.py',
-                     'cec_kelvin_copper_cut.py','cec_power_contours.py')})
+                     'cec_kelvin_copper_cut.py','cec_power_contours.py','cec_arc_copper.py',
+                     'cec_route_fillets.py','cec_route_shortcuts.py','cec_hf_channel.py',
+                     'cec_native_track_ports.py')})
 
 
 _LOADED_POLICY_IDENTITY=_read_policy_identity()
@@ -1096,9 +1098,21 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
     issues.extend(_reverse_jog_inventory(board, rows, junctions, junction_aliases,
         critical=critical, scope=scope, pad_absorbs_notch=pad_absorbs_notch,
         heading_tolerance_nm=heading_tolerance_nm))
-    issues.extend(_offset_cap_contact_inventory(board,rows,junction_aliases,
+    from cec_route_shortcuts import shortcuts
+    from cec_route_fillets import classify
+    net_contacts = shortcuts(board.GetTracks(), touched=scope)
+    contacts = [c for c in net_contacts if scope is None or scope.intersection(c["track_uuids"])]
+    for contact in contacts:
+        contact["severity"] = "blocking" if contact["net"] in critical else "advisory"
+    issues.extend(contacts)
+    offset = _offset_cap_contact_inventory(board,rows,junction_aliases,
         critical=critical,scope=scope,pad_absorbs_notch=pad_absorbs_notch,
-        min_open_angle_deg=min_open_angle_deg))
+        min_open_angle_deg=min_open_angle_deg)
+    # Keep scoped and whole-board classification identical. A shortcut on a
+    # different part of this net must not disappear behind a local fillet.
+    allowed = curved_allowed - {c["net"] for c in net_contacts}
+    remaining, fillets = classify(board, offset, allowed)
+    issues.extend(remaining)
     from cec_route_stubs import audit_overshoots
     issues.extend(audit_overshoots(board, rows, notch_pads, critical=critical, scope=scope))
     issues.sort(key=lambda row: (row["net"], row["layer"], row["at_mm"],
@@ -1153,6 +1167,9 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
         "advisory_count": len(issues) - len(blocking),
         "critical_nets": sorted(critical),
         "issues": issues,
+        "fillet_contacts": fillets,
+        "fillet_contact_count": len(fillets),
+        "copper_shortcut_count": len(contacts),
         "power_contours": power_contours,
         "power_contour_review_ok": bool(power_contours["complete"]
                                         and not power_contours["findings"]),

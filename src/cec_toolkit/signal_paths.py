@@ -136,6 +136,8 @@ class _Paths:
     def graph(self, net):
         if net in self.zoned:
             raise Unmeasured("signal_has_zone")
+        if self.topology.get(net, {}).get("planar_shortcuts"):
+            raise Unmeasured("ambiguous_planar_shortcut:" + net)
         if self.topology.get(net, {}).get("native_multilayer_cycle_count"):
             raise Unmeasured("ambiguous_native_cycle")
         if net not in self.records:

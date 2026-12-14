@@ -67,7 +67,8 @@ def test_differential_mean_independent_package_corners_and_internal_skew(adc):
         validate(p)
 
 
-def test_flashed_via_land_shortcuts_a_returning_tune(adc):
+@pytest.mark.parametrize("returning", [False, True])
+def test_flashed_via_access_cannot_qualify_an_overlapping_returning_tune(adc, returning):
     board, profile, sections = adc
     native = pcb.LoadBoard(str(board))
     incoming = next(
@@ -78,7 +79,7 @@ def test_flashed_via_land_shortcuts_a_returning_tune(adc):
     near_annulus = fixture.xy(6.9, 18)
     incoming.SetEnd(near_annulus)
     far = fixture.xy(6.6, 20)
-    for start, end in [(near_annulus, far), (far, fixture.xy(7, 18))]:
+    for start, end in ([(near_annulus, far), (far, fixture.xy(7, 18))] if returning else []):
         track = pcb.PCB_TRACK(native)
         track.SetNet(incoming.GetNet())
         track.SetLayer(pcb.F_Cu)
@@ -91,9 +92,16 @@ def test_flashed_via_land_shortcuts_a_returning_tune(adc):
 
     result, _, _ = analyze(board, profile, sections)
     copper = result["channels"]["C"]["legs"][0]
-    assert copper["status"] == "ok"
-    assert copper["foil_and_barrel_mm"]["F.Cu"] == pytest.approx(6)
-    assert copper["board_ps"] == pytest.approx(6 * 6 + 13 * 7 + 2.2 * 6)
+    assert copper["native_continuity"]
+    if returning:
+        assert copper["status"] == "ambiguous" and not copper["centerline_cycles"]
+        assert copper["planar_shortcuts"][0]["nominal_bypass_mm"] > 3
+        assert "board_ps" not in copper and "arrival_ps" not in copper
+        assert not result["all_paths_measured"] and not result["modeled_closure_possible"]
+    else:
+        assert copper["status"] == "ok" and not copper["planar_shortcuts"]
+        assert copper["foil_and_barrel_mm"]["F.Cu"] == pytest.approx(6)
+        assert copper["board_ps"] == pytest.approx(6 * 6 + 13 * 7 + 2.2 * 6)
 
 
 def test_open_and_parallel_copper_fail_closed(adc):

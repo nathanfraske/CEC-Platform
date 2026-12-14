@@ -94,6 +94,14 @@ def inventory(report, board=None):
         if kind in {"acute_backtrack", "covered_backtrack", "acute_branch_junction",
                     "offset_covered_contact", "offset_acute_contact"}:
             require("opening_angle_deg" in row, "complete_craft_opening_angle_required")
+        if kind == "trace_overshoot_stub":
+            locus["terminal_pm"] = _point(row.get("terminal_mm"))
+            for key in ("exposed_tip_mm", "exposed_centerline_mm", "length_to_junction_mm"):
+                metrics[key] = _number(row.get(key))
+        if kind in {"copper_shortcut", "copper_shortcut_unverified"}:
+            metrics["nominal_bypass_mm"] = _number(row.get("nominal_bypass_mm"))
+            if kind == "copper_shortcut":
+                metrics["lower_overlap_mm2"] = _number(row.get("lower_overlap_mm2"))
         if kind == "non_octilinear_segment":
             require("heading_error_nm" in row, "complete_craft_heading_error_required")
         if "opening_angle_deg" in row:
@@ -114,7 +122,8 @@ def inventory(report, board=None):
             require(type(lengths) is list and len(lengths) == 3,
                     "complete_craft_jog_lengths_required")
             metrics["reverse_run_mm"] = _number(lengths[1])
-        known = {"acute_backtrack", "covered_backtrack", "acute_branch_junction",
+        known = {"trace_overshoot_stub", "copper_shortcut", "copper_shortcut_unverified",
+                 "acute_backtrack", "covered_backtrack", "acute_branch_junction",
                  "offset_covered_contact", "offset_acute_contact", "reverse_diagonal_jog",
                  "non_octilinear_segment", "curved_trace", "short_wide_capsule",
                  "unequal_width_round_join", "wide_round_elbow", "wide_exposed_terminal_cap",

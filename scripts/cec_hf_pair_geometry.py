@@ -317,7 +317,9 @@ def fold_choices(spans, added, width, min_edge_gap, max_amplitude, min_radius, m
 
 
 def native_topology(board, selected_nets, k):
-    """Contract each native same-layer copper island. Distinct barrel paths between islands reveal a physical loop."""
+    """Check planar detours before contracting copper islands for the barrel graph."""
+    from cec_route_shortcuts import shortcuts
+
     cc = board.GetConnectivity()
     keepers = {}
 
@@ -392,6 +394,9 @@ def native_topology(board, selected_nets, k):
         return dict(kind="plated barrel", xy_mm=[v / 1e6 for v in item.GetPosition()], uuid=uid)
 
     result = {}
+    overlaps = defaultdict(list)
+    for contact in shortcuts(keepers.values()):
+        overlaps[contact["net"]].append(contact)
     for net, graph in graphs.items():
         parents = {}
         forest = defaultdict(set)
@@ -428,6 +433,7 @@ def native_topology(board, selected_nets, k):
                 cycle = [*path[: ancestors[node] + 1], *reversed(other)]
                 cycles.append([describe(x) for x in cycle])
         result[net] = dict(
+            planar_shortcuts=overlaps[net],
             native_multilayer_cycle_count=len(cycles),
             cycles=cycles,
             branch_nodes=[describe(node) for node, nbs in graph.items() if len(nbs) > 2],

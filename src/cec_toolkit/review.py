@@ -150,6 +150,8 @@ def _route_limits(board, profile):
 ACTIONS = {
     "trace_overshoot_stub": "Inspect downstream metal and locks before trying a trim.",
     "reverse_diagonal_jog": "Trial a shorter route and check current, timing and branch access.",
+    "copper_shortcut": "Inspect the overlapping traces on this foil. Separate unintended paths and repeat timing.",
+    "copper_shortcut_unverified": "Resolve the uncertain contact before using the centerline delay.",
     "planar_loop": "Trace both paths. Check delay ambiguity and record any intended parallel feed.",
     "cross_layer_loop": "Verify intended stitching, current sharing and Kelvin isolation.",
     "acute_departure": "Inspect the escape direction, land geometry and neighboring copper.",

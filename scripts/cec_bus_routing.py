@@ -315,7 +315,9 @@ class NativeFlight:
             raise ValueError(f"{n} has identical launch and receive pads")
         linked = self.native_linked(a, b)
         g = self.graphs[n]
-        cycles = self.topology.get(n, {}).get("native_multilayer_cycle_count", 0)
+        topo = self.topology.get(n, {})
+        cycles = topo.get("native_multilayer_cycle_count", 0)
+        shortcuts = topo.get("planar_shortcuts", [])
         # Detect loops on one foil as well as parallel barrels between native islands.
         seen, graph_cycles = set(), 0
         # Access links can expose another physical component. Do not count
@@ -343,8 +345,9 @@ class NativeFlight:
             native_continuity=linked,
             native_multilayer_cycles=cycles,
             centerline_cycles=graph_cycles,
+            planar_shortcuts=shortcuts,
         )
-        if not linked or cycles or graph_cycles:
+        if not linked or cycles or graph_cycles or shortcuts:
             return {**base, "status": "open" if not linked else "ambiguous"}, []
         seq = count()
         dist, prev, queue = {}, {}, []

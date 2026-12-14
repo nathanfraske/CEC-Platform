@@ -68,7 +68,7 @@ jobs:
                 tests/test_hf_channel.py tests/test_lane_groups.py tests/test_timed_copper.py \
                 tests/test_route_junctions.py tests/test_route_forks.py tests/test_trace_overshoot.py \
                 tests/test_drill_margin.py tests/test_return_paths.py \
-                tests/test_{route_quality,trace_loops,route_reverse_diagonal_jog,junction_repair}.py \
+                tests/test_{route_quality,route_physical_junction_craft,route_contacts,trace_loops,route_reverse_diagonal_jog,junction_repair}.py \
                 tests/test_{manhattan_audit,multiconductor,pour_copper,pour_fill}.py \
                 tests/test_{routing_readability,routing_si_policy,pcb_review_repairs,pcb_review_examples,pcb_intent,signal_paths}.py \
                 tests/test_kelvin_{copper_cut,branch_repair}.py \

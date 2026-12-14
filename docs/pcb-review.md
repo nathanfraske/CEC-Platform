@@ -95,6 +95,14 @@ The optional neck screen erodes each filled component by half the requested widt
 | `thermal-modes.json` | One row per simultaneous operating mode with terminal proof, dropped loads, rise, loss, equivalent drop and the heat ledger. |
 | `trial.json`, `baseline/`, `trial/` | Added, persisting and disappeared findings, both native reports, rejection reasons and any private checkpoint. |
 
+## Distinguishing local fillets from tuning shortcuts
+
+Inspect `fillet_contacts` in `route-craft.json` for the original offset angle, ordered UUIDs and overlap evidence. On explicitly curve-enabled nets the observer can reclassify an apparent acute cap contact across one arc of at most two widths. It requires an equal-width open chain of at most eight local items, exact endpoints, at most 1° per join and 90° accumulated turn. Every nonadjacent upper stroke intersection must fit inside the intervening lower copper. Competing same-net lands, vias, zone extents, branches, unresolved geometry and suspected shortcuts preserve the original finding. Heading, branch, overshoot and loop checks remain independent.
+
+The separate `copper_shortcut` check looks along open planar runs for non-neighboring traces or arcs with over 0.10 mm of nominal detour and positive lower stroke overlap. It stops at endpoint forks and uses verified copper at unique tips up to 1 µm apart. Ambiguous bounds yield `copper_shortcut_unverified`. Review both UUIDs at the reported foil and location. The area is for the strokes before drilling. The centerline span less nearest separation estimates the detour for inspection. Overlapping witnesses can involve the same detour. Never add them or deduct their lengths from timing.
+
+Both findings block critical nets. Bus and series flight withhold delay, and ordered intent withholds length and skew on affected nets even when native continuity passes. A clear screen does not exclude shorter folds or bypasses through branches, pads, planes and barrels. Keep the native cycle and fill checks. Deliberate parallel current paths require separate engineering review.
+
 ## Thermal validation
 
 `board_thermal` looks for the board’s `pcb-intent.json`. When the project has no design file it accepts a profile containing `thermal_modes`. It refills independently and runs the same modes as `bulk_receive`. For a single saved-fill diagnostic, the standalone `--scenario` file contains only the inner scenario object.
