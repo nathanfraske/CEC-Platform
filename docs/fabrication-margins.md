@@ -19,6 +19,14 @@ The return check uses filled copper at the actual incoming and outgoing signal f
 
 Set `"pour_layers":["F.Cu","B.Cu"]` to inspect fully covered route strokes and filled components on those foils. Coverage requires the complete track width and both ends inside one connected same-net filled component, accounting for voids and thermal relief. The component report includes real track, pad and via-land overlaps. Use these observations to plan edits. Refill and compare the copper and connectivity after retiring a stroke, since its removal can affect via flashing or the subsequent fill.
 
+## Inspect the mask, legend and stencil
+
+`fab_margins` always writes `assembly_layers.json`. Native receive includes the same checks in `assembly-layers.json` and the repair queue. The two board faces are independent. Follow each finding to the footprint and object UUIDs at the reported coordinates. Confirm shared solder openings even when both pads use the same net. A positive overlap can run through other mask graphics or an exposed via. Point or edge contacts between separate openings are listed separately. Small gaps between pads on one component also matter.
+
+Set `mask_web_review_mm` in the tool request or at the top of `pcb-review-profile.json`. The default 0.20 mm is a review threshold. Specify zero to omit positive web widths while retaining touching and merged openings. Compare with your supplier's registration limits and inspect the final film. The screen uses nominal native geometry, including local expansion, with a 0.00025 mm polygon chord tolerance. Plotting can merge openings or clip the legend.
+
+Check visible ink from different components for overlaps and inspect board or neighboring ink over an opening. For each native DNP footprint, inspect both owned paste apertures and external paste overlapping its lands. Excluding a part from the BOM alone does not identify a DNP site. Technical layer zones, failed geometry, excessive pair counts or unequal paste margin axes need manual film verification. The review does not choose population variants, change a footprint or certify the generated CAM files.
+
 ## Measure the copper that actually filled
 
 Use `pour_fill_audit` after filling, not an outline screenshot or an electrical

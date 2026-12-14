@@ -39,6 +39,7 @@ This illustrative `pcb-review-profile.json` uses one operating mode and an examp
 {
   "format": "cec.pcb-review.v1",
   "critical_nets": ["CLK"],
+  "mask_web_review_mm": 0.20,
   "route_limits": {
     "CLK": {"min_width_mm": 0.14, "max_width_mm": 0.16, "max_vias": 2,
             "max_total_length_mm": 40, "allowed_layers": ["F.Cu", "B.Cu"]}
@@ -97,6 +98,7 @@ The optional neck screen erodes each filled component by half the requested widt
 | `repair-queue.json` and `.csv` | Priorities, sites, rules, UUIDs, locations and suggested actions. JSON retains evidence and comparison identities. |
 | `bends.json`, `whole-board/bends.json`, `route-craft.json` | Changed routes, inherited junctions, acute departures, loops, wide contours, stubs and heading inventory. Keep intentional stitches and parallel feeds under review. |
 | `drill-margin.json` | Supplier and engineering reference floors, reserves and via finish flags. Check the actual supplier and process separately. |
+| `assembly-layers.json` | Native mask openings and webs, cross-part silkscreen and DNP paste. The [fabrication review](fabrication-margins.md) describes the `mask_web_review_mm` profile field and final film checks. |
 | `pour-fill.json`, `return-paths.json` | Filled-component IDs, terminal checks, neck witnesses, projected voids and local references. |
 | `thermal-modes.json` | One row per simultaneous operating mode with terminal proof, dropped loads, rise, loss, equivalent drop and the heat ledger. |
 | `trial.json`, `baseline/`, `trial/` | Added, persisting and disappeared findings, both native reports, rejection reasons and any private checkpoint. |

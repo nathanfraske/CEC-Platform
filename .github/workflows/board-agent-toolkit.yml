@@ -67,7 +67,9 @@ jobs:
                 tests/test_board_agent_toolkit.py tests/test_bulk_*.py tests/dense_pack \
                 tests/test_{dashboard,route_craft_consumer_completeness,wave_new_best_thermal}.py \
                 tests/test_bga_breakout.py tests/test_bus_geometry.py tests/test_bus_timing.py \
-                tests/test_bus_physics.py tests/test_quiet_review.py \
+                tests/test_bus_physics.py tests/test_bus_slew.py tests/test_ddr3_channel.py \
+                tests/test_quiet_review.py tests/test_library_diagnostics.py \
+                tests/test_route_foldbacks.py tests/test_assembly_layers.py \
                 tests/test_hf_channel.py tests/test_lane_groups.py tests/test_timed_copper.py \
                 tests/test_route_junctions.py tests/test_route_forks.py tests/test_trace_overshoot.py \
                 tests/test_drill_margin.py tests/test_return_paths.py tests/test_return_loops.py \

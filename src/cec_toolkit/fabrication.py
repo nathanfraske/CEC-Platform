@@ -7,11 +7,15 @@ from .paths import native_path, sha
 
 def margins(workspace, args, out):
     from cec_drill_margin import audit
+    from . import assembly_layers
 
     board = native_path(args["board"], workspace)
     identity = sha(board)
     drill = audit(board, reserve_mm=args.get("reserve_mm", 0.05))
-    reports = {"drill_margin": drill}
+    assembly = assembly_layers.audit(
+        board, mask_web_review_mm=args.get("mask_web_review_mm", assembly_layers.DEFAULT_WEB_MM)
+    )
+    reports = {"drill_margin": drill, "assembly_layers": assembly}
     if "return_profile" in args:
         from .return_paths import audit_return_paths
 

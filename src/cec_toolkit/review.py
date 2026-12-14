@@ -38,6 +38,7 @@ def profile_for(workspace, args, board):
         "low_speed",
         "bend_threshold_deg",
         "drill_reserve_mm",
+        "mask_web_review_mm",
         "thermal_modes",
     }
     if not isinstance(data, dict) or data.get("format") != "cec.pcb-review.v1" or set(data) - keys:
@@ -174,6 +175,13 @@ ACTIONS = {
     "pour": "Inspect the filled throat, relief spokes and terminal contact on the named foil.",
     "route": "Check the specified conductor budget and the full path through its branches.",
     "fabrication": "Inspect the drill pair, local copper and chosen supplier floor before moving the hole.",
+    "cross_part_mask_opening": "Inspect the shared opening on the plotted mask. Confirm solder isolation and assembly intent even for one net.",
+    "narrow_mask_web": "Compare the plotted web to mask registration and minimum web capability for the specified process.",
+    "mask_openings_touch": "Verify whether these touching apertures merge in the mask film and whether a shared opening is intended.",
+    "silk_over_other_mask": "Check the clipped legend against this exposed land and preserve orientation markings.",
+    "cross_part_silk_overlap": "Inspect both component markings on the final legend film for readability.",
+    "dnp_paste": "Verify the assembly variant and inspect the final stencil for paste at this unpopulated site.",
+    "assembly_layers_incomplete": "Resolve the unmeasured geometry and compare mask, stencil and legend plots.",
     "thermal": "Review the named load, endpoint proof, heat ledger and grid comparison.",
     "contour": "Check the wide-track outline, landing and solder clearance.",
     "intent": "Check the named connection against its terminals, role and authorized operating scope.",
@@ -332,6 +340,7 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
         reserve("heading", item, item["type"])
     result["heading_inventory"] = dict(Counter(q["type"] for q in craft.get("non_octilinear", [])))
     from cec_drill_margin import audit as drill_audit
+    from . import assembly_layers
 
     drill = drill_audit(board, reserve_mm=profile.get("drill_reserve_mm", 0.05))
     reports.append(drill)
@@ -356,6 +365,30 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
     for item in drill["solder_land_hole_contacts"]:
         if not item["filled_and_capped"]:
             reserve("via_finish", item, "finish_unverified")
+    assembly = assembly_layers.audit(
+        board, mask_web_review_mm=profile.get("mask_web_review_mm", assembly_layers.DEFAULT_WEB_MM)
+    )
+    reports.append(assembly)
+    _save(out / "assembly-layers.json", assembly)
+    result["assembly_layers"] = dict(
+        summary=assembly["summary"], report=str(out / "assembly-layers.json")
+    )
+    scope["assembly_layers"] = "assessed" if assembly["complete"] else "incomplete"
+    for item in assembly["findings"]:
+        add("fabrication", item)
+    for failure in assembly["unresolved"]:
+        item = failure.get("item", {})
+        add(
+            "fabrication",
+            dict(
+                failure,
+                uuid=item.get("uuid"),
+                id=item.get("ref"),
+                layer=failure.get("layer") or failure["side"],
+                severity="blocking",
+            ),
+            "assembly_layers_incomplete",
+        )
     for group in ("planar", "cross_layer"):
         for item in loops.get(group, []):
             add("craft", item, group + "_loop")

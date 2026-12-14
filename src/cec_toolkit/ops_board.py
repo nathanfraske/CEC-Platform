@@ -120,7 +120,7 @@ TOOLS = [
     Tool(
         "fab_margins",
         "fabrication",
-        "Audit drill-to-copper process margins, local return paths and fully covered routes on saved pours.",
+        "Audit drill margins, mask openings, silkscreen, DNP paste, local returns and covered routes on saved pours.",
         "@fabrication.margins",
         params=(
             board,
@@ -128,6 +128,13 @@ TOOLS = [
                 "reserve_mm",
                 "number",
                 "Design reserve above the JLCPCB drill-to-copper process floors, default 0.05 mm.",
+                True,
+                minimum=0,
+            ),
+            Param(
+                "mask_web_review_mm",
+                "number",
+                "Review pad opening webs below this nominal width in mm. Default 0.20. Contacts remain visible at zero.",
                 True,
                 minimum=0,
             ),
