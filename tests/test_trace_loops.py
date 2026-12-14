@@ -81,6 +81,60 @@ class TraceLoopsTest(unittest.TestCase):
         self.assertEqual(set(loop["layers"]), {"F.Cu", "B.Cu"})
         self.assertEqual(set(loop["barrel_uuids"]), {v.m_Uuid.AsString() for v in (first, second)})
 
+    def test_pad_pocket_keeps_its_tracks_and_separate_saved_fill_witness(self):
+        # Two unequal strokes meet the same roundrect off center on one edge.
+        import pcbnew as k
+        from cec_route_quality import analyze_board
+
+        a = self.trace((103.570254, 70.340641), (103.291641, 70.619254))
+        b = self.trace((103.570254, 70.340641), (103.570254, 70.740641))
+        a.SetWidth(190000)
+        b.SetWidth(160000)
+        fp = k.FOOTPRINT(self.board)
+        fp.SetReference("U11")
+        self.board.Add(fp)
+        p = k.PAD(fp)
+        p.SetNumber("8")
+        p.SetNet(self.net)
+        p.SetAttribute(k.PAD_ATTRIB_SMD)
+        p.SetLayerSet(k.LSET.FrontMask())
+        p.SetShape(k.PAD_SHAPE_ROUNDRECT)
+        p.SetRoundRectRadiusRatio(.25)
+        p.SetSize(k.VECTOR2I(500000, 250000))
+        p.SetPosition(k.VECTOR2I(103570254, 70740641))
+        fp.Add(p)
+        loop, = analyze_board(self.board)["trace_loops"]["planar"]
+        self.assertEqual(loop["pads"], ["U11.8"])
+        self.assertAlmostEqual(loop["enclosed_area_mm2"], .00183921, places=6)
+        self.assertEqual(loop["saved_fill"]["status"], "no_same_net_zone")
+        self.assertIn(p.m_Uuid.AsString(), loop["native_uuids"])
+
+        z = k.ZONE(self.board)
+        z.SetNet(self.net)
+        z.SetLayer(k.F_Cu)
+        self.board.Add(z)
+
+        def square(target, left):
+            target.NewOutline()
+            for x, y in ((left, 70), (104, 70), (104, 71), (left, 71)):
+                target.Append(k.VECTOR2I_MM(x, y))
+
+        square(z.Outline(), 103)
+        for left, expected in [(103.52, "clear_of_saved_fill"), (103.48, "coverage_unproved"),
+                               (103, "covered")]:
+            fill = k.SHAPE_POLY_SET()
+            square(fill, left)
+            z.SetFilledPolysList(k.F_Cu, fill)
+            z.SetIsFilled(True)
+            z.SetNeedRefill(False)
+            witness, = self.audit()["planar"]
+            self.assertEqual(witness["saved_fill"]["status"], expected)
+            self.assertFalse(witness["retirement_or_shortcut_authorized"])
+        z.SetNeedRefill(True)
+        stale = self.audit()
+        self.assertFalse(stale["complete"])
+        self.assertEqual(stale["planar"][0]["saved_fill"]["reason"], "missing_or_stale_fill")
+
     def test_whole_board_route_craft_exposes_review(self):
         from cec_route_quality import analyze_board
         self.trace((10, 10), (11, 10))

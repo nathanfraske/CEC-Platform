@@ -225,3 +225,34 @@ def test_contact_inside_a_remote_run_is_not_excused_by_a_local_fillet(board):
     report = audit(board)
     assert report["copper_shortcut_count"] and not report["fillet_contacts"]
     assert any(x["type"] == "offset_acute_contact" for x in report["issues"])
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_retrace_projection_and_offset_caps_have_distinct_geometry(board, reverse):
+    # U11 ground, VTT split and C173 service joint, all on a renamed net.
+    for start, end, width in [
+        ((104241254, 70740641), (103570254, 70740641), 160000),
+        ((103841254, 70740641), (104241254, 70740641), 190000),
+        ((101520000, 71786516), (101520000, 73500000), 150000),
+        ((101520000, 73500000), (101475186, 72498765), 210000),
+        ((109502973, 73449981), (109500400, 73926001), 240000),
+        ((109667715, 73440398), (109950000, 75750000), 240000),
+    ]:
+        ends = (end, start) if reverse else (start, end)
+        metal(board, *ends, width=width, layer=k.B_Cu)
+    issues = [r for r in audit(board)["issues"] if "contact_geometry" in r]
+    assert len(issues) == 3
+    assert all(r["retirement_or_shortcut_authorized"] is False for r in issues)
+    split, ground, tip = [r["contact_geometry"] for r in sorted(issues, key=lambda r: r["at_mm"])]
+    assert ground["collinear_retrace_mm"] == ground["projected_run_mm"] == 0.4
+    assert split["centerlines_meet"] and split["collinear_retrace_mm"] == 0
+    assert split["projected_run_mm"] == 1.001235
+    assert not tip["centerlines_meet"] and tip["collinear_retrace_mm"] == 0
+    assert tip["axis_gap_mm"] > 0
+    assert tip["cap_overlap_mm"] == pytest.approx(0.24 - (0.164742**2 + 0.009583**2) ** 0.5)
+
+
+def test_ordinary_three_arm_departure_does_not_retrace(board):
+    for end in [(0, -510000), (0, 800000), (500000, 0)]:
+        metal(board, (0, 0), end, width=180000)
+    assert not [r for r in audit(board)["issues"] if "contact_geometry" in r]

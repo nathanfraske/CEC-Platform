@@ -1,4 +1,4 @@
-"""Read-only, per-face review of nominal mask, visible ink and native DNP paste."""
+"""Read-only, per-face review of nominal mask, visible ink and stencil apertures."""
 
 from collections import Counter, defaultdict
 import math
@@ -166,11 +166,7 @@ def _face(board, side, threshold, findings, unresolved):
 
     def drawing(item, owner=None):
         layer = item.GetLayer()
-        if (
-            layer not in layers
-            or (layer == stencil and not absent)
-            or (hasattr(item, "IsVisible") and not item.IsVisible())
-        ):
+        if layer not in layers or (hasattr(item, "IsVisible") and not item.IsVisible()):
             return
         if hasattr(item, "GetShownText") and not item.GetShownText(False):
             return
@@ -182,7 +178,7 @@ def _face(board, side, threshold, findings, unresolved):
                 collect(mask, pad, fp, cu, pad.GetSolderMaskExpansion(stop))
             if _id(fp) in absent and pad.IsOnLayer(cu) and pad.FlashLayer(cu):
                 collect(dnp_lands, pad, fp, cu)
-            if absent and pad.IsOnLayer(stencil):
+            if pad.IsOnLayer(stencil):
                 offset = pad.GetSolderPasteMargin(stencil)
                 if offset.x != offset.y:
                     # Keep a conservative candidate for an external overlap.
@@ -209,6 +205,27 @@ def _face(board, side, threshold, findings, unresolved):
         if not zone.GetIsRuleArea() and any(zone.IsOnLayer(layer) for layer in layers):
             unresolved.append(
                 dict(side=side, item=_identity(zone, None), reason="technical_layer_zone")
+            )
+
+    # Owned stencil graphics can overlap another part's paste even with
+    # every part populated. Include drawn regions as well as pad apertures.
+    paste.sort(key=lambda t: _key(t[0]))
+    for i, j in _pairs(paste, paste):
+        a, first = paste[i]
+        b, second = paste[j]
+        if not a["owner_uuid"] or not b["owner_uuid"] or a["owner_uuid"] == b["owner_uuid"]:
+            continue
+        common = first.intersection(second)
+        if common.area > 0:
+            issue(
+                "cross_part_paste_overlap",
+                side + ".Paste",
+                common.representative_point(),
+                [a, b],
+                basis="aperture_intersection",
+                area_mm2=common.area,
+                overlap_bounds_mm=list(common.bounds),
+                severity="blocking",
             )
 
     # DNP is independent of BOM exclusion. A stencil can also be drawn as
@@ -308,6 +325,7 @@ def _face(board, side, threshold, findings, unresolved):
         mask_parts=len(mask),
         pad_openings=len(groups),
         visible_ink_parts=len(ink),
+        paste_parts=len(paste),
         dnp_lands=len(dnp_lands),
         native_dnp_refs=sorted(fp.GetReference() for fp in footprints if _id(fp) in absent),
     )

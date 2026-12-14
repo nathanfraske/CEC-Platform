@@ -120,7 +120,7 @@ TOOLS = [
     Tool(
         "fab_margins",
         "fabrication",
-        "Audit drill margins, mask openings, silkscreen, DNP paste, local returns and covered routes on saved pours.",
+        "Audit drill margins, SMD lands near plated slots and via edges, mask, silk, stencil overlap, DNP paste, returns and pours.",
         "@fabrication.margins",
         params=(
             board,
@@ -128,6 +128,13 @@ TOOLS = [
                 "reserve_mm",
                 "number",
                 "Design reserve above the JLCPCB drill-to-copper process floors, default 0.05 mm.",
+                True,
+                minimum=0,
+            ),
+            Param(
+                "pad_plating_review_mm",
+                "number",
+                "Review proximity of surface pads to via and component plating in mm. Default 0.20. Zero retains contacts.",
                 True,
                 minimum=0,
             ),

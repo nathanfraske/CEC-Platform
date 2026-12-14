@@ -47,7 +47,7 @@ def _read_policy_identity():
     root=Path(__file__).resolve().parent
     return dict(schema=1,modules={name:hashlib.sha256((root/name).read_bytes()).hexdigest()
         for name in ('cec_route_quality.py','cec_route_stubs.py','cec_route_loops.py',
-                     'cec_route_foldbacks.py','cec_assembly_envelope.py',
+                     'cec_route_foldbacks.py','cec_assembly_envelope.py','cec_fill_witness.py',
                      'cec_kelvin_copper_cut.py','cec_power_contours.py','cec_arc_copper.py',
                      'cec_route_fillets.py','cec_route_shortcuts.py','cec_hf_channel.py',
                      'cec_native_track_ports.py')})
@@ -900,6 +900,32 @@ def _offset_cap_contact_inventory(board,rows,aliases,*,critical,scope,
     return findings
 
 
+def _contact_dimensions(segments):
+    """Measure two straight strokes without inferring current or authorizing removal."""
+    from shapely.geometry import LineString
+
+    def axis(segment):
+        return segment["start_nm"], segment["end_nm"]
+
+    # Project onto the longer axis. Break length ties by object ID so the
+    # witness is stable under endpoint and traversal order reversal.
+    first, second = sorted(segments, key=lambda s: (-math.dist(*axis(s)), s["uuid"]))
+    (x, y), (u, v) = axis(first)
+    dx, dy = u - x, v - y
+    length = math.hypot(dx, dy)
+    offsets = [(a - x, b - y) for a, b in axis(second)]
+    collinear = all(a * dy == b * dx for a, b in offsets)
+    lo, hi = sorted((a * dx + b * dy) / length for a, b in offsets)
+    run = max(0., min(length, hi) - max(0., lo)) / 1e6
+    a, b = LineString(axis(first)), LineString(axis(second))
+    cap = min(math.dist(p, q) for p in axis(first) for q in axis(second)) / 1e6
+    radii = (first["width_mm"] + second["width_mm"]) / 2
+    return dict(projection_axis_uuid=first["uuid"], projected_run_mm=round(run, 9),
+                collinear_retrace_mm=round(run, 9) if collinear else 0.,
+                centerlines_meet=a.intersects(b), axis_gap_mm=round(a.distance(b) / 1e6, 9),
+                cap_center_gap_mm=round(cap, 9), cap_overlap_mm=round(max(0., radii - cap), 9))
+
+
 def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
                   track_uuid_scope=None, heading_tolerance_nm=1000,
                   allow_curved_nets=()):
@@ -1114,6 +1140,9 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
     allowed = curved_allowed - {c["net"] for c in net_contacts}
     remaining, fillets = classify(board, offset, allowed)
     issues.extend(remaining)
+    for issue in issues:
+        if issue["type"] in ("covered_backtrack", "offset_covered_contact", "offset_acute_contact"):
+            issue["contact_geometry"] = _contact_dimensions(issue["segments"])
     from cec_route_stubs import audit_overshoots
     issues.extend(audit_overshoots(board, rows, notch_pads, critical=critical, scope=scope))
     issues.sort(key=lambda row: (row["net"], row["layer"], row["at_mm"],

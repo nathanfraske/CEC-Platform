@@ -8,7 +8,7 @@ Use the selected private revision and save its zone fills. Run native `board_drc
 
 ```sh
 node scripts/cec-mcp-host.mjs board describe fab_margins
-node scripts/cec-mcp-host.mjs board run fab_margins --json '{"board":"module/board.kicad_pcb","reserve_mm":0.05,"return_profile":"profiles/returns.json"}'
+node scripts/cec-mcp-host.mjs board run fab_margins --json '{"board":"module/board.kicad_pcb","reserve_mm":0.05,"pad_plating_review_mm":0.20,"return_profile":"profiles/returns.json"}'
 ```
 
 Read `complete` and `incomplete_checks` before using a result. A bad saved ring makes the entire affected net and foil unverified. Inspect `unverified_fields` on that layer of the pour-copper report for the zone UUID, outline and diagnostic location. No track on that field receives redundancy credit. The drill and other unaffected reports remain available. Completed checks can still contain violations.
@@ -19,11 +19,31 @@ The return check uses filled copper at the actual incoming and outgoing signal f
 
 Set `"pour_layers":["F.Cu","B.Cu"]` to inspect fully covered route strokes and filled components on those foils. Coverage requires the complete track width and both ends inside one connected same-net filled component, accounting for voids and thermal relief. The component report includes real track, pad and via-land overlaps. Use these observations to plan edits. Refill and compare the copper and connectivity after retiring a stroke, since its removal can affect via flashing or the subsequent fill.
 
+## Check lands against plated holes
+
+`fab_margins` writes `pad_plating.json`. Native `bulk_receive` writes the same evidence to `pad-plating.json`. Set `pad_plating_review_mm` in the request or at the top of `pcb-review-profile.json`. The default 0.20 mm is a proximity screen. Set it to zero to retain only contacts and uncertain separations. The setting leaves supplier limits and native DRC unchanged.
+
+On each outer face, the screen compares flashed SMD and connector lands with through vias and component plated holes, including same-net pairs and rotated slots. Candidates come from the physical footprints of the bore, outer copper and native pad apertures within the review margin. For each candidate the tool includes local mask and paste drawings and separate stencil pads that intersect the feature. It retains their UUIDs and measures each opening separately. An unrelated extension of a large shared graphic cannot make remote components physical neighbors.
+
+| Evidence | Interpretation |
+| --- | --- |
+| `bore.gap_mm`, `outer_land.gap_mm` | Signed separation from SMD copper to the drill capsule and to the nominal, unpunched outer land. Unflashed copper has no outer-land value. Positive means separated, zero means tangent on analytic shapes, negative means overlap. |
+| `bore.center_inset_mm`, `bore.containment_mm` | Center inset and least remaining enclosure of the bore on the SMD land. Positive is inside. A partly intercepted bore can have its center on either side of the land edge. |
+| `mask_web`, `mask_to_bore`, `paste_to_bore`, `paste_to_outer`, `paste_to_mask` | Closest nominal aperture gaps in mm. A null field means there was no measured pair. Check `unresolved` and the actual plotted films. |
+| `filled_and_capped`, `review_required` | Native finish settings record design intent. An edge crossing stays in review even with both settings. A same-net bore with positive enclosure and both finishes remains in the report without a repair action. An internally tangent bore has zero enclosure and needs review. |
+| `zone_support` | `saved_fill_across_witness` requires one saved same-net contour to cover a disk spanning the nearest outer-land gap with an extra 1 µm guard. Holes and fracture bridges can prevent this proof. Check the remaining joint separately for narrow copper, actual endpoints, current and heat. |
+
+For example, a 0.50 mm bore centered 0.05 mm outside a straight pad edge has a signed gap of −0.20 mm. Treat `via_bore_crosses_land` separately from a via land that extends onto the pad while its entire bore stays outside. A plated slot can also have a 0.10 mm copper gap, a 0.30 mm mask web and a 0.60 mm bore gap at the same site.
+
+Circles, ovals, rectangles, roundrects and drilled slots use analytic cores and radii. For convex shapes negative gap is the minimum translation needed to separate the nominal outlines. Custom shapes and expanded rectangular apertures use native polygons with a 0.00025 mm chord setting. A polygon intersection may provide only a penetration lower bound. Inspect `basis`, `error_mm` and `uncertain` rows near tangencies. Unsupported drill construction, stale fill needed for a witness, invalid geometry or an exhausted pair budget keep that inspection incomplete. No value models drill wander, plating buildup, solder wicking or registration tolerance.
+
 ## Inspect the mask, legend and stencil
 
 `fab_margins` always writes `assembly_layers.json`. Native receive includes the same checks in `assembly-layers.json` and the repair queue. The two board faces are independent. Follow each finding to the footprint and object UUIDs at the reported coordinates. Confirm shared solder openings even when both pads use the same net. A positive overlap can run through other mask graphics or an exposed via. Point or edge contacts between separate openings are listed separately. Small gaps between pads on one component also matter.
 
 Set `mask_web_review_mm` in the tool request or at the top of `pcb-review-profile.json`. The default 0.20 mm is a review threshold. Specify zero to omit positive web widths while retaining touching and merged openings. Compare with your supplier's registration limits and inspect the final film. The screen uses nominal native geometry, including local expansion, with a 0.00025 mm polygon chord tolerance. Plotting can merge openings or clip the legend.
+
+Check `cross_part_paste_overlap` even with all components populated. Each row locates positive overlap on one stencil face between different footprint owners, with area, overlap bounds and source objects. Include filled footprint graphics such as `fp_rect` in the final film check. A count of D03 pad flashes alone misses drawn G36 regions. Separate windows belonging to a single package do not trigger that cross-part rule.
 
 Check visible ink from different components for overlaps and inspect board or neighboring ink over an opening. For each native DNP footprint, inspect both owned paste apertures and external paste overlapping its lands. Excluding a part from the BOM alone does not identify a DNP site. Technical layer zones, failed geometry, excessive pair counts or unequal paste margin axes need manual film verification. The review does not choose population variants, change a footprint or certify the generated CAM files.
 

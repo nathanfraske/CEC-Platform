@@ -40,6 +40,7 @@ This illustrative `pcb-review-profile.json` uses one operating mode and an examp
   "format": "cec.pcb-review.v1",
   "critical_nets": ["CLK"],
   "mask_web_review_mm": 0.20,
+  "pad_plating_review_mm": 0.20,
   "route_limits": {
     "CLK": {"min_width_mm": 0.14, "max_width_mm": 0.16, "max_vias": 2,
             "max_total_length_mm": 40, "allowed_layers": ["F.Cu", "B.Cu"]}
@@ -98,14 +99,21 @@ The optional neck screen erodes each filled component by half the requested widt
 | `repair-queue.json` and `.csv` | Priorities, sites, rules, UUIDs, locations and suggested actions. JSON retains evidence and comparison identities. |
 | `bends.json`, `whole-board/bends.json`, `route-craft.json` | Changed routes, inherited junctions, acute departures, loops, wide contours, stubs and heading inventory. Keep intentional stitches and parallel feeds under review. |
 | `drill-margin.json` | Supplier and engineering reference floors, reserves and via finish flags. Check the actual supplier and process separately. |
-| `assembly-layers.json` | Native mask openings and webs, cross-part silkscreen and DNP paste. The [fabrication review](fabrication-margins.md) describes the `mask_web_review_mm` profile field and final film checks. |
+| `pad-plating.json` | Compare drilled holes, outer copper and same-face apertures. Review land edge interception even on filled and capped vias. Set `pad_plating_review_mm` to change the 0.20 mm review distance. |
+| `assembly-layers.json` | Native mask openings and webs, cross-part silkscreen, overlapping stencil graphics and DNP paste. The [fabrication review](fabrication-margins.md) describes the `mask_web_review_mm` profile field and final film checks. |
 | `pour-fill.json`, `return-paths.json` | Filled-component IDs, terminal checks, neck witnesses, projected voids and local references. |
 | `thermal-modes.json` | One row per simultaneous operating mode with terminal proof, dropped loads, rise, loss, equivalent drop and the heat ledger. |
 | `trial.json`, `baseline/`, `trial/` | Added, persisting and disappeared findings, both native reports, rejection reasons and any private checkpoint. |
 
+Each pad and plating queue row keeps the footprint, pad, drill and aperture UUIDs. The repair plan groups similar via findings on one footprint face while preserving every target ID. An enclosed same-net filled and capped via with positive margin stays in the report. An uncovered small gap, a bore at the land edge and an unconfirmed via finish remain separate review conditions. Compare final drill, mask and stencil films before changing a footprint.
+
 ## Distinguishing local fillets from tuning shortcuts
 
+For a covered backtrack or offset cap contact, `contact_geometry` measures exact collinear retrace separately from length projected onto the longer stroke. `centerlines_meet` distinguishes an actual intersection from offset strokes contacting only through their width. `cap_overlap_mm` is the sum of the two end radii less their nearest end-center spacing, clipped at zero. It cannot establish a minimum current-carrying width. Review all branch arms, via access, newly enclosed pockets and local saved fill before rerouting.
+
 Inspect `fillet_contacts` in `route-craft.json` for the original offset angle, ordered UUIDs and overlap evidence. On explicitly curve-enabled nets the observer can reclassify an apparent acute cap contact across one arc of at most two widths. It requires an equal-width open chain of at most eight local items, exact endpoints, at most 1° per join and 90° accumulated turn. Every nonadjacent upper stroke intersection must fit inside the intervening lower copper. Competing same-net lands, vias, zone extents, branches, unresolved geometry and suspected shortcuts preserve the original finding. Heading, branch, overshoot and loop checks remain independent.
+
+Whole-board `planar_loop` rows include `saved_fill`. Pockets in the union of traces and lands at least 0.001 mm² are checked against saved same-net fill on that foil. A disk enclosing every pocket vertex with the chord and grid guard can prove coverage by a single outline or separation from all fill. A partly intersected disk may produce a smaller `uncovered_interior` witness. Missing or stale fill is unresolved. Review every loop, including covered parallel feeds. This check does not add zone edges to the barrel graph. A scoped in-flight route check skips that graph and the pocket search.
 
 The separate `copper_shortcut` check looks along open planar runs for non-neighboring traces or arcs with over 0.10 mm of nominal detour and positive lower stroke overlap. It stops at endpoint forks and uses verified copper at unique tips up to 1 µm apart. Ambiguous bounds yield `copper_shortcut_unverified`. Review both UUIDs at the reported foil and location. The area is for the strokes before drilling. The centerline span less nearest separation estimates the detour for inspection. Overlapping witnesses can involve the same detour. Never add them or deduct their lengths from timing.
 

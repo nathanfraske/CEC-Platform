@@ -101,6 +101,16 @@ def group_actions(rows):
         elif rule in ("drill_to_copper_below_floor", "drill_web_below_floor"):
             hole = item["source"]
             key = (rule, hole["uuid"], tuple(hole["at_mm"]), item["basis"])
+        elif "drill" in item and "bore" in item and item["drill"]["drill_kind"] == "via":
+            key = (
+                rule,
+                row["priority"],
+                row["layer"],
+                item["land"]["owner_uuid"],
+                item["same_net"],
+                item["filled_and_capped"],
+                item["zone_support"],
+            )
         elif rule == "reference_anchor_open":
             key = (rule, item["return_group"], item["reference"][1])
         elif rule == "projected_reference_gap":
@@ -123,6 +133,35 @@ def group_actions(rows):
                 f"{worst['basis']} check. Gap {worst['gap_mm']:.4f} mm "
                 f"against a {worst['floor_mm']:.4f} mm floor on the tightest pair."
             )
+        elif len(batch) > 1 and "drill" in info and "bore" in info:
+            detail = f"{len(batch)} via and land pairs. First pair {info['id']}."
+        elif first["rule"] == "planar_loop" and "saved_fill" in info:
+            fill = info["saved_fill"]
+            support = {
+                "no_same_net_zone": "No same-net zone on this foil.",
+                "empty_saved_fill": "No saved same-net fill.",
+                "clear_of_saved_fill": "The pocket is clear of saved same-net fill.",
+                "covered": "Saved fill covers the pocket. Review the parallel route.",
+                "unknown": "Resolve missing or invalid fill before assessing this pocket.",
+                "coverage_unproved": "Check the local fill boundary.",
+            }[fill["status"]]
+            if "uncovered_interior" in fill:
+                support = "An interior region is clear of saved same-net fill."
+            pads = ", ".join(info["pads"][:4])
+            detail = (
+                f"{pads} {info['enclosed_area_mm2']:.6f} mm² in explicit routing. {support}".strip()
+            )
+        elif "contact_geometry" in info:
+            contact = info["contact_geometry"]
+            if contact["collinear_retrace_mm"]:
+                detail = f"Collinear retrace of {contact['collinear_retrace_mm']:.6f} mm."
+            elif contact["centerlines_meet"]:
+                detail = f"Shared projected run of {contact['projected_run_mm']:.6f} mm."
+            else:
+                detail = (
+                    f"Axis separation {contact['axis_gap_mm']:.6f} mm. "
+                    f"Radial cap overlap {contact['cap_overlap_mm']:.6f} mm."
+                )
         elif first["rule"] == "interlayer_series_foldback":
             terminals = [
                 ", ".join(sorted({entry["pad"] for entry in side}))

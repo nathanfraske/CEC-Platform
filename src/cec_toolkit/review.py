@@ -39,6 +39,7 @@ def profile_for(workspace, args, board):
         "bend_threshold_deg",
         "drill_reserve_mm",
         "mask_web_review_mm",
+        "pad_plating_review_mm",
         "thermal_modes",
     }
     if not isinstance(data, dict) or data.get("format") != "cec.pcb-review.v1" or set(data) - keys:
@@ -159,6 +160,9 @@ ACTIONS = {
     "bus_reference_hold": "Locate the interrupted reference or nearby void edge and check the closed return.",
     "bus_launch_review": "Check flashed transfer vias, antipads and unused barrel on the actual reference layers.",
     "bus_mixed_foils": "Review foil changes outside breakout and compare the complete byte across stack corners.",
+    "covered_backtrack": "Trace each arm and any pour contact before changing the doubled run. Preserve width and all terminals.",
+    "offset_covered_contact": "Inspect the offset strokes for a branch or parallel feed before adjusting the overlap.",
+    "offset_acute_contact": "Verify cap contact and adjacent fill. Preserve the connection when centering the joint.",
     "trace_overshoot_stub": "Inspect downstream metal and locks before trying a trim.",
     "reverse_diagonal_jog": "Trial a shorter route and check current, timing and branch access.",
     "return_loop_unmeasured": "Verify both launch models, return pads, saved copper and flashed barrel transitions.",
@@ -179,8 +183,13 @@ ACTIONS = {
     "narrow_mask_web": "Compare the plotted web to mask registration and minimum web capability for the specified process.",
     "mask_openings_touch": "Verify whether these touching apertures merge in the mask film and whether a shared opening is intended.",
     "silk_over_other_mask": "Check the clipped legend against this exposed land and preserve orientation markings.",
+    "cross_part_paste_overlap": "Inspect both components on the stencil, including filled regions and pad flashes. Confirm separate deposits.",
     "cross_part_silk_overlap": "Inspect both component markings on the final legend film for readability.",
     "dnp_paste": "Verify the assembly variant and inspect the final stencil for paste at this unpopulated site.",
+    "via_bore_crosses_land": "Review the drilled edge against the solder land, mask and stencil. Verify capture and requested via finish.",
+    "via_in_pad": "Confirm net ownership, bore enclosure, fill and cap on the final manufacturing package.",
+    "pad_plating": "Inspect nominal copper, bore and actual aperture gaps. Check any shared plane before changing the land.",
+    "pad_plating_incomplete": "Resolve the unmeasured pad, drill or aperture before relying on this screen.",
     "assembly_layers_incomplete": "Resolve the unmeasured geometry and compare mask, stencil and legend plots.",
     "thermal": "Review the named load, endpoint proof, heat ledger and grid comparison.",
     "contour": "Check the wide-track outline, landing and solder clearance.",
@@ -294,7 +303,10 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
                 ),
                 evidence=item,
                 action=ACTIONS.get(
-                    rule, ACTIONS.get(group, "Inspect the saved copper and adjacent routes.")
+                    rule,
+                    ACTIONS["pad_plating"]
+                    if "drill" in item and "bore" in item
+                    else ACTIONS.get(group, "Inspect the saved copper and adjacent routes."),
                 ),
             )
         )
@@ -340,7 +352,7 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
         reserve("heading", item, item["type"])
     result["heading_inventory"] = dict(Counter(q["type"] for q in craft.get("non_octilinear", [])))
     from cec_drill_margin import audit as drill_audit
-    from . import assembly_layers
+    from . import assembly_layers, pad_plating
 
     drill = drill_audit(board, reserve_mm=profile.get("drill_reserve_mm", 0.05))
     reports.append(drill)
@@ -389,6 +401,20 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
             ),
             "assembly_layers_incomplete",
         )
+    plating = pad_plating.audit(
+        board, review_mm=profile.get("pad_plating_review_mm", pad_plating.DEFAULT_REVIEW_MM)
+    )
+    reports.append(plating)
+    _save(out / "pad-plating.json", plating)
+    result["pad_plating"] = dict(summary=plating["summary"], report=str(out / "pad-plating.json"))
+    scope["pad_plating"] = "assessed" if plating["complete"] else "incomplete"
+    # Keep expected contacts in the board report only. The trial comparator
+    # counts every reserve as a finding, even when a bore is now enclosed.
+    for item in plating["observations"]:
+        if item["review_required"]:
+            add("fabrication", item)
+    for failure in plating["unresolved"]:
+        add("fabrication", dict(failure, severity="blocking"), "pad_plating_incomplete")
     for group in ("planar", "cross_layer"):
         for item in loops.get(group, []):
             add("craft", item, group + "_loop")

@@ -9,11 +9,13 @@ sense, intentional shielding, pours, and timing determine whether to change it.
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+import math
 
 from shapely import STRtree, get_parts, make_valid, union_all
 from shapely.geometry import Polygon
 
 from cec_assembly_envelope import polygon_from_native
+from cec_fill_witness import disk_witness
 
 
 # A 1 µm native polygonization tolerance and a 1 nm union grid keep the
@@ -81,6 +83,26 @@ def _mark(shape):
     return [round(point.x, 6), round(point.y, 6)]
 
 
+def _pocket_fill(hole, probe, net):
+    # The outer disk covers every vertex of the explicit pocket plus the
+    # native chord and grid guard. A partial disk intersection is inconclusive.
+    x0, y0, x1, y1 = hole.bounds
+    x, y = round((x0+x1)*5e5), round((y0+y1)*5e5)
+    radius = math.ceil(max(math.hypot(u*1e6-x, v*1e6-y) for u, v in hole.coords))
+    check = probe(net, (x, y), radius + SHAPE_ERROR_NM + 2)
+    if check["status"] == "coverage_unproved":
+        # The enclosing disk can reach outside a concave pocket. Preserve a
+        # smaller uncovered witness only if it fits fully inside the pocket.
+        pocket = Polygon(hole)
+        center = pocket.representative_point()
+        inner = math.floor(center.distance(hole)*1e6) - SHAPE_ERROR_NM - 2
+        if inner > 0:
+            test = probe(net, (round(center.x*1e6), round(center.y*1e6)), inner)
+            if test["status"] == "clear_of_saved_fill":
+                check["uncovered_interior"] = test
+    return check
+
+
 def _planar_loop(net, layer_name, hole, records, tree):
     pocket = Polygon(hole)
     # Rounding in the boolean overlay can move a boundary by a grid unit.
@@ -98,6 +120,7 @@ def _planar_loop(net, layer_name, hole, records, tree):
                 tracks=[dict(uuid=item.uuid, width_mm=item.width_mm, locked=item.locked)
                         for item in sorted(traces, key=lambda item: item.uuid)],
                 pads=sorted({item.label for item in boundary if item.label}),
+                native_uuids=sorted({item.uuid for item in boundary}),
                 barrel_uuids=sorted(item.uuid for item in boundary if item.kind == "barrel"),
                 retirement_or_shortcut_authorized=False)
 
@@ -169,6 +192,7 @@ def audit_board(board):
     for layer in board.GetEnabledLayers().CuStack():
         name = board.GetLayerName(layer)
         layers.append(name)
+        probe = disk_witness(board, layer)
         groups = _slice(k, layer, routes, vias, pads)
         for net, records in sorted(groups.items()):
             shapes = [record.shape for record in records]
@@ -182,6 +206,7 @@ def audit_board(board):
                             continue
                         loop = _planar_loop(net, name, hole, records, tree)
                         if loop is not None:
+                            loop["saved_fill"] = _pocket_fill(hole, probe, net)
                             planar_loops.append(loop)
                 local = [records[index] for index in tree.query(component, predicate="intersects")]
                 barrels = [row for row in local if row.kind == "barrel"
@@ -196,7 +221,9 @@ def audit_board(board):
                     landings[item.uuid].add(key)
     planar_loops.sort(key=lambda row: (row["net"], row["layer"], row["at_mm"]))
     cross_layer_loops = list(_barrel_cycles(landings, foils))
-    return dict(complete=True, layers=layers, traced_nets=len(occupied),
+    by_fill = Counter(row["saved_fill"]["status"] for row in planar_loops)
+    return dict(complete=not by_fill["unknown"], layers=layers, traced_nets=len(occupied),
+                planar_by_saved_fill=dict(by_fill),
                 track_count=len(routes), small_pocket_count=small_pockets,
                 min_pocket_area_mm2=MIN_POCKET_MM2, pour_connectivity_included=False,
                 planar_count=len(planar_loops), cross_layer_count=len(cross_layer_loops),

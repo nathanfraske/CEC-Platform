@@ -166,6 +166,31 @@ def test_dnp_paste_uses_native_population_and_checks_external_stencil(board, tmp
     assert not layers.audit(save(board, tmp_path))["findings"]
 
 
+@pytest.mark.parametrize("back", [True, False])
+def test_fitted_rectangle_over_foreign_stencil_apertures_without_dnp(board, tmp_path, back):
+    connector, resistor = part(board, "J3"), part(board, "R722")
+    land(board, resistor, 10, back=back, paste=True)
+    land(board, resistor, 12, "2", back=back, paste=True)
+    land(board, connector, 11, back=back, paste=True)
+    art = k.PCB_SHAPE(connector)
+    art.SetShape(k.SHAPE_T_RECTANGLE)
+    art.SetStart(k.VECTOR2I_MM(9.75, 9))
+    art.SetEnd(k.VECTOR2I_MM(12.5, 11))
+    art.SetWidth(0)
+    art.SetFillMode(k.FILL_T_FILLED_SHAPE)
+    connector.Add(art)
+    art.SetLayer(k.F_Paste if back else k.B_Paste)
+    opposite = layers.audit(save(board, tmp_path))
+    assert not [r for r in opposite["findings"] if r["type"] == "cross_part_paste_overlap"]
+    art.SetLayer(k.B_Paste if back else k.F_Paste)
+    report = layers.audit(save(board, tmp_path))
+    assert report["complete"]
+    rows = [r for r in report["findings"] if r["type"] == "cross_part_paste_overlap"]
+    assert sorted(r["area_mm2"] for r in rows) == pytest.approx([0.75, 1])
+    assert all(r["layer"] == ("B.Paste" if back else "F.Paste") for r in rows)
+    assert all(art.m_Uuid.AsString() in r["native_uuids"] for r in rows)
+
+
 def test_unmeasured_stencil_keeps_dnp_declaration(board, tmp_path, monkeypatch):
     fp = part(board, "C61", True)
     line(fp, k.F_Paste)
