@@ -98,7 +98,15 @@ def face_widths(metal, mask, grid, check):
     sh.prepare(boundary)
     sh.prepare(metal)
     partial = {}
-    split = retries = 0
+    split = retries = verified_ties = 0
+    samples = []
+
+    def record_tie(label, proof):
+        nonlocal verified_ties
+        verified_ties += 1
+        if len(samples) < 8:
+            samples.append(dict(cell=list(map(int, label)), **proof))
+
     occupied = np.flatnonzero(mask)
     for i in range(0, len(occupied), 4096):
         check()
@@ -118,6 +126,7 @@ def face_widths(metal, mask, grid, check):
                 cells[loc],
                 (xx, yy),
                 center_test=(grid.xc[xx], grid.yc[yy], bool(inside[loc])),
+                on_boundary_tie=record_tie,
             )
             retries += retried
             if p.geom_type != "Polygon":
@@ -164,6 +173,8 @@ def face_widths(metal, mask, grid, check):
     return fractions, dict(
         checked_partial_cells=len(partial),
         exact_clip_retries=retries,
+        verified_boundary_ties=verified_ties,
+        boundary_tie_samples=samples,
         split_cells=split,
         blocked_links=blocked,
         narrowed_links=narrowed,
