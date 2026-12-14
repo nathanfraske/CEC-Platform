@@ -38,6 +38,7 @@ The host launcher finds the checkout's `.venv`. From Windows set `CEC_WSL_DISTRO
 | --- | --- | --- |
 | Review projects | `board_review` with [a list of boards](examples/pcb-intent/cec-boards.json) | Combined repair plan, project index and independent sessions. See [batch review](pcb-intent.md#review-a-set-of-projects). |
 | Plan | `board_intent` with `board` | Inventory, critical paths, operating circuits, budgets, unassigned nets and profile identity |
+| Inspect | `board_return_loops` with `board` and `profile` | [Saved ground paths and closed-loop estimates](pcb-return-loops.md) with transfer and convergence checks |
 | Start | `bulk_begin` with `board` and `intent` | Session, original SHA-256, baseline revision, and any external dependencies |
 | Edit | `bulk_open`, then use KiCad, a bus router or your native board generator | Writable copy, including local project, rules, libraries and schematic hierarchy |
 | Save | `bulk_checkpoint` with `board`, `session`, `expected_revision` and `intent` | Atomic new head. Interim opens and incomplete zones are valid |

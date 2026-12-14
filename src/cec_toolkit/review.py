@@ -150,6 +150,8 @@ def _route_limits(board, profile):
 ACTIONS = {
     "trace_overshoot_stub": "Inspect downstream metal and locks before trying a trim.",
     "reverse_diagonal_jog": "Trial a shorter route and check current, timing and branch access.",
+    "return_loop_unmeasured": "Verify both launch models, return pads, saved copper and flashed barrel transitions.",
+    "max_loop_nH": "Check return detours, layer changes and both launch assumptions before rerouting.",
     "copper_shortcut": "Inspect the overlapping traces on this foil. Separate unintended paths and repeat timing.",
     "copper_shortcut_unverified": "Resolve the uncertain contact before using the centerline delay.",
     "planar_loop": "Trace both paths. Check delay ambiguity and record any intended parallel feed.",

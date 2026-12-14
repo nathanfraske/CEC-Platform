@@ -70,7 +70,7 @@ def _links(data, selectors, native):
     return links
 
 
-def _chain(steps, paths, links, name):
+def _chain(steps, paths, links, name, *, roles=("differential",)):
     require(isinstance(steps, list) and steps, f"Empty ordered path {name}")
     previous = None
     legs, devices = [], []
@@ -91,8 +91,8 @@ def _chain(steps, paths, links, name):
             devices.append(key)
         else:
             require(
-                isinstance(step, str) and step in paths and paths[step]["role"] == "differential",
-                f"Expected a differential connection in {name}",
+                isinstance(step, str) and step in paths and paths[step]["role"] in roles,
+                f"Expected a compatible signal connection in {name}",
             )
             row = paths[step]
             require(
@@ -263,6 +263,13 @@ def ordered_pairs(board, k, info, data, paths, pairs, issues):
             paired.update(legs)
             used.update(devices)
             polarities[side].update(paths[key]["net"] for key in legs)
+    if links and isinstance(data.get("return_loops"), dict):
+        from .design_native import SIGNAL
+
+        for name, loop in data["return_loops"].items():
+            if isinstance(loop, dict) and "steps" in loop:
+                _, devices = _chain(loop["steps"], paths, links, name, roles=SIGNAL)
+                used.update(devices)
     require(used == set(links), "Every signal link must be exercised by an ordered path")
     if not definitions:
         return {}, paired

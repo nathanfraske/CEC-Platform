@@ -7,6 +7,8 @@ description: Start or inspect a native KiCad design, work on schematics and conn
 
 Run `board_intent` on the exact PCB. Review the terminal inventory, product policy, exclusions and unassigned nets. Capture its design profile with `bulk_begin` and verify the same scope and hashes on `bulk_receive`. See [design intent](../../../docs/pcb-intent.md).
 
+For critical return paths, [declare the receiver and source ground pads](../../../docs/pcb-return-loops.md). Use `board_return_loops` to inspect saved fills. Compare the ordered barrels across meshes and keep missing launch geometry or unstable results unqualified.
+
 Locate the project root, root schematic, board, rules, libraries and current candidate. Keep generated outputs in the returned run directory. Run `node scripts/cec-mcp-host.mjs board doctor` when starting on an unfamiliar machine. Use the [toolkit guide](../../../docs/pcb-agent-toolkit.md) for setup or a CLI fallback.
 
 - For existing schematics use `cec-schematic` for wire, overlap and hierarchy checks or guarded readability edits. For electrical changes edit the native schematic and compare the new `schematic_netlist`, `schematic_erc` results and intent. Use `schematic_bom` for actual fields and quantities.

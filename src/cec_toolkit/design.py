@@ -129,7 +129,7 @@ def _plan(board, data, info, product):
     fields(
         data,
         "format design scope basis product stack components connections pairs signal_links route_limits returns "
-        "circuits budgets source_limits_A series_ohm exclusive modes exclusions",
+        "circuits budgets source_limits_A series_ohm exclusive modes exclusions return_loops",
         "design",
     )
     require(data.get("format") == FORMAT, "Expected a cec.pcb-intent.v1 profile")
@@ -250,6 +250,10 @@ def compile_design(board_path, out, *, include_inventory=False):
             route_limits=data.get("route_limits", {}),
             declaration=data,
         )
+        if "return_loops" in data:
+            from .return_loops import check
+
+            report["return_loops"] = check(board, k, info, paths, data, issues)
         # Include measurements for the standalone preflight. Receiving uses
         # the same limit checker with the combined profile on the saved board.
         report["route_findings"] = list(_route_limits(board, report))
@@ -317,6 +321,7 @@ def summary(report, out):
         design=report.get("design"),
         scope=report.get("scope"),
         connections=len(report["connections"]),
+        return_loops={key: row["status"] for key, row in report.get("return_loops", {}).items()},
         unassigned_nets=len(report["unassigned_nets"]),
         issues=len(report["issues"]) + len(report.get("route_findings", [])),
         modes=[m["id"] for m in report["thermal_modes"]],
