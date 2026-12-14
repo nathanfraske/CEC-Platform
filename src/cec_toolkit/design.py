@@ -129,7 +129,7 @@ def _plan(board, data, info, product):
     fields(
         data,
         "format design scope basis product stack components connections pairs signal_links route_limits returns "
-        "circuits budgets source_limits_A series_ohm exclusive modes exclusions return_loops",
+        "circuits budgets source_limits_A series_ohm exclusive modes exclusions return_loops bus_physics",
         "design",
     )
     require(data.get("format") == FORMAT, "Expected a cec.pcb-intent.v1 profile")
@@ -257,6 +257,9 @@ def compile_design(board_path, out, *, include_inventory=False):
         # Include measurements for the standalone preflight. Receiving uses
         # the same limit checker with the combined profile on the saved board.
         report["route_findings"] = list(_route_limits(board, report))
+    from .bus_survey import integrate
+
+    integrate(board_path, nets, report.get("declaration", {}), report)
     by_net = defaultdict(list)
     for row in report["connections"].values():
         by_net[row["net"]].append(row)
@@ -322,6 +325,8 @@ def summary(report, out):
         scope=report.get("scope"),
         connections=len(report["connections"]),
         return_loops={key: row["status"] for key, row in report.get("return_loops", {}).items()},
+        bus_physics=report.get("bus_physics", {}).get("summary"),
+        survey_findings=len(report.get("coverage_survey", {}).get("findings", [])),
         unassigned_nets=len(report["unassigned_nets"]),
         issues=len(report["issues"]) + len(report.get("route_findings", [])),
         modes=[m["id"] for m in report["thermal_modes"]],

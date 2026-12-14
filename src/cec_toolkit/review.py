@@ -148,6 +148,16 @@ def _route_limits(board, profile):
 
 
 ACTIONS = {
+    "bus_timing_hold": "Bind per-device flights and pair limits. Recheck every data bit and mask against its strobe.",
+    "bus_model_missing": "Supply the missing byte, switching or field study and its input basis.",
+    "bus_model_hold": "Inspect model scope, convergence and receiver crossings before using a timing change.",
+    "bus_access_review": "Compare the complete unbranched centerline with the shorter pad access. Resolve exposed metal before timing credit.",
+    "bus_topology_hold": "Resolve loaded branches, ambiguous copper and endpoint access before timing this leg.",
+    "bus_unmodeled_gap": "Compare the exposed gap outside this byte with film and include the affected pair in SI review.",
+    "bus_etch_closure": "Verify the exposed gap against CAM and supplier tolerances. Open nonlocal folds.",
+    "bus_reference_hold": "Locate the interrupted reference or nearby void edge and check the closed return.",
+    "bus_launch_review": "Check flashed transfer vias, antipads and unused barrel on the actual reference layers.",
+    "bus_mixed_foils": "Review foil changes outside breakout and compare the complete byte across stack corners.",
     "trace_overshoot_stub": "Inspect downstream metal and locks before trying a trim.",
     "reverse_diagonal_jog": "Trial a shorter route and check current, timing and branch access.",
     "return_loop_unmeasured": "Verify both launch models, return pads, saved copper and flashed barrel transitions.",

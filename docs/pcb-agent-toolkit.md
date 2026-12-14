@@ -15,6 +15,8 @@ The command-line launcher takes a service first. Use `node scripts/cec-mcp-host.
 
 Run `board_intent` on the exact board. Follow [design-driven routing and thermal checks](pcb-intent.md) to read the route plan, name source and return contacts, and exercise the [two-load example](examples/pcb-intent/pcb-intent.json). Each native project captures its own constraints. The CEC source and candidate revisions can have different connectors, pin assignments and stacks.
 
+Read the [coverage sweep](pcb-check-coverage.md) to compare the native terminal inventory with the paths, operating cases and external interfaces the profile actually covers. Use [byte timing and electrical sensitivities](bus-physics.md) for strobes, coupled turns, reference and launch checks.
+
 ## Recheck each proposed repair
 
 Follow [repeatable PCB review](pcb-review.md) to attach return, pour, route and operating-mode constraints. Use `bulk_receive` at intake and before handoff. Read `review_state` and `review_scope` alongside the native result. The repair queue supports `bulk_trim_stub` for an explicitly selected exposed tip and `bulk_trial` for a proposed native route. Each compares two private refills. Use `board_thermal` to run the same field checks independently.

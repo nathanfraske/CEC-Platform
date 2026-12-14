@@ -111,7 +111,9 @@ def run_leaf(tool, args, out, workspace):
         cmd = [sys.executable, str(SCRIPTS / tool.program)]
     argv = expand(tool, args, out, workspace)
     with (out / "tool.log").open("wb") as log:
-        result = subprocess.run([*cmd, *argv], stdout=log, stderr=subprocess.STDOUT, cwd=workspace)
+        result = subprocess.run(
+            [*cmd, *argv], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=workspace
+        )
     # A negative fill comparison is a valid engineering observation with a report.
     if result.returncode and not (
         tool.name == "via_fill_compare"
@@ -194,6 +196,9 @@ def invoke(name, args, workspace):
     with (run / "worker.log").open("wb") as log:
         result = subprocess.run(
             [sys.executable, "-m", "cec_toolkit.worker", name, str(workspace), str(run)],
+            # The worker reads request.json. An inherited console handle can be
+            # invalid on Windows when the calling host captures or closes stdin.
+            stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
             env=env,
