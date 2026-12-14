@@ -2,6 +2,8 @@
 
 Use `board_bus_physics` before tuning a memory byte and after any change to its launches, planes or nearby routes. It reads one saved KiCad board and one profile. It writes a digest-bound engineering report with `release_authority=false`. It never edits a board.
 
+For a hash-bound Virtex-7 DDR3 study, use [slew sensitivity from effective IBIS exports](ddr3-slew.md) alongside the ideal-edge sweep. Compare loaded voltages, drive fits and receiver history before using a routing change to address a timing issue.
+
 ## Run a complete example
 
 Use the [toolkit environment](pcb-agent-toolkit.md#set-up-a-checkout) with native KiCad bindings, NumPy, SciPy and Shapely. The [example generator](examples/bus-physics/make_board.py) creates a new directory, a 13-leg synthetic byte with ground fill, and a matching PCB intent. Values in the example are illustrative.
