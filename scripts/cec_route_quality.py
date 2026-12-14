@@ -46,7 +46,8 @@ def _read_policy_identity():
     """Small explicit code closure of this read-only native craft observer."""
     root=Path(__file__).resolve().parent
     return dict(schema=1,modules={name:hashlib.sha256((root/name).read_bytes()).hexdigest()
-        for name in ('cec_route_quality.py','cec_route_stubs.py','cec_route_loops.py','cec_assembly_envelope.py',
+        for name in ('cec_route_quality.py','cec_route_stubs.py','cec_route_loops.py',
+                     'cec_route_foldbacks.py','cec_assembly_envelope.py',
                      'cec_kelvin_copper_cut.py','cec_power_contours.py','cec_arc_copper.py',
                      'cec_route_fillets.py','cec_route_shortcuts.py','cec_hf_channel.py',
                      'cec_native_track_ports.py')})
@@ -1141,10 +1142,12 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
     # A conductive cycle can be deliberate and does not, by itself, establish
     # a release violation. Keep the review separate from blocking issues.
     # Scoped generator checks use only their existing local geometry checks.
-    trace_loops = None
+    trace_loops = series_foldbacks = None
     if scope is None:
         from cec_route_loops import audit_board as audit_trace_loops
+        from cec_route_foldbacks import audit_board as audit_foldbacks
         trace_loops = audit_trace_loops(board)
+        series_foldbacks = audit_foldbacks(board)
     return {
         "policy_identity": policy_identity(),
         "complete": True,
@@ -1163,6 +1166,7 @@ def analyze_board(board, *, critical_nets=(), min_open_angle_deg=89.0,
         "reverse_diagonal_jog_count": sum(row['type'] == 'reverse_diagonal_jog' for row in issues),
         "trace_overshoot_stub_count": sum(row["type"] == "trace_overshoot_stub" for row in issues),
         "trace_loops": trace_loops,
+        "series_foldbacks": series_foldbacks,
         "blocking_count": len(blocking),
         "advisory_count": len(issues) - len(blocking),
         "critical_nets": sorted(critical),

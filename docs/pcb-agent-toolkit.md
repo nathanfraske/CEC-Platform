@@ -64,6 +64,12 @@ The whole-board `route-craft.json` also reports `trace_overshoot_stub` when a tr
 
 The same report includes `trace_loops`. It finds closed pockets in the native trace, arc and land copper and records a cycle basis for paths that close through plated barrels across layers. Planar findings include pocket bounds, area and contributing trace UUIDs. It counts pockets below 0.001 mm² separately to limit polygonization noise. Review intentionally parallel power, Kelvin, and return paths before changing a loop. Run `fab_margins` with `pour_layers` for same-net poured copper, which has its own connectivity check. Scoped router calls focus on local craft and omit the whole-board loop scan.
 
+Whole-board review also reports `series_foldbacks`. It follows straight segments from the center of a flashed via on two foils, stopping at another via, an endpoint branch or an arc. At equal distances from the via the projected centerlines must stay within the sum of the trace radii for at least 2 mm and four times the widest trace width per leg. Lengths end at the last matching vertex on either side. They include both runs and exclude the barrel. This screen can miss offset contacts, curves and shorter detours.
+
+For each candidate KiCad checks the original connection, a virtual via cut and a separate midpoint gap on each leg. The graph includes tracks, arcs, pads, barrels and saved same-net fills. The `interlayer_series_foldback` queue item names physical pad UUIDs that lose contact across both the via cut and their own leg cut. Alternate paths and unanchored legs stay in the report. Missing or stale fills, rejected native items and the 500,000-item graph work bound produce `interlayer_foldback_unverified` for affected candidates. This is a review prompt. It grants no trim permission, predicts no current sharing or length savings, and leaves the existing craft verdict unchanged. Verify fill freshness by normal native receive before making a routing decision.
+
+For a read-only replay outside a project session, run `python scripts/cec_route_foldbacks.py BOARD.kicad_pcb --net '+5V_MAIN'` with KiCad Python. Omit `--net` to inspect every routed net. JSON includes the input SHA-256. Exit code 2 means at least one candidate is unverified.
+
 ```sh
 node scripts/cec-mcp-host.mjs board run bulk_begin --json '{"board":"design/module.kicad_pcb","intent":"Rebuild the memory escape and relocate its termination row"}'
 node scripts/cec-mcp-host.mjs board describe bulk_apply

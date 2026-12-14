@@ -123,6 +123,15 @@ def group_actions(rows):
                 f"{worst['basis']} check. Gap {worst['gap_mm']:.4f} mm "
                 f"against a {worst['floor_mm']:.4f} mm floor on the tightest pair."
             )
+        elif first["rule"] == "interlayer_series_foldback":
+            terminals = [
+                ", ".join(sorted({entry["pad"] for entry in side}))
+                for side in info["terminal_witnesses"]
+            ]
+            detail = (
+                f"{info['combined_length_mm']:.3f} mm combined across both legs. "
+                f"Cut separates {terminals[0]} from {terminals[1]}."
+            )
         elif first["rule"] == "separate_pad_groups":
             contacts = info["contact_groups"]
             pins = ", ".join(p["pin"] for p in contacts[0][:4])

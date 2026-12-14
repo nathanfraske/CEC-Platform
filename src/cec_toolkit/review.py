@@ -166,6 +166,8 @@ ACTIONS = {
     "copper_shortcut_unverified": "Resolve the uncertain contact before using the centerline delay.",
     "planar_loop": "Trace both paths. Check delay ambiguity and record any intended parallel feed.",
     "cross_layer_loop": "Verify intended stitching, current sharing and Kelvin isolation.",
+    "interlayer_series_foldback": "Preserve the terminal path. Review a shorter foil transition against clearance, current and timing. Never auto-delete this via.",
+    "interlayer_foldback_unverified": "Inspect the saved fills and connectivity evidence. Repeat the cut check on this net before disposition.",
     "acute_departure": "Inspect the escape direction, land geometry and neighboring copper.",
     "abrupt_bend": "Check tangency and spacing before trying a shorter alternative.",
     "return": "Follow the signal over saved reference copper and verify the local return transfer.",
@@ -341,6 +343,11 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
     for group in ("planar", "cross_layer"):
         for item in loops.get(group, []):
             add("craft", item, group + "_loop")
+    for item in (craft.get("series_foldbacks") or {}).get("candidates", []):
+        if item["status"] == "series":
+            add("craft", item, "interlayer_series_foldback")
+        elif item["status"] == "unverified":
+            add("craft", item, "interlayer_foldback_unverified")
     for item in craft.get("power_contours", {}).get("findings", []):
         add("contour", item)
     for item in detail["bends"]:

@@ -244,6 +244,7 @@ def bulk_receive(workspace, args, out, *, trial_board=None):
     craft["board_sha256"] = result["checked_board_sha256"]
     report_path.write_text(json.dumps(craft, indent=2) + "\n", encoding="utf-8")
     loops = craft.get("trace_loops") or {}
+    folds = craft.get("series_foldbacks") or {}
     result["route_craft"] = {
         "complete": craft["complete"],
         "craft_ok": craft["craft_ok"],
@@ -253,6 +254,8 @@ def bulk_receive(workspace, args, out, *, trial_board=None):
         "copper_shortcut_count": craft.get("copper_shortcut_count"),
         "planar_trace_loop_count": loops.get("planar_count"),
         "cross_layer_trace_loop_count": loops.get("cross_layer_count"),
+        "series_foldback_count": folds.get("series_count"),
+        "unverified_foldback_count": folds.get("unverified_count"),
         "finding_count": craft.get("issue_count"),
         "report": str(report_path),
     }
