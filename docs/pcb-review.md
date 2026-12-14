@@ -4,6 +4,12 @@ Use the [board toolkit](pcb-agent-toolkit.md) on the initial design and each pro
 
 Try the [three native examples](examples/pcb-review/README.md) to see a solid pour, an open, and a thin track bridge with their profiles and expected dispositions.
 
+## Check the library tables first
+
+Run `board_drc` for a read-only check on saved copper or use `board_intent` and `bulk_receive` for private intake with ERC when a schematic is present. Inspect `library_tables` before attributing a large number of warnings to missing parts. KiCad can exit successfully after skipping an entire footprint or symbol library table. A detected failure sets `state` to `findings` and adds a priority 1 `library_table_skipped` or `library_table_unreadable` item per affected table to the receive queue. Repeated DRC and ERC messages share one item with the original log names, line numbers and messages. `library_tables.native_counts` retains the individual KiCad categories.
+
+Check the named file, type, permissions and syntax. In KiCad 10, a compact `(lib(name ...` entry can trigger an `UNINITIALIZED` table warning. Inspect the spacing between fields and rerun the native checks after correcting the source. No table is rewritten and no part findings are waived. `no_failure_observed` means the scanned logs contained no recognized table failure. It cannot establish library completeness or detect every localized diagnostic.
+
 ## Use the design's declared constraints
 
 Start with [the design intent workflow](pcb-intent.md). The project file `pcb-intent.json` connects functional paths to native terminals, circuit modes, return contacts, service buses, pair budgets and allowed edits. Both `bulk_receive` and `board_thermal` load it automatically. Use the individual profiles below for existing jobs or additional compatible checks. A conflicting definition stops the review.

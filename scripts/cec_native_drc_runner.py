@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 
+import cec_library_diagnostics as diagnostics
 import cec_native_drc_inventory as inventory
 import cec_native_library_context as library_context
 import cec_native_rule_validity as rule_validity
@@ -113,7 +114,8 @@ def run(board,report_path,*,reporting_build=None,timeout_s=10.,board_hint=None,f
                 implicit_rule_compilation_observed=False,release_authority=False)
         loaded=set();engine_observed=False;native_started=time.monotonic()
         with tempfile.TemporaryFile() as stdout,tempfile.TemporaryFile() as stderr:
-            process=subprocess.Popen(command,env=env,stdout=stdout,stderr=stderr)
+            process=subprocess.Popen(command,env=env,stdout=stdout,stderr=stderr,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             while process.poll() is None:
                 if profile:
                     try:
@@ -131,6 +133,8 @@ def run(board,report_path,*,reporting_build=None,timeout_s=10.,board_hint=None,f
             process.wait(timeout=1)
             stdout.seek(0);stderr.seek(0)
             output=stdout.read(65536).decode(errors='replace');error=stderr.read(65536).decode(errors='replace')
+        tables=diagnostics.collect(board,dict(stdout=output.splitlines(),stderr=error.splitlines()))
+        result['library_tables']=tables
         if process.returncode!=0:raise ValueError('native_drc_producer_failed:'+str(process.returncode)+':'+error[:2000])
         if profile and not engine_observed:raise ValueError('private_native_pcb_engine_not_observed')
         report_hash=_hash(report_path,limit=MAX_REPORT_BYTES);native=json.loads(report_path.read_text())
@@ -144,7 +148,11 @@ def run(board,report_path,*,reporting_build=None,timeout_s=10.,board_hint=None,f
         if cli_hash!=_hash(cli) or any((None if not Path(path).is_file() else _hash(path))!=digest for path,digest in source_files.items()):
             raise ValueError('native_report_source_family_or_producer_changed')
         verify_libraries()
-        result.update(ok=True,complete=True,source_files=source_files,command=command,cli_sha256=cli_hash,
+        tables['native_counts']=dict(drc=diagnostics.native_counts(native['violations']))
+        if tables['findings']:
+            result['errors'].extend(row['type']+':'+row['id'] for row in tables['findings'])
+        result.update(ok=not tables['findings'],complete=not tables['findings'],
+            source_files=source_files,command=command,cli_sha256=cli_hash,
             reporting_build=profile,actual_private_modules_observed=sorted(loaded),report=str(report_path),
             report_sha256=report_hash,native_inventory=assessment,native_elapsed_s=round(time.monotonic()-native_started,6),
             source_and_producer_unchanged=True,producer_stdout=output,producer_stderr=error,

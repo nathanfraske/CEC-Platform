@@ -190,6 +190,8 @@ ACTIONS = {
     "pair_geometry": "Check both lanes together, including escapes, vias and the actual timing budget.",
     "separate_pad_groups": "Trace the disconnected pads through the refilled copper. Verify all groups after rerouting.",
     "drc_error": "Inspect the exact native objects and resolve the reported rule violation.",
+    "library_table_skipped": "Check table type and syntax, including spacing between fields. Rerun DRC and ERC before triaging missing parts.",
+    "library_table_unreadable": "Check the table path, permissions and syntax. Rerun DRC and ERC before triaging individual library entries.",
     "native": "Resolve the recorded native finding and repeat refill, DRC and connectivity.",
 }
 
@@ -264,7 +266,8 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
         priority = 1 if urgent or group == "pour" and rule != "empty_or_fragmented_field" else 2
         decision = routing.get(net, {})
         priority = min(priority, decision.get("priority", 2))
-        site = _digest([net, layer, xy or sorted(ids) or rule])[:16]
+        location = item["id"] if item.get("table") and group == "native" else xy or sorted(ids) or rule
+        site = _digest([net, layer, location])[:16]
         rows.append(
             dict(
                 id=_digest(witness)[:24],
@@ -292,10 +295,23 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
         reports.append(design)
         for issue in design["issues"]:
             add("intent", issue)
+    table_issues = result.get("library_tables", {}).get("findings", [])
+    for issue in table_issues:
+        add("native", issue)
     if result["state"] != "native_checks_passed":
         for issue in native_issues(out):
             add("native", issue)
-        add("native", dict(drc=result["drc"], opens=result["unconnected_items"]), "native_findings")
+        if (
+            not table_issues
+            or result["drc"].get("error")
+            or result["unconnected_items"]
+            or result.get("missing_pad_connections")
+            or result.get("schematic_parity")
+            or (result.get("erc_severity") or {}).get("error")
+        ):
+            add(
+                "native", dict(drc=result["drc"], opens=result["unconnected_items"]), "native_findings"
+            )
     loops = craft.get("trace_loops") or {}
     if (
         not craft.get("complete")

@@ -1,6 +1,7 @@
 """Native copper and schematic observations on the actual saved files."""
 
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import subprocess
@@ -89,12 +90,19 @@ def run_native(argv, log):
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     if p.returncode:
-        raise ValueError(
-            f"{argv[0]} failed ({p.returncode}). {log.read_text(errors='replace')[-1200:]}"
-        )
+        text = log.read_text(encoding="utf-8", errors="replace")
+        detail = ""
+        if "lib-table" in text.lower():
+            from cec_library_diagnostics import collect
+
+            failures = collect(argv[-1], {log.name: text.splitlines()})["findings"]
+            detail = "".join(f"{row['type']} {row['id']}. " for row in failures)
+        raise ValueError(f"{argv[0]} failed ({p.returncode}). {detail}{text[-1200:]}")
 
 
 def examine(board, out, *, refill=False, parity=True, erc=False):
+    from cec_library_diagnostics import collect, native_counts
+
     before = sha(board)
     native = out / "drc.json"
     sch = board.with_suffix(".kicad_sch")
@@ -122,6 +130,8 @@ def examine(board, out, *, refill=False, parity=True, erc=False):
     severity = dict(Counter(item["severity"] for item in drc["violations"]))
     parity_count = len(drc["schematic_parity"]) if parity else None
     ecount = None
+    logs = ["drc.log"]
+    counts = {"drc": native_counts(drc["violations"])}
     if erc and sch.is_file():
         run_native(
             [
@@ -138,6 +148,10 @@ def examine(board, out, *, refill=False, parity=True, erc=False):
             out / "erc.log",
         )
         electrical = json.loads((out / "erc.json").read_text())
+        logs.append("erc.log")
+        counts["erc"] = native_counts(
+            v for sheet in electrical["sheets"] for v in sheet["violations"]
+        )
         ecount = dict(
             Counter(
                 v.get("severity", "unknown")
@@ -145,6 +159,16 @@ def examine(board, out, *, refill=False, parity=True, erc=False):
                 for v in sheet["violations"]
             )
         )
+    with ExitStack() as stack:
+        streams = {
+            name: stack.enter_context((out / name).open(encoding="utf-8", errors="replace"))
+            for name in logs
+        }
+        tables = collect(board, streams)
+    tables["native_counts"] = counts
+    outstanding = ["application-specific timing, power, thermal, assembly and fabrication evidence"]
+    if tables["findings"]:
+        outstanding.append("resolve KiCad library table diagnostics and repeat native checks")
     electrical_ok = (
         not severity.get("error", 0)
         and observed["native_unconnected_items"] == 0
@@ -152,7 +176,7 @@ def examine(board, out, *, refill=False, parity=True, erc=False):
     )
     state = (
         "findings"
-        if not electrical_ok or (parity_count or 0) or (ecount or {}).get("error", 0)
+        if not electrical_ok or parity_count or (ecount or {}).get("error", 0) or tables["findings"]
         else "native_checks_passed"
     )
     return dict(
@@ -166,9 +190,8 @@ def examine(board, out, *, refill=False, parity=True, erc=False):
         schematic_parity=parity_count,
         erc_severity=ecount,
         filled_for_this_check=refill,
-        outstanding_checks=[
-            "application-specific timing, power, thermal, assembly and fabrication evidence"
-        ],
+        library_tables=tables,
+        outstanding_checks=outstanding,
         release_authority=False,
     )
 
