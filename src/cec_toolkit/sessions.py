@@ -11,7 +11,7 @@ import uuid
 from .paths import native_path, project_files, sha
 
 
-def git(store, *args, data=None, index=None, binary=False):
+def _git_env(index=None):
     env = os.environ.copy()
     # Never inherit the parent checkout's index, redirects or work tree.
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
@@ -21,8 +21,15 @@ def git(store, *args, data=None, index=None, binary=False):
     for role in ("AUTHOR", "COMMITTER"):
         env[f"GIT_{role}_NAME"] = "CEC private board session"
         env[f"GIT_{role}_EMAIL"] = "session@localhost"
+    return env
+
+
+def git(store, *args, data=None, index=None, binary=False):
     result = subprocess.run(
-        ["git", "--git-dir", str(store), *map(str, args)], input=data, capture_output=True, env=env
+        ["git", "--git-dir", str(store), *map(str, args)],
+        input=data, capture_output=True,
+        env=_git_env(index), stdin=subprocess.DEVNULL if data is None else None,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode:
         raise ValueError(result.stderr.decode(errors="replace").strip())
@@ -221,6 +228,8 @@ def materialize(store, key, directory):
         ["git", "--git-dir", str(store), "cat-file", "--batch"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
+        env=_git_env(),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     ) as reader:
         try:
             for entry in filter(None, entries):

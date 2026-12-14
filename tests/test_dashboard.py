@@ -226,7 +226,8 @@ class TestDashboard(unittest.TestCase):
                   json.dumps(values) + ".map(esc)));\n")
         completed = subprocess.run(
             [shutil.which("node"), "-e", script], capture_output=True,
-            text=True, timeout=10, check=False)
+            text=True, timeout=10, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(
             json.loads(completed.stdout),

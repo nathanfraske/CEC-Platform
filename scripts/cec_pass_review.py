@@ -155,7 +155,7 @@ def export_native_plot(board_path, output, *, layers, panel, timeout=10):
         str(board_path), str(output), layers, panel)
     command[0] = executable
     completed = subprocess.run(command, capture_output=True, text=True,
-                               timeout=timeout)
+                               timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if completed.returncode or not Path(output).is_file():
         raise RuntimeError('native copper export failed: ' + completed.stderr[-500:])
     return str(output)

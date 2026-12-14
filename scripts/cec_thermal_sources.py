@@ -199,7 +199,8 @@ def export_netlist(sch_path, out_path=None):
         fd, out_path = tempfile.mkstemp(suffix=".net", prefix="cec_thermal_src_")
         os.close(fd)
     subprocess.run(["kicad-cli", "sch", "export", "netlist", "-o", out_path, sch_path],
-                   check=True, capture_output=True, text=True)
+                   check=True, capture_output=True, text=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return out_path
 
 

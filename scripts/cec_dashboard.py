@@ -441,7 +441,8 @@ def _worklog(limit=48):
                 pass
     try:
         out = subprocess.run(["git", "log", "-30", "--pretty=%ct%x09%h%x09%s"],
-                             cwd=ROOT, capture_output=True, text=True, timeout=10).stdout
+                             cwd=ROOT, capture_output=True, text=True, timeout=10,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
         for ln in out.splitlines():
             ts, h, s = ln.split("\t", 2)
             ev.append({"ts": float(ts), "tag": "commit", "title": s, "detail": h, "image": None})
@@ -831,7 +832,8 @@ def _analyze_in_container(board, detail_png, current_png, width,
             continue
         try:
             cmd = _copper_plot_command(board, svg, layers, panel)
-            subprocess.run(cmd, capture_output=True, timeout=300)
+            subprocess.run(cmd, capture_output=True, timeout=300,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except Exception:                                           # noqa: BLE001
             pass
 
@@ -922,6 +924,7 @@ def _analyze_in_container(board, detail_png, current_png, width,
             cmd.extend(["--issues", issues_svg])
         gate_cp = subprocess.run(
             cmd, cwd=ROOT, capture_output=True, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             encoding="utf-8", errors="replace", timeout=300)
         gate_result = _parse_last_json(gate_cp.stdout)
         if not gate_result:
@@ -942,7 +945,7 @@ def _analyze_in_container(board, detail_png, current_png, width,
 def _native_analysis_argv(argv):
     """Translate container `/workspace/...` arguments to this checkout."""
     prefix = "/workspace/"
-    return [os.path.join(ROOT, arg[len(prefix):]) if arg.startswith(prefix) else arg
+    return [os.path.join(ROOT, *arg[len(prefix):].split("/")) if arg.startswith(prefix) else arg
             for arg in argv]
 
 
@@ -952,7 +955,7 @@ def _docker_analysis_available():
         return False
     try:
         groups = subprocess.run(["id", "-nG"], capture_output=True, text=True,
-                                timeout=5, check=False)
+                                timeout=5, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return False
     return groups.returncode == 0 and "docker" in groups.stdout.split()
@@ -967,8 +970,11 @@ def _container_run(argv, timeout, env=None):
     """
     if not _docker_analysis_available():
         host_env = os.environ.copy()
+        # Match the UTF-8 decoder below even with a Windows GUI Python parent.
+        host_env["PYTHONIOENCODING"] = "utf-8"
         host_env.update({str(k): str(v) for k, v in (env or {}).items()})
         return subprocess.run(_native_analysis_argv(argv), cwd=ROOT, env=host_env,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                               capture_output=True, text=True,
                               encoding="utf-8", errors="replace",
                               timeout=timeout)
@@ -978,6 +984,7 @@ def _container_run(argv, timeout, env=None):
     compose = (f"docker compose -f {shlex.quote(COMPOSE_FILE)} exec -T routing "
                f"bash -lc {shlex.quote(inner)}")
     return subprocess.run(["sg", "docker", "-c", compose],
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                           capture_output=True, text=True,
                           encoding="utf-8", errors="replace",
                           timeout=timeout)
@@ -1024,7 +1031,8 @@ def _verdict(gates, thermal, *, craft_policy_identity=None):
     if gates.get("drc"):
         failing.append("drc")
     route_sanity = gates.get("route_sanity")
-    if type(route_sanity)is not dict:route_sanity={}
+    if type(route_sanity) is not dict:
+        route_sanity = {}
     # Unknown/legacy or failed analysis is not proof of a geometric defect,
     # but it is never a CLEAN result. Only an explicit positive whole-board
     # verdict can supply current craft evidence.

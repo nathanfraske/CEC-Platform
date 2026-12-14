@@ -461,7 +461,7 @@ def main():
                     str(args.contact_plan), str(out / tag), "--variant", variant,
                     "--step", str(step), "--time-step", str(dt), "--power-w", str(args.power_w),
                     "--plating-mm", str(args.plating_mm), "--solve",
-                ], check=True)
+                ], check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         comparison = study(out, board_id, plan_id, args.plating_mm, args.power_w)
         if (board_id, plan_id) != (sha(args.board), sha(args.contact_plan)):
             raise ValueError("Native inputs changed during comparison")
@@ -496,7 +496,8 @@ def main():
     if args.solve:
         with (out / "elmer.log").open("w") as f:
             subprocess.run(
-                ["ElmerSolver", "case.sif"], cwd=out, stdout=f, stderr=subprocess.STDOUT, check=True
+                ["ElmerSolver", "case.sif"], cwd=out, stdout=f, stderr=subprocess.STDOUT,
+                check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         frames = read_field(out, report["dofs"])
         from cec_elmer_validation import verify

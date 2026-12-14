@@ -84,7 +84,10 @@ def inventory(path, selected=None):
 
 def run_native(argv, log):
     with log.open("wb") as f:
-        p = subprocess.run(argv, stdout=f, stderr=subprocess.STDOUT)
+        p = subprocess.run(
+            argv, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     if p.returncode:
         raise ValueError(
             f"{argv[0]} failed ({p.returncode}). {log.read_text(errors='replace')[-1200:]}"

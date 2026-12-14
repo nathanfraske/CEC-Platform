@@ -83,7 +83,10 @@ def doctor():
 
     kicad = shutil.which("kicad-cli")
     build = (
-        subprocess.run([kicad, "--version"], capture_output=True, text=True).stdout.strip()
+        subprocess.run(
+            [kicad, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout.strip()
         if kicad
         else None
     )
@@ -112,7 +115,8 @@ def run_leaf(tool, args, out, workspace):
     argv = expand(tool, args, out, workspace)
     with (out / "tool.log").open("wb") as log:
         result = subprocess.run(
-            [*cmd, *argv], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=workspace
+            [*cmd, *argv], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            cwd=workspace, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     # A negative fill comparison is a valid engineering observation with a report.
     if result.returncode and not (
@@ -202,6 +206,7 @@ def invoke(name, args, workspace):
             stdout=log,
             stderr=subprocess.STDOUT,
             env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     observed = run / "result.json"
     if not observed.is_file():

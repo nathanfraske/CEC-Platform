@@ -215,7 +215,10 @@ def coupon(workspace, args, out):
         str(args.get("power_W", 0.4)),
         "--solve",
     ]
-    subprocess.run(command, check=True)
+    subprocess.run(
+        command, check=True, stdin=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     if args["variant"] == "compare":
         report = folder / "comparison.json"
         result = json.loads(report.read_text())
