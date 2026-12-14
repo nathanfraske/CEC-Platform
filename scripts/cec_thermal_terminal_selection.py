@@ -14,6 +14,12 @@ def scoped_pad_id(pad):
     return pad.GetParentFootprint().m_Uuid.AsString() + "/" + pad.m_Uuid.AsString()
 
 
+def flashed_layers(item, enabled):
+    """Sheet contacts only. A plated barrel can pass through an unflashed foil."""
+    return [name for layer, name in enabled.items()
+            if item.IsOnLayer(layer) and item.FlashLayer(layer)]
+
+
 def transport_pads(pads):
     """Resolve only banks which actually contain a known nonload function.
 
@@ -67,10 +73,13 @@ def pads(board, net, refs, layer_names_by_id, *, allowed_layers=None,
             ref=str(fp.GetReference())
             if (ref not in wanted or str(pad.GetNetname())!=net
                     or selected is not None and uid not in selected):continue
-            layers=sorted({layer_names_by_id[layer] for layer in pad.GetLayerSet().Seq()
-                           if layer in layer_names_by_id}&allowed)
+            flashed = set(flashed_layers(pad, layer_names_by_id))
+            layers = sorted(flashed & allowed)
             if not layers:continue
-            rows.append(dict(uuid=uid,ref=ref,pad=str(pad.GetNumber()),layers=layers,native=pad))
+            nominal = {layer_names_by_id[layer] for layer in pad.GetLayerSet().Seq()
+                       if layer in layer_names_by_id}
+            rows.append(dict(uuid=uid,ref=ref,pad=str(pad.GetNumber()),layers=layers,native=pad,
+                             unflashed_layers=sorted(nominal-flashed)))
             if len(rows)>max_pads:raise ValueError('thermal_terminal_pad_inventory_bound')
     kept,excluded=transport_pads([row['native']for row in rows])
     kept_ids={scoped_pad_id(p) if scoped else str(p.m_Uuid.AsString()) for p in kept}

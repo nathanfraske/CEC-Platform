@@ -25,7 +25,9 @@ LIMITS = dict(max_attempts=3, min_pitch_mm=0.05, max_grid_cells=600_000,
 
 
 class PreflightRefusal(RuntimeError):
-    pass
+    def __init__(self, reason, *, evidence=None):
+        super().__init__(reason)
+        self.evidence = evidence
 
 
 def _json_digest(value):
@@ -84,9 +86,10 @@ def receive_receipt(board, receipt, *, parameters, deadline=None):
     for net, plan in plans.items():
         row = final['nets'][net]
         expected = {(side, p['uuid'], p['ref'], p['pad'], tuple(p['layers']),
-                     plan['component_by_id'][p['uuid']])
+                     tuple(p['unflashed_layers']), plan['component_by_id'][p['uuid']])
                     for side in ('src', 'sink') for p in plan['sides'][side]}
-        actual = {(p['side'], p['uuid'], p['ref'], p['pad'], tuple(p['layers']), p['native_component'])
+        actual = {(p['side'], p['uuid'], p['ref'], p['pad'], tuple(p['layers']),
+                   tuple(p.get('unflashed_layers', ())), p['native_component'])
                   for p in row['terminals']}
         if (expected != actual or len(actual) != len(row['terminals'])
                 or row.get('raster_terminal_complete') is not True
@@ -285,9 +288,8 @@ def _geometry_pairs(board, th):
         for p in fp.Pads():
             if p.GetNetname():
                 layers = {enabled[l] for l in p.GetLayerSet().Seq() if l in enabled}
-                # Match the existing _pad_cells fallback, including its count.
-                pairs.update((str(p.GetNetname()), std)
-                             for std in (layers or set(enabled.values())))
+                # Reserve the full nominal layer set even for trimmed lands.
+                pairs.update((str(p.GetNetname()), std) for std in (layers or set(enabled.values())))
     # _zone_polys also represents unnamed zones and any saved filled known
     # layer. Count those conservatively; the estimator cannot omit material
     # which the unchanged thermal raster will process.
@@ -367,7 +369,11 @@ def _physical_terminal_witness(board, net, plan, limits, deadline):
     items = [item for item in [*pads, *tracks] if str(item.GetNetname()) == net]
     own_zones = [zone for zone in zones if str(zone.GetNetname()) == net]
     if len(items) + len(own_zones) > copper.MAX_NET_ITEMS:
-        raise PreflightRefusal('physical_terminal_net_item_limit:' + net)
+        from collections import Counter
+        raise PreflightRefusal('physical_terminal_net_item_limit:' + net, evidence=dict(
+            net=net, item_limit=copper.MAX_NET_ITEMS, items=len(items)+len(own_zones),
+            by_kind=dict(Counter(o.GetClass() for o in [*items, *own_zones])),
+            terminal_uuids=sorted({r['uuid'] for side in plan['sides'].values() for r in side})))
     keys = [copper._key(item) for item in [*items, *own_zones]]
     if len(keys) != len(set(keys)):
         raise PreflightRefusal('physical_terminal_ambiguous_conductor_identity:' + net)
@@ -417,7 +423,9 @@ def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=Non
     A shared integer endpoint of two straight tracks contains their minimum
     half-width disk. Require that disk to be free of *all* actual drill shapes.
     This is a positive geometric explanation for retrying a mesh, not a new
-    resistor edge or ampacity/barrel qualification. Other classes stay unknown.
+    resistor edge or ampacity/barrel qualification. A same-net flashed via
+    still disqualifies the disk. Only a separate drilled-bank proof can
+    then authorize a retry.
     """
     import pcbnew
     endpoints, by_track, holes = {}, {}, []
@@ -451,6 +459,7 @@ def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=Non
         return by_track[key]
 
     witnesses, examined = [], 0
+    refused_cap = None
     for (std, x, y), tracks in endpoints.items():
         for i, a in enumerate(tracks):
             for b in tracks[i+1:]:
@@ -471,7 +480,31 @@ def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=Non
                     if index % 512 == 0:
                         _check(deadline)
                     if hole.Collide(disk, 0):
-                        raise PreflightRefusal('lost_contact_intersects_actual_drill:' + net)
+                        from cec_kelvin_copper_cut import identity
+                        pos = item.GetPosition()
+                        if item.Type() == pcbnew.PCB_VIA_T:
+                            size = [item.GetDrillValue()] * 2
+                        else:
+                            drill = item.GetDrillSize()
+                            size = [drill.x, drill.y]
+                        evidence = dict(net=net, layer=std, layer_name=board.GetLayerName(a.GetLayer()),
+                            point_nm=[x, y], cap_radius_nm=radius,
+                            tracks=[dict(uuid=_uid(t), width_nm=t.GetWidth())
+                                    for t in sorted((a, b), key=_uid)],
+                            drill=dict(identity(item), center_nm=[pos.x, pos.y], size_nm=size),
+                            complete_drill_inventory_count=len(holes),
+                            scope='shared_track_cap_recovery_refused_not_a_short_or_open_verdict')
+                        if (plan is None or item.Type() != pcbnew.PCB_VIA_T
+                                or item.GetNetname() != net or not item.IsOnLayer(a.GetLayer())
+                                or not item.FlashLayer(a.GetLayer())):
+                            raise PreflightRefusal('lost_contact_intersects_actual_drill:' + net,
+                                                   evidence=evidence)
+                        # Even a same-net via invalidates the disk proof.
+                        # Keep scanning for other holes before trying a separate
+                        # lower-bound proof of the entire terminal bank.
+                        refused_cap = refused_cap or evidence
+                if refused_cap is not None:
+                    continue
                 witnesses.append(dict(kind='native_shared_straight_track_endpoint_cap',
                     layer=std, point_nm=[x, y], cap_radius_nm=radius,
                     track_uuids=sorted([_uid(a), _uid(b)]),
@@ -479,6 +512,16 @@ def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=Non
                     complete_drill_inventory_count=len(holes),
                     actual_hole_intersections=0, geometry_only=True,
                     conductance_or_ampacity_qualified=False))
+    if refused_cap is not None:
+        try:
+            proof = _physical_terminal_witness(board, net, plan, limits, deadline)
+        except PreflightRefusal as exc:
+            refused_cap['independent_proof_refusal'] = str(exc)
+            if exc.evidence:
+                refused_cap['independent_proof_evidence'] = exc.evidence
+            raise PreflightRefusal('lost_contact_intersects_actual_drill:' + net,
+                                   evidence=refused_cap) from exc
+        return [dict(proof, rejected_cap=refused_cap)]
     if not witnesses:
         if plan is not None:
             return [_physical_terminal_witness(board, net, plan, limits, deadline)]
@@ -558,7 +601,8 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery
                 sides[side] |= own_labels
                 terminal_rows.append(dict(uuid=row['uuid'], ref=row['ref'], pad=row['pad'],
                     side=side, native_component=plan['component_by_id'][row['uuid']],
-                    layers=row['layers'], represented_cells=count,
+                    layers=row['layers'], unflashed_layers=row['unflashed_layers'],
+                    represented_cells=count,
                     raster_components=sorted(own_labels)))
         common = sides['src'] & sides['sink']
         complete = (not missing and bool(common) and
@@ -573,10 +617,23 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery
         if not complete:
             # Preserve exactly which physical terminals lost their counterpart
             # even when no supported proof can authorize another mesh attempt.
+            pads_by_id = {r['uuid']: r['native'] for side in plan['sides'].values() for r in side}
             for terminal in terminal_rows:
                 components = set(terminal['raster_components'])
                 terminal['unmatched_components'] = sorted(components - common)
                 terminal['unrepresented'] = not components
+                if terminal['unmatched_components'] or missing:
+                    terminal['unmatched_layers'] = []
+                    pad = pads_by_id[terminal['uuid']]
+                    cells = sorted(th._pad_cell_set(pad, grid))
+                    for layer in terminal['layers']:
+                        _check(deadline)
+                        values = labels.get(layer)
+                        bad = [c for c in cells if values is None or int(values.flat[c]) not in common]
+                        if bad:
+                            iy, ix = divmod(bad[0], grid.nx)
+                            terminal['unmatched_layers'].append(dict(layer=layer, cells=len(bad),
+                                first_center_mm=[float(grid.xc[ix]), float(grid.yc[iy])]))
             if diagnostics is not None:
                 import cec_kelvin_copper_cut as copper
                 diagnostics['unresolved_mesh'] = dict(net=net, pitch_mm=grid.grid_mm,
@@ -588,7 +645,7 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery
                 witnesses = recovery_cache[net]
             else:
                 witnesses = _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=plan)
-                if (recovery_cache is not None and all(w['kind'] ==
+                if (recovery_cache is not None and all('rejected_cap' not in w and w['kind'] ==
                         'complete_native_lower_copper_terminal_connectivity' for w in witnesses)):
                     # Only immutable geometry proofs are mesh-independent.
                     # verify_epoch() brackets every attempt and the cache is
@@ -713,6 +770,8 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
             raise PreflightRefusal('topology_refinement_attempt_limit')
     except PreflightRefusal as exc:
         report.update(status='unknown', refusal=str(exc))
+        if exc.evidence is not None:
+            report['refusal_evidence'] = exc.evidence
     except Exception as exc:
         report.update(status='unknown', refusal='native_topology_preflight_error',
                       error_type=type(exc).__name__, error=str(exc))

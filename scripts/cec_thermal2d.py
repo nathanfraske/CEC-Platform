@@ -1351,9 +1351,10 @@ def _collect_vertical_connectors(board, grid: Grid, grid_layer_for_phys):
     a PTH pad spans every enabled copper layer it touches.
     """
     import pcbnew
-    enabled_std = _enabled_std_layers(board, grid_layer_for_phys)   # phys->std
-    enabled_phys = set(enabled_std.keys())
-    # physical z-order of enabled std layers (for via spans)
+    from cec_thermal_terminal_selection import flashed_layers
+    enabled_std = _enabled_std_layers(board, grid_layer_for_phys)
+    # Keep only real sheet contacts. The wall between them still spans the
+    # full z distance, including every unflashed intermediate foil.
     by_net = {}
 
     def add(net, x_mm, y_mm, drill_mm, span_std):
@@ -1377,17 +1378,7 @@ def _collect_vertical_connectors(board, grid: Grid, grid_layer_for_phys):
             drill = t.GetDrillValue() / 1e6
         except Exception:
             drill = 0.0
-        vt = t.GetViaType()
-        if vt == pcbnew.VIATYPE_THROUGH:
-            span_phys = list(enabled_phys)
-        else:
-            try:
-                top = t.TopLayer(); bot = t.BottomLayer()
-                span_phys = [l for l in enabled_phys
-                             if min(top, bot) <= l <= max(top, bot)]
-            except Exception:
-                span_phys = list(enabled_phys)
-        span_std = [enabled_std[l] for l in span_phys if l in enabled_std]
+        span_std = flashed_layers(t, enabled_std)
         pos = t.GetPosition()
         add(net, pos.x / 1e6, pos.y / 1e6, drill, span_std)
 
@@ -1401,14 +1392,7 @@ def _collect_vertical_connectors(board, grid: Grid, grid_layer_for_phys):
                 continue
             ds = p.GetDrillSize()
             drill = min(ds.x, ds.y) / 1e6 if (ds.x and ds.y) else max(ds.x, ds.y) / 1e6
-            # PTH pad's template layerset lists ALL cu layers; intersect enabled.
-            try:
-                pad_phys = [l for l in p.GetLayerSet().CuStack() if l in enabled_phys]
-            except Exception:
-                pad_phys = list(enabled_phys)
-            if not pad_phys:
-                pad_phys = list(enabled_phys)
-            span_std = [enabled_std[l] for l in pad_phys if l in enabled_std]
+            span_std = flashed_layers(p, enabled_std)
             pos = p.GetPosition()
             add(net, pos.x / 1e6, pos.y / 1e6, drill, span_std)
 
@@ -1660,7 +1644,7 @@ def _pad_cells(board, grid: Grid, grid_layer_for_phys, area=True, nets=None,
     ``transport_nets`` separately scopes endpoint-role proofs. Inactive copper
     remains in __pads__ without classifying unrelated device signal banks."""
     from shapely.geometry import Polygon
-    from cec_thermal_terminal_selection import transport_pads
+    from cec_thermal_terminal_selection import flashed_layers, transport_pads
     enabled_std = _enabled_std_layers(board, grid_layer_for_phys)
     candidates=[p for fp in board.GetFootprints()for p in fp.Pads()
                 if p.GetNetname()and(nets is None or p.GetNetname()in nets)]
@@ -1675,13 +1659,9 @@ def _pad_cells(board, grid: Grid, grid_layer_for_phys, area=True, nets=None,
             net = p.GetNetname()
             if not net or (nets is not None and net not in nets):
                 continue
-            stds = set()
-            for lid in p.GetLayerSet().Seq():
-                std = enabled_std.get(lid)
-                if std:
-                    stds.add(std)
-            if not stds:                              # THT: connects all enabled roles
-                stds = set(enabled_std.values())
+            stds = flashed_layers(p, enabled_std)
+            if not stds:
+                continue
             # cells the pad copper covers
             if area:
                 cells = sorted(_pad_cell_set(p, grid))
@@ -1793,6 +1773,7 @@ def _ina_highz_pad_cells(board, grid: Grid, grid_layer_for_phys):
         import cec_score
     except Exception:                                    # pragma: no cover
         return {}
+    from cec_thermal_terminal_selection import flashed_layers
     enabled_std = _enabled_std_layers(board, grid_layer_for_phys)
     out = {}
     for fp in board.GetFootprints():
@@ -1805,13 +1786,7 @@ def _ina_highz_pad_cells(board, grid: Grid, grid_layer_for_phys):
             net = p.GetNetname()
             if not net:
                 continue
-            stds = set()
-            for lid in p.GetLayerSet().Seq():
-                std = enabled_std.get(lid)
-                if std:
-                    stds.add(std)
-            if not stds:                                 # THT INA pad: all enabled roles
-                stds = set(enabled_std.values())
+            stds = flashed_layers(p, enabled_std)
             cells = _pad_cell_set(p, grid)
             for std in stds:
                 for c in cells:
@@ -2176,6 +2151,10 @@ def solve_board_thermal(board_path,
     from cec_thermal_domain import outline_mask, contact_map, ledger
     physical = (outline_mask(board, grid) if board_mask_enable
                 else np.ones((grid.ny, grid.nx), dtype=bool))
+    # High-loss boards may still be moving at iteration five. Bind the
+    # checkpoint identity to the same limit and stopping rule as the solver.
+    n_outer = 12 if rho_T else 1
+    outer_delta_K = 0.3
     continuation = None
     if continuation_dir is not None:
         import cec_force_current as force
@@ -2198,8 +2177,8 @@ def solve_board_thermal(board_path,
                 additional_h=scalar_or_array_identity(additional_h_W_m2K), mount=g_mount_W_per_K,
                 chassis_temperature=scalar_or_array_identity(t_chassis), chassis_refs=chassis_refs,
                 chassis_conductance=g_chassis_W_per_K, board_mask_enable=board_mask_enable),
-            finite_iteration_limits=dict(outer=5 if rho_T else 1, inner=60, inner_tol_C=.001,
-                                         outer_delta_C=.3))
+            finite_iteration_limits=dict(outer=n_outer, inner=60, inner_tol_C=.001,
+                                         outer_delta_C=outer_delta_K))
         continuation = checkpoints.Store(continuation_dir, identity)
     numeric_inputs = None
     inputs_store = None
@@ -2301,9 +2280,6 @@ def solve_board_thermal(board_path,
     # We solve all nets, build Q, run the thermal solve, then (rho_T) feed the
     # resulting T back as a per-link resistance scale and repeat to convergence.
     T = np.full((grid.ny, grid.nx), ambient + 1.0)
-    # High-loss boards may still be moving at iteration five. Preserve
-    # the full-field stopping test and operation deadline throughout.
-    n_outer = 12 if rho_T else 1
     prev_maxT = None
     field_delta = None
     _budget_hit = False
@@ -2682,7 +2658,7 @@ def solve_board_thermal(board_path,
         if verbose and rho_T:
             print(f"  rho(T) outer it{outer}: max_T={mt:.2f}")
         field_delta = float(np.max(np.abs(T[physical] - previous_T[physical])))
-        if prev_maxT is not None and field_delta < 0.3:
+        if prev_maxT is not None and field_delta < outer_delta_K:
             prev_maxT = mt
             checkpoint('final', n_outer, len(net_currents))
             break
@@ -2697,7 +2673,7 @@ def solve_board_thermal(board_path,
                     case_G=chassis_G, case_T=t_chassis, mount_cells=mount_cells,
                     mount_G=g_mount_W_per_K, copper_W=total_joule, component_W=component_W)
     outer_converged = not _budget_hit and (not rho_T or (
-        _thermal_iterations_completed >= 2 and field_delta is not None and field_delta < .3))
+        _thermal_iterations_completed >= 2 and field_delta is not None and field_delta < outer_delta_K))
 
     # per std-layer copper masks (zones + traces + pads) for the dashboard overlay
     layer_copper_mask = rasters['layer_copper_mask']

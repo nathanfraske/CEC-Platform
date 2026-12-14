@@ -105,14 +105,19 @@ def face_widths(metal, mask, grid, check):
         at = occupied[i : i + 4096]
         y, x = np.divmod(at, grid.nx)
         cells = sh.box(xe[x], ye[y], xe[x + 1], ye[y + 1])
-        cuts = sh.intersects(boundary, cells) | ~sh.contains_xy(metal, grid.xc[x], grid.yc[y])
+        inside = sh.contains_xy(metal, grid.xc[x], grid.yc[y])
+        cuts = sh.intersects(boundary, cells) | ~inside
         if not cuts.any():
             continue
         # Fast rectangular clipping first. Retry an invalid clip with full overlay.
         for loc in np.flatnonzero(cuts):
             xx, yy = x[loc], y[loc]
             p, retried = clip_rectangle(
-                metal, (xe[xx], ye[yy], xe[xx + 1], ye[yy + 1]), cells[loc], (xx, yy)
+                metal,
+                (xe[xx], ye[yy], xe[xx + 1], ye[yy + 1]),
+                cells[loc],
+                (xx, yy),
+                center_test=(grid.xc[xx], grid.yc[yy], bool(inside[loc])),
             )
             retries += retried
             if p.geom_type != "Polygon":

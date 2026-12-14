@@ -53,17 +53,26 @@ def rings(zone, layer, poly, region=None):
             yield i, shell, [hole for hole in holes if hole is not None]
 
 
-def clip_rectangle(shape, bounds, window, label):
-    """Fast rectangular cut with exact overlay for thrown or returned invalid clips.
+def clip_rectangle(shape, bounds, window, label, *, center_test=None):
+    """Retry failed clips and clips that disagree with a known interior sample.
 
-    Callers validate the full input once before processing its many cells.
+    Callers validate the full input once. For a point strictly inside the
+    window, clipping must preserve membership in the interior of the metal.
+    A valid-looking sliver can replace the entire cell in a fast rectangle cut.
     """
+
+    def consistent(piece):
+        if center_test is None:
+            return True
+        x, y, inside = center_test
+        return bool(sh.contains_xy(piece, x, y)) == inside
+
     try:
         clipped = sh.clip_by_rect(shape, *bounds)
     except sh.errors.GEOSException:
         # A cut through a vertex can fail while GEOS constructs the result ring.
         clipped = None
-    if clipped is not None and clipped.is_valid:
+    if clipped is not None and clipped.is_valid and consistent(clipped):
         return clipped, False
     try:
         exact = sh.intersection(shape, window)
@@ -71,4 +80,6 @@ def clip_rectangle(shape, bounds, window, label):
         raise ValueError(f"exact_clip_failed:{label}:{exc}") from exc
     if not exact.is_valid:
         raise ValueError(f"invalid_exact_clip:{label}:{sh.is_valid_reason(exact)}")
+    if not consistent(exact):
+        raise ValueError(f"exact_clip_center_disagrees:{label}")
     return exact, True

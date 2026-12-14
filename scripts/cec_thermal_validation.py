@@ -43,9 +43,11 @@ def observe(result):
         split_cells=split,
         usable=bool(ok),
         temperature_iterations=meta.get("thermal_iterations_completed"),
+        budget_phase=meta.get("budget_phase"),
         outer_field_delta_K=meta.get("outer_field_delta_K"),
         checks=dict(
             operation_complete=bool(meta.get("operation_complete")),
+            budget_exhausted=bool(meta.get("budget_exhausted")),
             outer_converged=bool(meta.get("outer_converged")),
             energy_balanced=bool(energy.get("balanced")),
             native_terminal_identity=bool(topology.get("native_identity_verified")),
@@ -67,6 +69,32 @@ def observe(result):
         dropped=result.nets_dropped,
     )
     if not ok:
+        # A later refusal must stay visible even if the outer sweep retains
+        # the preceding computed field as its last available observation.
+        if not data["refusal"]:
+            if topology.get("refusal"):
+                data["refusal"] = topology["refusal"]
+            elif meta.get("budget_exhausted"):
+                data["refusal"] = "thermal_solve_budget_exhausted"
+            elif result.nets_dropped or result.nets_absent or set(requested) != set(power):
+                data["refusal"] = "incomplete_electrical_load"
+            elif meta.get("operation_complete") and meta.get("outer_converged") is False:
+                data["refusal"] = "temperature_dependent_resistance_not_converged"
+            else:
+                data["refusal"] = "incomplete_or_unbalanced_field"
+        if topology.get("refusal"):
+            data["topology_refusal"] = {
+                key: topology[key]
+                for key in (
+                    "refusal",
+                    "refusal_evidence",
+                    "unresolved_mesh",
+                    "limits",
+                    "working_memory_reservation",
+                    "invalid_native_fill",
+                )
+                if key in topology
+            }
         return data
     data["bank_potentials"] = {
         n: row["banks"]
