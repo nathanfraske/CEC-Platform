@@ -566,3 +566,47 @@ def test_native_refilled_irregular_zone_preserves_material_without_monotonic_cov
     cut._validate_linear_epochs(work)
     assert item.GetFilledPolysList(pcbnew.F_Cu).Format() == original_format
     assert path.read_bytes() == saved
+
+
+def test_empty_eroded_sliver_keeps_the_whole_native_upper_bound(tmp_path):
+    # Exact integer triangle from a saved SIG2 fill. Its longest edge is
+    # about 23 um, but the opposite vertex is only about 1 nm from it.
+    values = native_board_fixture(tmp_path/"input.kicad_pcb")
+    board = values[0]
+    item = zone(board, [])
+    fill = pcbnew.SHAPE_POLY_SET()
+    i = fill.NewOutline()
+    for x, y in [(41345418,47731154), (41345416,47731153), (41368407,47730552)]:
+        fill.Outline(i).Append(x, y)
+    item.Outline().Append(fill)
+    item.SetFilledPolysList(pcbnew.F_Cu, fill)
+    saved = fill.Format()
+    work = cut._Work(time.monotonic()+10)
+    material = cut._poly(fill,work)
+    lower = cut._filled_shape(item,pcbnew.F_Cu,False,work)
+    upper = cut._filled_shape(item,pcbnew.F_Cu,True,work)
+    assert material.area == 12096.5 and lower.is_empty
+    assert upper.is_valid and upper.covers(material)
+    cut._validate_linear_epochs(work)
+    assert item.GetFilledPolysList(pcbnew.F_Cu).Format() == saved
+    result = audit(values)
+    assert result["ok"] is True and result["exact_linear_identity_verified"], result
+
+    # An empty lower set must never excuse missing material above.
+    with patch.object(cut,"_envelope",return_value=lower):
+        with pytest.raises(cut.Unknown,match="exact_filled_zone_bound_nesting_unproved"):
+            cut._filled_shape(item,pcbnew.F_Cu,True,work)
+
+
+def test_nonempty_lower_fill_must_still_nest(tmp_path):
+    board = native_board_fixture(tmp_path/"input.kicad_pcb")[0]
+    item = zone(board, [(80,75,81,76)])
+    work = cut._Work(time.monotonic()+10)
+    real = cut._envelope
+
+    def misplaced_lower(poly,upper):
+        return real(poly,True) if upper else poly.buffer(1)
+
+    with patch.object(cut,"_envelope",side_effect=misplaced_lower):
+        with pytest.raises(cut.Unknown,match="exact_filled_zone_bound_nesting_unproved"):
+            cut._filled_shape(item,pcbnew.F_Cu,True,work)

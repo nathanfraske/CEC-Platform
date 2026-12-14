@@ -434,8 +434,12 @@ def _filled_shape(item, layer, upper, work):
     # bound is safety-critical. GEOS can report envelope.covers(refined)
     # false even when refined.difference(envelope) is empty; retaining extra
     # upper-bound material would be conservative, not false isolation.
+    # The inward guard can erase a complete sliver. An empty lower set
+    # contributes no definite copper, but GEOS covers(empty) returns False.
+    # Still require containment of every point of the actual saved fill.
+    lower = _envelope(poly,False)
     if (not refined.is_valid or not exact_box.covers(poly) or not refined.covers(poly)
-            or not refined.covers(_envelope(poly,False))):
+            or not lower.is_valid or (not lower.is_empty and not refined.covers(lower))):
         raise Unknown("exact_filled_zone_bound_nesting_unproved")
     return refined
 
