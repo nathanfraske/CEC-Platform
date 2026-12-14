@@ -128,7 +128,7 @@ def _return_policy(data, signal, layers, nets, selectors):
 def _plan(board, data, info, product):
     fields(
         data,
-        "format design scope basis product stack components connections pairs route_limits returns "
+        "format design scope basis product stack components connections pairs signal_links route_limits returns "
         "circuits budgets source_limits_A series_ohm exclusive modes exclusions",
         "design",
     )

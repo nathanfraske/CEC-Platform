@@ -70,7 +70,8 @@ jobs:
                 tests/test_drill_margin.py tests/test_return_paths.py \
                 tests/test_{route_quality,trace_loops,route_reverse_diagonal_jog,junction_repair}.py \
                 tests/test_{manhattan_audit,multiconductor,pour_copper,pour_fill}.py \
-                tests/test_{routing_readability,routing_si_policy,pcb_review_repairs,pcb_review_examples,pcb_intent}.py \
+                tests/test_{routing_readability,routing_si_policy,pcb_review_repairs,pcb_review_examples,pcb_intent,signal_paths}.py \
+                tests/test_kelvin_{copper_cut,branch_repair}.py \
                 tests/test_thermal*.py tests/test_{power_solve_status,spice_runners,spice_sanity,agentic_spice_identity}.py \
                 tests/test_via_{fill_guard,graph,planner,sites,trial_gate}.py
               .venv/bin/python scripts/cec_thermal2d.py --self-test

@@ -34,6 +34,10 @@ def fixture(path, *, angle=0, translated=False, renamed=False, boundary=False,
         if fp is None:
             fp = pcbnew.FOOTPRINT(board); fp.SetReference(ref); fp.SetValue(value)
             fp.SetFPID(pcbnew.LIB_ID("Resistor_SMD" if resistor else "Fixture", "Native"))
+            if ref == monitor:
+                # Pins 8/1 belong to the selected SOIC variant. The family
+                # name alone cannot select the physical measurement inputs.
+                fp.SetFPID(pcbnew.LIB_ID("Package_SO", "SOIC-8_3.9x4.9mm_P1.27mm"))
             board.Add(fp); footprints[ref] = fp
         item = pcbnew.PAD(fp); item.SetNumber(number); item.SetNet(nets[net])
         item.SetAttribute(pcbnew.PAD_ATTRIB_SMD); item.SetShape(pcbnew.PAD_SHAPE_RECT)
@@ -50,8 +54,8 @@ def fixture(path, *, angle=0, translated=False, renamed=False, boundary=False,
         anchor.SetShape(source_shape)
     pad(src,"b",peer,20,24,(3,1),resistor=True)
     pad(supply,"in",feed,20,37,(2,2)); pad(load,"out",peer,20,18,(2,2))
-    pad(monitor,"8",feed,15,27,(.3,1.45),value="INA240A3")
-    pad(monitor,"1",peer,15,25,(.3,1.45),value="INA240A3")
+    pad(monitor,"8",feed,15,27,(.3,1.45),value="INA240A3DR")
+    pad(monitor,"1",peer,15,25,(.3,1.45),value="INA240A3DR")
     pad("OBSTACLE","1",foreign,16,27,(.3,1.45))
     bad = track(feed,(20,29.8),(15,29.8))
     stem = track(feed,(15,29.8),(15,27))

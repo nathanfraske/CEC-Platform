@@ -193,24 +193,26 @@ class Grid:
 
 def _rasterize_polys(polys, grid: Grid):
     """Boolean (ny,nx) mask of cells whose center is inside any polygon (mm)."""
+    from shapely import contains_xy
     from shapely.ops import unary_union
-    from shapely.vectorized import contains
+
     mask = np.zeros((grid.ny, grid.nx), dtype=bool)
     if not polys:
         return mask
-    XX, YY = np.meshgrid(grid.xc, grid.yc)
-    # Independent filled regions are positive copper, not alternating rings.
-    # MultiPolygon(overlapping_polygons) is invalid and GEOS contains can
-    # silently classify nested/overlapping positive copper as an empty hole.
-    # Union first; preserve holes encoded within each individual polygon.
-    mp = unary_union([p for p in polys if not p.is_empty])
-    try:
-        inside = contains(mp, XX, YY)
-    except Exception:
-        inside = np.zeros((grid.ny, grid.nx), dtype=bool)
-        for p in polys:
-            inside |= contains(p, XX, YY)
-    return inside
+    # Independent filled regions are positive copper. Union first so that
+    # shared seams are interior and actual holes remain holes.
+    metal = unary_union([p for p in polys if not p.is_empty])
+    if metal.is_empty:
+        return mask
+    # Use slices of the ORIGINAL center arrays. Reconstructing a shifted
+    # grid from the bounding box can change membership at an exact edge.
+    # In particular, do not test every board cell for every small BGA pad.
+    left, bottom, right, top = metal.bounds
+    i, j = np.searchsorted(grid.xc, left), np.searchsorted(grid.xc, right, side="right")
+    a, b = np.searchsorted(grid.yc, bottom), np.searchsorted(grid.yc, top, side="right")
+    if i < j and a < b:
+        mask[a:b, i:j] = contains_xy(metal, grid.xc[None, i:j], grid.yc[a:b, None])
+    return mask
 
 
 def _rasterize_tracks(segs, grid: Grid):
@@ -2235,6 +2237,7 @@ def solve_board_thermal(board_path,
     from cec_thermal_faces import conductors, face_widths
     sheet_faces = {}
     metals = None
+    arc_envelopes = []
     net_layer_mask = rasters['net_layer_mask']
     net_zone_mask = rasters['net_zone_mask']
     net_width_frac = rasters['net_width_frac']
@@ -2550,7 +2553,8 @@ def solve_board_thermal(board_path,
             try:
                 if net not in sheet_faces:
                     if metals is None:
-                        metals = conductors(board, names, set(net_currents), include_traces, _deadline_check)
+                        metals = conductors(board, names, set(net_currents), include_traces,
+                                            _deadline_check, arc_evidence=arc_envelopes)
                     sheet_faces[net] = {lid: face_widths(metals.get((net, names[lid])), mask,
                                                          grid, _deadline_check)[0]
                                         for lid, mask in masks.items() if mask.any()}
@@ -2751,6 +2755,7 @@ def solve_board_thermal(board_path,
               "budget_phase": _budget_phase,
               "thermal_iterations_completed": _thermal_iterations_completed,
               "raster_topology": topology,
+              "arc_envelopes": arc_envelopes,
               "copper_raster_retention": rasters['retention'],
               "numerical_qualification": False,
               "grid_convergence_verified": False,

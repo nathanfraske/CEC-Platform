@@ -75,9 +75,17 @@ def _route_limits(board, profile):
         | set(profile.get("critical_nets", []))
         | set(profile.get("allow_curved_nets", []))
     )
+    from .signal_graph import via_only_routes
+
+    candidates = {
+        net: groups[net][0]
+        for net in targets
+        if len(groups[net]) == 1 and isinstance(groups[net][0], k.PCB_VIA)
+    }
+    verified = via_only_routes(board, k, candidates)
     for net in sorted(targets):
         tracks = [t for t in groups[net] if not isinstance(t, k.PCB_VIA)]
-        if not tracks:
+        if not tracks and net not in verified:
             yield dict(net=net, type="required_route_missing")
         config = limits.get(net, {})
         names = {
@@ -97,6 +105,15 @@ def _route_limits(board, profile):
                     or not all(isinstance(x, str) for x in budget)
                 ):
                     raise ValueError("allowed_layers requires foil names")
+                if net in verified:
+                    for layer in sorted(set(verified[net]["layers"]) - set(budget)):
+                        yield dict(
+                            net=net,
+                            layer=layer,
+                            type=key,
+                            budget=budget,
+                            via_uuid=verified[net]["via_uuid"],
+                        )
             elif type(budget) not in (float, int) or not math.isfinite(budget) or budget < 0:
                 raise ValueError(f"Invalid budget for {net} {key}")
             if key in ("max_total_length_mm", "max_vias"):
@@ -149,6 +166,11 @@ ACTIONS = {
     "product_modes_undeclared": "Specify the actual simultaneous circuits and return allocations before thermal review.",
     "reference_anchor_open": "Connect the named equipment grounds before crediting their shared return.",
     "reference_island_without_anchor": "Trace the projected island to a connected land or move the signal over anchored return copper.",
+    "pair_path_unmeasured": "Verify bare copper on every leg, populated links and unique terminal access.",
+    "max_path_delta_mm": "Compare the active trace and barrel lengths for this orientation.",
+    "max_path_mm": "Trace the named lane through its ordered stages and inspect detours.",
+    "max_via_delta": "Review the vias actually traversed by each selected lane.",
+    "max_branch_trace_mm": "Inspect inactive branches and taps separately from the active route.",
     "pair_geometry": "Check both lanes together, including escapes, vias and the actual timing budget.",
     "separate_pad_groups": "Trace the disconnected pads through the refilled copper. Verify all groups after rerouting.",
     "drc_error": "Inspect the exact native objects and resolve the reported rule violation.",

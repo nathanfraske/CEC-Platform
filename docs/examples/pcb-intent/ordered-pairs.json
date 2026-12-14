@@ -1,0 +1,39 @@
+{
+  "format": "cec.pcb-intent.v1",
+  "design": "Reversible differential connector",
+  "scope": "Two orientations of a synthetic routed pair",
+  "basis": "Geometry regression only. Replace the fixture budgets and component basis for a real design.",
+  "stack": ["F.Cu", "B.Cu"],
+  "components": {"D1": "LINK"},
+  "connections": {
+    "a_pos": {"net": "P", "role": "differential", "source": ["J1.A6"], "sink": ["U1.8"]},
+    "b_pos": {"net": "P", "role": "differential", "source": ["J1.B6"], "sink": ["U1.8"]},
+    "a_input": {"net": "NA", "role": "differential", "source": ["J1.A7"], "sink": ["D1.3"]},
+    "a_output": {"net": "N", "role": "differential", "source": ["D1.4"], "sink": ["U1.7"]},
+    "b_neg": {"net": "N", "role": "differential", "source": ["J1.B7"], "sink": ["U1.7"]}
+  },
+  "signal_links": {
+    "IO2": {"from": "D1.3", "to": "D1.4", "basis": "Fixture specifies an internal connection between pins 3 and 4 when D1 is fitted."}
+  },
+  "pairs": {
+    "A": {
+      "positive": ["a_pos"],
+      "negative": ["a_input", {"link": "IO2"}, "a_output"],
+      "max_path_delta_mm": 1, "max_via_delta": 0, "max_path_mm": 10, "max_branch_trace_mm": 4
+    },
+    "B": {
+      "positive": ["b_pos"], "negative": ["b_neg"],
+      "max_path_delta_mm": 1, "max_via_delta": 0, "max_path_mm": 10, "max_branch_trace_mm": 6
+    }
+  },
+  "route_limits": {
+    "P": {"allowed_layers": ["F.Cu"], "max_vias": 0, "max_total_length_mm": 14},
+    "NA": {"allowed_layers": ["F.Cu"], "max_vias": 0, "max_total_length_mm": 2},
+    "N": {"allowed_layers": ["F.Cu"], "max_vias": 0, "max_total_length_mm": 9}
+  },
+  "returns": {
+    "references": {"F.Cu": ["B.Cu"]},
+    "max_via_distance_mm": 1, "max_reference_gap_mm": 0.25,
+    "anchors": {"GND": ["J1.G", "U1.G"]}
+  }
+}

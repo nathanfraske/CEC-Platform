@@ -26,6 +26,26 @@ class PositiveCopperUnionTest(unittest.TestCase):
         self.assertFalse(got[10,10])
         self.assertTrue(got[14,14])
 
+    def test_windowed_samples_match_full_grid_including_exact_seams_and_edges(self):
+        from shapely import contains_xy
+        from shapely.ops import unary_union
+        for pitch in (.12, .4, .8):
+            grid = Grid(-4.7, -2.35, 8, 9, pitch)
+            x, y = grid.xc, grid.yc
+            regions = [
+                box(x[1], y[2], x[5], y[9]),
+                box(x[5], y[2], x[10], y[9]),
+                box(0, 1, 3, 4).difference(box(1, 2, 2, 3)),
+                box(-9, -9, -6, -5),
+            ]
+            for polygons in ([p] for p in regions):
+                actual = _rasterize_polys(polygons, grid)
+                expected = contains_xy(polygons[0], *np.meshgrid(x, y))
+                np.testing.assert_array_equal(actual, expected)
+            expected = contains_xy(unary_union(regions), *np.meshgrid(x, y))
+            np.testing.assert_array_equal(_rasterize_polys(regions, grid), expected)
+            self.assertTrue(expected[4, 5])
+
     def test_empty_input(self):
         self.assertFalse(_rasterize_polys([],Grid(0,0,2,2,.25)).any())
 

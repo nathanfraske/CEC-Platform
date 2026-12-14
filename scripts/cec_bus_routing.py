@@ -74,6 +74,29 @@ class Edge:
     pad_barrel_mm: float = 0.0
 
 
+def planar_intervals(tracks, landings):
+    """Split at exact centerline junctions and landings. Coordinates stay in native nm."""
+    from shapely import STRtree, get_coordinates
+    from shapely.geometry import LineString, Point
+
+    lines = [LineString([(p.x, p.y) for p in (t.GetStart(), t.GetEnd())]) for t in tracks]
+    tree = STRtree(lines)
+    cuts = [{0.: line.coords[0], line.length: line.coords[-1]} for line in lines]
+    for left, right in zip(*tree.query(lines, predicate="intersects")):
+        if left >= right:
+            continue
+        for xy in get_coordinates(lines[left].intersection(lines[right])):
+            for i in (left, right):
+                cuts[i][lines[i].project(Point(xy))] = xy
+    for pos in landings:
+        point = Point(pos.x, pos.y)
+        for i in tree.query(point, predicate="intersects"):
+            cuts[i][lines[i].project(point)] = (pos.x, pos.y)
+    for track, vertices in zip(tracks, cuts):
+        for start, end in pairwise(sorted(vertices)):
+            yield track, vertices[start], vertices[end], (end - start) / 1e6
+
+
 class NativeFlight:
     def __init__(self, path, profile, sections):
         cec_swig_guard.pin()
@@ -156,31 +179,12 @@ class NativeFlight:
         self.topology = native_topology(self.board, set(self.targets), pcb)
 
     def _planar_edges(self, net, layer, tracks, landings):
-        """Node straight centerlines at interior junctions before timing or loop detection."""
-        from shapely import STRtree, get_coordinates
-        from shapely.geometry import LineString, Point
+        def station(point):
+            return layer, round(point[0] / 1000), round(point[1] / 1000)
 
-        lines = [LineString([(p.x, p.y) for p in (t.GetStart(), t.GetEnd())]) for t in tracks]
-        tree = STRtree(lines)
-        cuts = [{0.: line.coords[0], line.length: line.coords[-1]} for line in lines]
-        for left, right in zip(*tree.query(lines, predicate="intersects")):
-            if left >= right:
-                continue
-            for xy in get_coordinates(lines[left].intersection(lines[right])):
-                for i in (left, right):
-                    cuts[i][lines[i].project(Point(xy))] = xy
-        for pos in landings:
-            point = Point(pos.x, pos.y)
-            for i in tree.query(point, predicate="intersects"):
-                cuts[i][lines[i].project(point)] = (pos.x, pos.y)
-        for track, vertices in zip(tracks, cuts):
-            def station(distance):
-                x, y = vertices[distance]
-                return layer, round(x / 1000), round(y / 1000)
-            for start, end in pairwise(sorted(vertices)):
-                mm = (end - start) / 1e6
-                self.edge(net, station(start), station(end), mm * self.rate(net, layer),
-                          mm, layer, track.m_Uuid.AsString())
+        for track, start, end, mm in planar_intervals(tracks, landings):
+            self.edge(net, station(start), station(end), mm * self.rate(net, layer),
+                      mm, layer, track.m_Uuid.AsString())
 
     def _native_contact_access(self):
         """Resolve entry points within flashed metal separately from routed centerline topology."""

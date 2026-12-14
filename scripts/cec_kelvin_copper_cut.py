@@ -15,6 +15,8 @@ import json
 import math
 import time
 
+# Native inventory scan and expensive local geometry are separate bounds.
+MAX_BOARD_ITEMS = 131_072
 MAX_ITEMS = 8192
 MAX_NET_ITEMS = 512
 MAX_VERTICES = 200_000
@@ -58,6 +60,8 @@ class _Work:
     def __init__(self, deadline):
         self.deadline, self.vertices, self.contacts = deadline, 0, 0
         self.envelopes = {}
+        self.arc_envelopes = []
+        self.scan_limit = MAX_ITEMS
         self.linear_certificates = {}
         self.linear_epochs = {}
         self.linear_items = {}
@@ -184,17 +188,30 @@ def _shape(item, layer, upper, work):
     work.tick()
     key = ("copper", _key(item), layer)
     if key not in work.envelopes:
-        bounds = {}
-        for outside in (False, True):
-            polygon = pcbnew.SHAPE_POLY_SET()
-            item.TransformShapeToPolygon(polygon, layer, 0, ERROR_NM,
-                pcbnew.ERROR_OUTSIDE if outside else pcbnew.ERROR_INSIDE, False)
-            shape = _poly(polygon, work)
-            if shape.is_empty:
-                raise Unknown("native_conductor_polygon_unavailable")
-            bounds[outside] = _envelope(shape, outside)
-        if not bounds[True].covers(bounds[False]):
-            raise Unknown("native_copper_bounds_not_nested")
+        try:
+            bounds = {}
+            for outside in (False, True):
+                polygon = pcbnew.SHAPE_POLY_SET()
+                item.TransformShapeToPolygon(polygon, layer, 0, ERROR_NM,
+                    pcbnew.ERROR_OUTSIDE if outside else pcbnew.ERROR_INSIDE, False)
+                shape = _poly(polygon, work)
+                if shape.is_empty:
+                    raise Unknown("native_conductor_polygon_unavailable")
+                bounds[outside] = _envelope(shape, outside)
+            if not bounds[True].covers(bounds[False]):
+                raise Unknown("native_copper_bounds_not_nested")
+        except Unknown as exc:
+            if item.GetClass() != "PCB_ARC" or str(exc) not in (
+                    "invalid_native_polygon", "native_copper_bounds_not_nested"):
+                raise
+            from cec_arc_copper import arc_bounds
+            try:
+                bounds, proof = arc_bounds(item, error_nm=ERROR_NM, guard_nm=GUARD_NM,
+                    check=work.tick, max_vertices=MAX_VERTICES-work.vertices)
+            except ValueError as error:
+                raise Unknown("arc_enclosure_refused:" + str(error)) from error
+            work.vertices += proof["vertices"]
+            work.arc_envelopes.append(dict(proof, native_refusal=str(exc)))
         work.envelopes[key] = bounds
     return work.envelopes[key][upper]
 
@@ -439,18 +456,18 @@ def _validate_linear_epochs(work):
             for fp in board.GetFootprints():
                 count += 1
                 work.tick()
-                if count > MAX_ITEMS:
+                if count > work.scan_limit:
                     raise Unknown("copper_cut_inventory_budget_exhausted")
                 for pad in fp.Pads():
                     count += 1
                     work.tick()
-                    if count > MAX_ITEMS:
+                    if count > work.scan_limit:
                         raise Unknown("copper_cut_inventory_budget_exhausted")
                     pointers.add(int(pad.this))
             for zone in board.Zones():
                 count += 1
                 work.tick()
-                if count > MAX_ITEMS:
+                if count > work.scan_limit:
                     raise Unknown("copper_cut_inventory_budget_exhausted")
                 pointers.add(int(zone.this))
             board_items[board_key] = pointers
@@ -492,18 +509,18 @@ def _inventory(board, work):
     for fp in board.GetFootprints():
         work.tick()
         count += 1
-        if count > MAX_ITEMS:
+        if count > work.scan_limit:
             raise Unknown("copper_cut_inventory_budget_exhausted")
         for pad in fp.Pads():
             count += 1
-            if count > MAX_ITEMS:
+            if count > work.scan_limit:
                 raise Unknown("copper_cut_inventory_budget_exhausted")
             pads.append(pad)
         # Copper graphics/net ties are not silently omitted from a certificate.
         for graphic in fp.GraphicalItems():
             work.tick()
             count += 1
-            if count > MAX_ITEMS:
+            if count > work.scan_limit:
                 raise Unknown("copper_cut_inventory_budget_exhausted")
             if any(graphic.IsOnLayer(layer) for layer in copper):
                 raise Unknown("unsupported_footprint_copper_graphic")
@@ -511,7 +528,7 @@ def _inventory(board, work):
         for item in collection:
             work.tick()
             count += 1
-            if count > MAX_ITEMS:
+            if count > work.scan_limit:
                 raise Unknown("copper_cut_inventory_budget_exhausted")
             if item.GetClass() == "ZONE" and item.GetIsRuleArea():
                 continue
@@ -519,7 +536,7 @@ def _inventory(board, work):
     for graphic in board.GetDrawings():
         work.tick()
         count += 1
-        if count > MAX_ITEMS:
+        if count > work.scan_limit:
             raise Unknown("copper_cut_inventory_budget_exhausted")
         if any(graphic.IsOnLayer(layer) for layer in copper):
             raise Unknown("unsupported_board_copper_graphic")
@@ -573,6 +590,50 @@ def _simple_drill(item, copper):
     if item.GetEffectiveHoleShape() is None:
         raise Unknown("native_drill_shape_unavailable")
     return True
+
+
+def _local_drills(items, zones, drilled, copper, work):
+    """Cull only bores provably disjoint from every upper copper envelope.
+
+    All drills have already passed identity, type and machining checks. Retain
+    every same-net barrel. For foreign bores use the actual axis and diameter
+    (including slots), never the origin of the footprint or the active net.
+    A loose bounding-box hit deliberately retains that bore on every layer.
+    """
+    import pcbnew
+    import shapely
+
+    if len(items) + len(zones) > MAX_ITEMS:
+        raise Unknown("copper_cut_inventory_budget_exhausted")
+    if len(drilled) <= 256 and len(drilled) + len(items) + len(zones) <= MAX_ITEMS:
+        return drilled
+    bounds = []
+    for item in [*items, *zones]:
+        shape = _filled_shape if item.GetClass() == "ZONE" else _shape
+        for layer in copper:
+            work.tick()
+            if item.IsOnLayer(layer):
+                upper = shape(item, layer, True, work)
+                if not upper.is_empty:
+                    bounds.append(upper)
+    tree = shapely.STRtree(bounds)
+    own = {_key(item) for item in items}
+    retained = {}
+    for key, item in drilled.items():
+        work.tick()
+        hole = item.GetEffectiveHoleShape()
+        if key not in own and hole.Type() == pcbnew.SH_SEGMENT and hole.GetWidth() > 0:
+            segment = hole.GetSeg()
+            a, b = segment.A, segment.B
+            r = math.ceil(hole.GetWidth()/2) + 2*(ERROR_NM+GUARD_NM)
+            box = shapely.box(min(a.x,b.x)-r, min(a.y,b.y)-r,
+                              max(a.x,b.x)+r, max(a.y,b.y)+r)
+            if not tree.query(box).size:
+                continue
+        retained[key] = item
+        if len(retained) + len(items) + len(zones) > MAX_ITEMS:
+            raise Unknown("copper_cut_inventory_budget_exhausted")
+    return retained
 
 
 def _model(items, drilled, zones, copper, source, sense, authorities, upper, work, *,
@@ -853,6 +914,7 @@ def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None,
             raise Unknown("authority_terminal_budget_exhausted")
         result.update(source=identity(source_pad), sense=identity(sense_pad),
                       authority=[identity(p) for p in authority_pads])
+        work.scan_limit = MAX_BOARD_ITEMS
         pads, tracks, zones, copper = _inventory(board, work)
         by_key = {_key(pad): pad for pad in pads}
         if len(by_key) != len(pads):
@@ -909,6 +971,9 @@ def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None,
                 if key in drilled:
                     raise Unknown("ambiguous_physical_drill_identity")
                 drilled[key] = item
+        result["drills_scanned"] = len(drilled)
+        drilled = _local_drills(items, net_zones, drilled, copper, work)
+        result["drills_retained"] = len(drilled)
         conn = pcbnew.CONNECTIVITY_DATA()
         for item in items+net_zones:
             work.tick()
@@ -971,5 +1036,6 @@ def audit(board, source_pad, sense_pad, authority_pads, *, deadline=None,
         result.update(reason="native_copper_cut_failure", error=repr(exc))
     result.update(elapsed_s=round(time.monotonic()-start, 6),
                   vertices_examined=work.vertices, contacts_examined=work.contacts,
-                  exact_linear_refinements=_ordered_linear_certificates(work))
+                  exact_linear_refinements=_ordered_linear_certificates(work),
+                  arc_envelopes=sorted(work.arc_envelopes, key=lambda entry: entry["uuid"]))
     return result

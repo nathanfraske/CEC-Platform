@@ -149,6 +149,9 @@ def _native_plan(board, currents, overrides, stds, limits, deadline):
             _check(deadline)
         conn.Add(item)
     _check(deadline)
+    from collections import Counter
+    counts = Counter(item.GetNetname() for item in native_items
+                     if item.GetClass() != "ZONE" or not item.GetIsRuleArea())
     by_net = {}
     for fp in board.GetFootprints():
         for pad in fp.Pads():
@@ -215,7 +218,7 @@ def _native_plan(board, currents, overrides, stds, limits, deadline):
             component = min(members & (source_ids | sink_ids))
             for member in members & (source_ids | sink_ids):
                 component_by_id[member] = component
-        plans[net] = dict(sides=sides, component_by_id=component_by_id)
+        plans[net] = dict(sides=sides, component_by_id=component_by_id, native_net_items=counts[net])
     return plans, legacy
 
 
@@ -339,6 +342,7 @@ def _physical_terminal_witness(board, net, plan, limits, deadline):
     import cec_kelvin_copper_cut as copper
 
     work = copper._Work(deadline)
+    work.scan_limit = min(copper.MAX_BOARD_ITEMS, limits['max_native_items'])
     pads, tracks, zones = [], [], []
     count = 0
     for fp in board.GetFootprints():
@@ -347,13 +351,13 @@ def _physical_terminal_witness(board, net, plan, limits, deadline):
             work.tick()
             pads.append(pad)
             count += 1
-            if count > min(copper.MAX_ITEMS, limits['max_native_items']):
+            if count > work.scan_limit:
                 raise PreflightRefusal('physical_terminal_inventory_limit:' + net)
     for collection, target in ((board.GetTracks(), tracks), (board.Zones(), zones)):
         for item in collection:
             work.tick()
             count += 1
-            if count > min(copper.MAX_ITEMS, limits['max_native_items']):
+            if count > work.scan_limit:
                 raise PreflightRefusal('physical_terminal_inventory_limit:' + net)
             if item.GetClass() != 'ZONE' or not item.GetIsRuleArea():
                 target.append(item)
@@ -384,6 +388,8 @@ def _physical_terminal_witness(board, net, plan, limits, deadline):
                 drilled[key] = item
         if len(drilled) > limits['max_drills']:
             raise copper.Unknown('physical_terminal_drill_limit')
+        scanned = len(drilled)
+        drilled = copper._local_drills(items, own_zones, drilled, enabled, work)
         source = next(iter(terminals.values()))
         proof = copper._model(items, drilled, own_zones, enabled, source, source,
                               list(terminals.values()), False, work, cut_enabled=False)
@@ -395,7 +401,8 @@ def _physical_terminal_witness(board, net, plan, limits, deadline):
             raise copper.Unknown('physical_terminal_lower_bound_disconnected')
         return dict(kind='complete_native_lower_copper_terminal_connectivity',
                     net=net, terminals=[copper.identity(item) for item in terminals.values()],
-                    complete_drill_inventory_count=len(drilled), native_items=count,
+                    complete_drill_inventory_count=scanned, retained_drills=len(drilled), native_items=count,
+                    arc_envelopes=work.arc_envelopes,
                     approximation_error_nm=copper.ERROR_NM, numerical_guard_nm=copper.GUARD_NM,
                     exact_linear_identity_verified=True, cut_enabled=False, native_lower_model=proof,
                     geometry_only=True, conductance_or_ampacity_qualified=False,
@@ -512,7 +519,7 @@ def _raster(board, th, grid, nets, stackup, include_traces, deadline):
     return masks, th._collect_vertical_connectors(board, grid, stds)
 
 
-def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery_cache=None, metal=None):
+def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery_cache=None, metal=None, diagnostics=None):
     total_nodes, results, mismatch = 0, {}, []
     for net, plan in plans.items():
         _check(deadline)
@@ -564,6 +571,17 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery
                             raster_merges_native_components=false_merge, nodes=nodes,
                             terminals=terminal_rows)
         if not complete:
+            # Preserve exactly which physical terminals lost their counterpart
+            # even when no supported proof can authorize another mesh attempt.
+            for terminal in terminal_rows:
+                components = set(terminal['raster_components'])
+                terminal['unmatched_components'] = sorted(components - common)
+                terminal['unrepresented'] = not components
+            if diagnostics is not None:
+                import cec_kelvin_copper_cut as copper
+                diagnostics['unresolved_mesh'] = dict(net=net, pitch_mm=grid.grid_mm,
+                    native_net_items=plan['native_net_items'], physical_proof_item_limit=copper.MAX_NET_ITEMS,
+                    missing_cells=missing, **results[net])
             if false_merge:
                 raise PreflightRefusal('raster_merges_native_terminal_components:' + net)
             if recovery_cache is not None and net in recovery_cache:
@@ -578,6 +596,8 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery
                     recovery_cache[net] = witnesses
             results[net]['recovery_contact_witnesses'] = witnesses
             mismatch.append(net)
+            if diagnostics is not None:
+                diagnostics.pop('unresolved_mesh', None)
     return results, mismatch, total_nodes
 
 
@@ -624,7 +644,9 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
         from cec_thermal_faces import conductors
         from cec_filled_geometry import InvalidNativeFill
         try:
-            metal = conductors(board, stds, plans, include_traces, lambda: _check(stop)) if plans else {}
+            report['arc_envelopes'] = []
+            metal = conductors(board, stds, plans, include_traces, lambda: _check(stop),
+                               arc_evidence=report['arc_envelopes']) if plans else {}
         except InvalidNativeFill as exc:
             report['invalid_native_fill'] = exc.finding
             raise PreflightRefusal('invalid_native_fill:' + exc.finding['net']) from exc
@@ -656,7 +678,7 @@ def select_grid(board, th, *, currents, overrides, stackup, grid_mm,
                                       include_traces, stop)
             verify_epoch()
             results, mismatch, nodes = _compare(board, th, grid, plans, masks, vertical,
-                                                bounds, stop, recovery_cache, metal)
+                                                bounds, stop, recovery_cache, metal, report)
             _check(stop)
             verify_epoch()
             report['attempts'].append(dict(index=attempt, pitch_mm=pitch,

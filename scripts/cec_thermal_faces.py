@@ -13,7 +13,7 @@ import shapely as sh
 from cec_filled_geometry import InvalidNativeFill, clip_rectangle, rings
 
 
-def conductors(board, layers, nets, include_traces, check, *, region=None):
+def conductors(board, layers, nets, include_traces, check, *, region=None, arc_evidence=None):
     import pcbnew as k
     from cec_assembly_envelope import polygon_from_native
 
@@ -53,7 +53,24 @@ def conductors(board, layers, nets, include_traces, check, *, region=None):
                 continue
             poly = k.SHAPE_POLY_SET()
             item.TransformShapeToPolygon(poly, lid, 0, 1000, k.ERROR_INSIDE)
-            parts[net, name].append(polygon_from_native(poly))
+            try:
+                shape = polygon_from_native(poly)
+            except (sh.errors.GEOSException, ValueError):
+                if not isinstance(item, k.PCB_ARC):
+                    raise
+                shape = None
+            if shape is None or not shape.is_valid or shape.is_empty or shape.area <= 0:
+                if not isinstance(item, k.PCB_ARC):
+                    raise ValueError("thermal_invalid_native_conductor:" + item.m_Uuid.AsString())
+                from cec_arc_copper import arc_bounds
+                from shapely.affinity import scale
+
+                bounds, proof = arc_bounds(item, check=check)
+                # Only guaranteed material can support an electrical sheet face.
+                shape = scale(bounds[False], xfact=1e-6, yfact=1e-6, origin=(0, 0))
+                if arc_evidence is not None:
+                    arc_evidence.append(dict(proof, foil=name, envelope="lower"))
+            parts[net, name].append(shape)
     result = {}
     for key, pieces in parts.items():
         check()

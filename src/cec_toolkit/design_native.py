@@ -76,15 +76,19 @@ def _kelvin(board, k, row, native):
 
 
 def _route_metrics(board, k, nets):
+    from .signal_graph import via_only_routes
+
     groups = {
         net: dict(traces=0, vias=0, total_mm=0.0, layers=set(), widths_mm=set()) for net in nets
     }
+    barrels = defaultdict(list)
     for item in board.GetTracks():
         v = groups.get(item.GetNetname())
         if v is None:
             continue
         if isinstance(item, k.PCB_VIA):
             v["vias"] += 1
+            barrels[item.GetNetname()].append(item)
         else:
             v["traces"] += 1
             v["layers"].add(board.GetLayerName(item.GetLayer()))
@@ -93,6 +97,11 @@ def _route_metrics(board, k, nets):
     for v in groups.values():
         for field in ("layers", "widths_mm"):
             v[field] = sorted(v[field])
+    candidates = {
+        n: vias[0] for n, vias in barrels.items() if len(vias) == 1 and not groups[n]["traces"]
+    }
+    for net, proof in via_only_routes(board, k, candidates).items():
+        groups[net]["via_only"] = proof
     return groups
 
 
@@ -262,7 +271,7 @@ def bind(board, data, inventory_data):
                 issues.append(
                     dict(
                         info,
-                        type="kelvin_bypass" if cut["complete"] else "kelvin_unverified",
+                        type="kelvin_bypass" if cut["ok"] is False else "kelvin_unverified",
                         reason=cut["reason"],
                     )
                 )
@@ -304,9 +313,17 @@ def bind(board, data, inventory_data):
     metrics = _route_metrics(board, k, roles)
     pairs = data.get("pairs", {})
     require(isinstance(pairs, dict), "Pairs must be named")
-    comparison = {}
-    paired = set()
+    from .signal_paths import ordered_pairs
+
+    ordered = {
+        name: pair
+        for name, pair in pairs.items()
+        if isinstance(pair, dict) and "members" not in pair
+    }
+    comparison, paired = ordered_pairs(board, k, inventory_data, data, paths, ordered, issues)
     for name, pair in pairs.items():
+        if name in ordered:
+            continue
         fields(pair, "members max_total_delta_mm max_via_delta", name)
         members = names(pair.get("members"), name)
         require(

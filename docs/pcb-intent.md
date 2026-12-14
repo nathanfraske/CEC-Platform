@@ -48,10 +48,44 @@ Use format `cec.pcb-intent.v1`. JSON keys must be unique. Use exact native net n
 | `priority`, `protect`, `allow_trim` | Priority 1 or 2. A protected use protects the entire net in a trial. Only signal, control and low_speed can opt in to tip trimming. |
 | `pour` | Specify one native layer, optionally `min_neck_mm` and `min_fill_fraction`. Every source and sink combination must share saved metal on that foil. A track or barrel bridge can conduct current while this stricter pour check still fails. |
 | `force`, `layer` | Kelvin requires one shunt pickup, one sense pin, the other force contacts and the pickup foil. The check requires both a track path on that foil and isolation after the pickup cut. Incomplete geometry stays unresolved. |
-| `route_limits`, `pairs` | Each signal net needs allowed layers, maximum via count and maximum total length. Optional width bounds apply to individual tracks. Name two differential connections and give maximum total length delta and via count delta. These totals include branches. Use the timing and channel tools for flight time, skew, coupling and impedance. |
+| `route_limits`, `pairs` | Each signal net needs allowed layers, maximum via count and maximum total length. Optional width bounds apply to individual tracks. Use `members`, `max_total_delta_mm` and `max_via_delta` for whole-net comparisons including branches. For orientation-specific paths use ordered pairs below. |
 | `returns` | Map every allowed signal layer to reference foils. Set via distance and cumulative projected gap budgets. For a common return, name at least two physical contacts per reference net in `anchors`. For separate return paths, use `groups` instead. Each named group lists `connections` and its own `anchors`. Assign each signal net to exactly one group. This keeps an open CAN ground from invalidating a separate USB return. A saved component needs a positive-area land or barrel contact in the connected anchor network. A trace-only attachment may require manual review. The check does not solve AC return impedance. |
 
 A declared signal may cross an explicitly fitted jumper such as a flow-through protection device. In `design-intent.json`, `native_continuity` describes the bare copper. Check `copper_unreached` for pads outside the first source component. The separate `intent_continuity` result can use the exact numbered groups in a populated footprint’s `jumper_pad_groups`. The report lists the links it used in `jumper_links`. Duplicate pad numbers alone, component names and same-net membership provide no jumper evidence. The pour, transport and Kelvin checks still require physical copper.
+
+### Compare connector orientations
+
+The [ordered-pairs example](examples/pcb-intent/ordered-pairs.json) is a complete declaration for the [synthetic connector test](../tests/test_signal_paths.py). It uses two connector orientations. Its numeric limits exercise the checks. Choose real limits from your design requirements.
+
+~~~json
+{
+  "components": {"D1": "LINK"},
+  "signal_links": {
+    "IO2": {"from": "D1.3", "to": "D1.4", "basis": "Fixture defines a fitted internal connection between pins 3 and 4."}
+  },
+  "pairs": {
+    "A": {
+      "positive": ["a_pos"],
+      "negative": ["a_input", {"link": "IO2"}, "a_output"],
+      "max_path_delta_mm": 1, "max_via_delta": 0, "max_path_mm": 10, "max_branch_trace_mm": 4
+    },
+    "B": {
+      "positive": ["b_pos"], "negative": ["b_neg"],
+      "max_path_delta_mm": 1, "max_via_delta": 0
+    }
+  }
+}
+~~~
+
+1. Give each copper leg one `differential` connection with a single source and sink. Use those connection IDs in traversal order. The same leg may appear in several orientations. Successive legs must meet at the same physical pad or the two explicitly linked pins. Each leg needs its own bare continuity.
+2. For a crossing between two different nets, pin the component value in `components`, identify distinct physical pins on that component and document the basis for the internal connection. An active link requires a fitted component in the native population data. Check that population and pin function against your actual assembly. A link only affects the ordered comparison. It never closes an open copper leg, connects a shield, or supplies a power or thermal path.
+3. Read each side's `legs`, `links` and `by_net` in `design-intent.json`. Each planar section belongs to the selected route or an off-path branch. Branches include taps, the other orientation and inactive nets behind fitted links. In the example, P has 14 mm total. A uses 10 mm with 4 mm of branches. B uses 8 mm with 6 mm of branches. `off_path` lists attachment points, pins, conductor UUIDs and unused barrel lengths.
+4. `path_mm` sums trace and arc centerlines plus the traversed barrel distance between native foil midplanes. Read `positive_minus_negative_mm` to see the signed trace, traversed barrel and combined path differences. Pad-center offsets are separate diagnostics. No package length or propagation delay is assumed. `max_path_delta_mm` and `max_via_delta` bound the difference between the active lanes. Optional `max_path_mm` and `max_branch_trace_mm` apply independently to each lane. The latter bounds the aggregate inactive trace length. Use timing and channel analysis for flight time, skew, coupling and impedance.
+5. Check `status` and `within_limits` separately. A missing copper leg, DNP link, ambiguous access, conductive cycle, signal zone or missing via depth can yield `pair_path_unmeasured` with null deltas. Check the reported reason before comparing orientations. The whole-net route limits still apply independently.
+
+Small endpoint offsets are recorded in `cap_contacts`. A centerline offset up to 1 µm is eligible only for a unique pair of tips on the same foil and net. KiCad must connect those two objects in isolation and their conservative copper intersection must contain the interval. The report keeps the offset separate from trace length. An `unbranched_land_escape` requires positive annular contact and a single straight-track chain inside the combined pad and via lands. Competing accesses remain unmeasured.
+
+A single through via with two SMD pads on distinct faces can satisfy a required route. The checker requires direct native continuity, positive overlap between each land and flashed annulus after bore subtraction, and no same-net zone. Look for `measurements[net].via_only`. The planar trace length remains zero. Both contact layers and the via count still have to meet their budgets. This check establishes neither return quality nor assembly suitability.
 
 ## Allocate actual current
 
@@ -70,6 +104,10 @@ For a load-specific limit, set `max_loop_drop_mV` on the circuit. Look at `modes
 For the split example, J2 and J3 share 2 A but lose about 5.25 and 3.62 mV respectively. These are modeled losses between the declared contacts. Absolute input voltage, connector contact resistance and external load behavior require separate evidence.
 
 A valid sheet can still produce a degenerate rectangular clip. `exact_clip_retries` counts cuts retried with full intersection on each sheet. If a native ring is invalid before merging, inspect `topology.invalid_native_fill` for its zone UUID, foil and outline. A mode involving that field is unassessed. A successful exact clip on another field cannot clear a native defect.
+
+For a failed thermal preflight, inspect `topology.unresolved_mesh`. Compare each terminal's `unmatched_components` and `unrepresented` status with its native component, foil, grid pitch and the specific refusal. A grid may lose a real contact. No temperature or drop is available from an unresolved field. A recovery proof has its own per-net limit, independent of the board scan.
+
+For an invalid polygon produced from an actual circular track, `arc_envelopes` records the arc identity, chord count, approximation and native center agreement. The electrical sheet uses the inner round stroke. The Kelvin cut compares independent inner and outer cases, including all nearby bores even on foreign nets. It reports both drill counts. A bypass requires a path in the lower model. Isolation requires disconnection in the upper model. If the cases disagree the check stays unverified. This fallback never repairs a zone ring. A separate Kelvin check still requires the declared same-foil track path.
 
 ## Included CEC scopes
 
