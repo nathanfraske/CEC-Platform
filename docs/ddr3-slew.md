@@ -4,6 +4,8 @@ Use this local companion to [bus physics](bus-physics.md) when comparing an idea
 
 The core accepts two resistive fixtures per transition and tabulated IBIS I/V data. The supplied binding is intentionally narrow. It covers the XC7V2000T-FLG1925 commercial -1, 1.5 V HP byte lanes, FAST SSTL15 and differential SSTL15 with split DCI, 1600 or 1066 MT/s MIG configurations and the V80A alternate 4 Gbit DRAM family. A different module, speed bin, FPGA or buffer selector needs an independently verified binding. No vendor tables ship in the repository.
 
+For socket loading, branched ranks, DRAM ball timing, optional SPD checks and receiver waveform checks, continue with the [loaded channel review](ddr3-channel.md). It reuses this manifest and includes a runnable experiment generator.
+
 ## Run
 
 Use the same Python, NumPy, SciPy, native dependencies and script search path as the original byte study. This command reads trusted local files only. Keep the manifest outside remote requests and the model files outside version control. Capture stdout in a new file.
