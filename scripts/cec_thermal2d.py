@@ -147,6 +147,8 @@ class ThermalResult:
     total_input_W: float = 0.0
 
     def summary(self) -> str:
+        if self.meta.get("field_computed") is False:
+            return "Thermal field unavailable. " + str(self.meta.get("operation_refusal"))
         lines = [f"max_T={self.max_T:.1f}C (ambient {self.ambient:.0f}C, "
                  f"dT={self.max_T - self.ambient:.1f}C)  grid={self.grid_mm}mm  "
                  f"copper={self.total_joule_W:.4g}W input={self.total_input_W:.4g}W "
@@ -947,9 +949,8 @@ def _current_field_from_solution(sol, grid: Grid, width_frac=None,
 
 
 # ============================== thermal solve ==============================
-def _build_lateral(klat, grid: Grid):
-    """Assemble the (constant) lateral-conduction sparse operator and the diag of
-    lateral face conductances. Returns (L_lat csr, ny, nx)."""
+def _build_lateral(klat, grid: Grid, copper_links=None):
+    """Laplacian of the base sheet plus any independently supported copper faces."""
     ny, nx = grid.ny, grid.nx
     N = nx * ny
     kf = klat.ravel()
@@ -970,6 +971,8 @@ def _build_lateral(klat, grid: Grid):
                 if 0 <= jx < nx and 0 <= jy < ny:
                     j = jy * nx + jx
                     kfc = kface(i, j)
+                    if kfc > 0 and copper_links is not None:
+                        kfc += copper_links[dy, i]
                     if kfc > 0:
                         rows += [i, j]; cols += [j, i]; vals += [-kfc, -kfc]
                         diag[i] += kfc; diag[j] += kfc
@@ -984,7 +987,7 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
                    mount_cells=None, g_mount_W_per_K=0.0, t_chassis=None,
                    extra_sink_cells=None, g_extra_W_per_K=0.0,
                    board_mask=None, additional_h_W_m2K=0.0, contact_G=None,
-                   continuation=None, initial_iteration=None):
+                   continuation=None, initial_iteration=None, copper_links=None):
     """Steady screened-Poisson with NONLINEAR vertical loss:
         -div(klat grad T) + q_loss(T) = Qareal
     Linear face: kface dT.  Vertical loss per cell (area A):
@@ -1014,7 +1017,7 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
         klat = np.where(board_mask, klat, 0.)
         if np.any(Q_areal[~board_mask]):
             raise ValueError("thermal_heat_outside_physical_domain")
-    L_lat = _build_lateral(klat, grid)
+    L_lat = _build_lateral(klat, grid, copper_links)
     q = Q_areal.ravel()
     Ta = ambient
     TaK = Ta + 273.15
@@ -1152,35 +1155,21 @@ def _board_geometry(board):
             bb.GetRight() / 1e6, bb.GetBottom() / 1e6)
 
 
-def _zone_polys(board, grid_layer_for_phys):
-    """dict (net, std_layer) -> actual FILLED polygons, including void rings.
+def _zone_polys(board, grid_layer_for_phys, *, nets=None):
+    """Saved sheet metal with explicit holes and literal split-ring bridges."""
+    from cec_filled_geometry import polygons
 
-    Saved KiCad fills often use fractured outer contours, but the native API
-    can also provide explicit interior holes. Both representations are real
-    copper; dropping Hole() rings silently creates thermal/electrical metal
-    inside antipads. Never substitute the authored zone perimeter or bbox.
-    """
-    from shapely.geometry import Polygon
     out = {}
-    for z in board.Zones():
-        net = z.GetNetname()
-        for lid in z.GetLayerSet().Seq():
+    for zone in board.Zones():
+        net = zone.GetNetname()
+        if zone.GetIsRuleArea() or (nets is not None and net not in nets):
+            continue
+        for lid in zone.GetLayerSet().Seq():
             std = grid_layer_for_phys.get(lid)
             if std is None:
                 continue
-            sp_poly = z.GetFilledPolysList(lid)
-            for oi in range(sp_poly.OutlineCount()):
-                ol = sp_poly.Outline(oi)
-                pts = [(ol.CPoint(k).x / 1e6, ol.CPoint(k).y / 1e6)
-                       for k in range(ol.PointCount())]
-                if len(pts) >= 3:
-                    holes = []
-                    for hi in range(sp_poly.HoleCount(oi)):
-                        ring = sp_poly.Hole(oi, hi)
-                        holes.append([(ring.CPoint(k).x / 1e6,
-                                       ring.CPoint(k).y / 1e6)
-                                      for k in range(ring.PointCount())])
-                    out.setdefault((net, std), []).append(Polygon(pts, holes))
+            for _, shape in polygons(zone, std, zone.GetFilledPolysList(lid)):
+                out.setdefault((net, std), []).append(shape)
     return out
 
 
@@ -1845,10 +1834,9 @@ def _stream_copper_rasters(board, grid, grid_layer_for_phys, stackup_oz,
                            electrical_nets, include_traces=True, area_injection=True):
     """Keep dense electrical arrays only for requested-current nets.
 
-    Every native copper item still contributes to heat conduction and overlays.
-    Preserve the original zone -> track -> pad accumulation order, including
-    floating-point addition order. Inactive occupancy is packed losslessly
-    between phases; no inactive width field survives its thermal contribution.
+    Accumulate display masks and the historical cell-based sheet estimate
+    in zone, track, pad order. Board solves calculate directional heat links
+    from physical metal separately. Inactive occupancy is packed losslessly.
     A single inactive net's layer masks are unpacked while adding its pads.
     """
     active = set(electrical_nets)
@@ -2197,18 +2185,35 @@ def solve_board_thermal(board_path,
         component_injection = numeric_inputs['component_injection']
 
     std_to_phys = {v: k for k, v in grid_layer_for_phys.items()}
+    from cec_filled_geometry import InvalidNativeFill
+    from cec_thermal_faces import board_heat_links
+    from shapely.errors import GEOSException
     try:
         rasters = (numeric_inputs['rasters'] if numeric_inputs is not None else
             _stream_copper_rasters(board, grid, grid_layer_for_phys,
                 stackup_oz, {n for n, amps in net_currents.items() if amps > 0},
                 include_traces=include_traces, area_injection=area_injection))
-    except TimeBudgetExceeded:
-        reason = 'copper_raster_deadline'
+        if 'heat_links' not in rasters:
+            # The base sheet already assigns FR4 to the entire board thickness.
+            weights = {name: (K_CU - K_FR4) * stackup_oz[name] * OZ_M for name in names.values()}
+            rasters['heat_links'], rasters['heat_support'] = board_heat_links(
+                board, names, grid, weights, _rasterize_polys, include_traces,
+                _deadline_check, board_mask_enable)
+    except (TimeBudgetExceeded, ValueError, GEOSException) as exc:
+        if isinstance(exc, TimeBudgetExceeded):
+            reason = 'copper_raster_deadline'
+        elif isinstance(exc, InvalidNativeFill):
+            reason = 'invalid_native_fill:' + exc.finding['net']
+            topology = dict(topology, complete=False, status='invalid_heat_geometry',
+                            refusal=reason, invalid_native_fill=exc.finding)
+        else:
+            reason = 'thermal_copper_geometry:' + str(exc)
+            topology = dict(topology, complete=False, status='invalid_heat_geometry', refusal=reason)
         requested = {n: i for n, i in net_currents.items() if i > 0}
         return ThermalResult(T=np.full((1, 1), ambient), max_T=float(ambient),
             ambient=ambient, grid_mm=grid_mm, extent_mm=_board_geometry(board),
             nets_requested=requested, nets_dropped={n: reason for n in requested},
-            meta=dict(operation_complete=False, budget_exhausted=True,
+            meta=dict(operation_complete=False, budget_exhausted=isinstance(exc, TimeBudgetExceeded),
                 budget_phase='copper_raster', thermal_iterations_completed=0,
                 operation_refusal=reason, field_computed=False,
                 numerical_qualification=False, raster_topology=topology,
@@ -2222,7 +2227,10 @@ def solve_board_thermal(board_path,
     net_width_frac = rasters['net_width_frac']
     net_pad_mask = rasters['net_pad_mask']
     pad_map = rasters['pad_map']
-    copper_any, klat = rasters['copper_any'], rasters['klat']
+    copper_any = rasters['copper_any']
+    # Cell-averaged metal would bridge slots and unrelated foils. Keep only
+    # the dielectric here and add native copper on its supported faces.
+    klat = np.full((grid.ny, grid.nx), K_FR4 * board.GetDesignSettings().GetBoardThickness() * 1e-9)
     vertical_by_net = (numeric_inputs['vertical_by_net'] if numeric_inputs is not None else
                        _collect_vertical_connectors(board, grid, grid_layer_for_phys))
     if inputs_store is not None and numeric_inputs is None:
@@ -2639,6 +2647,7 @@ def solve_board_thermal(board_path,
                                mount_cells=mount_cells,
                                g_mount_W_per_K=g_mount_W_per_K, t_chassis=t_chassis,
                                board_mask=physical, contact_G=chassis_G,
+                               copper_links=rasters['heat_links'],
                                additional_h_W_m2K=additional_h_W_m2K,
                                continuation=(lambda inner, delta, elapsed: checkpoint(
                                    'temperature', outer, len(net_currents), inner, batch_next_cost_s=elapsed))
@@ -2732,6 +2741,7 @@ def solve_board_thermal(board_path,
               "thermal_iterations_completed": _thermal_iterations_completed,
               "raster_topology": topology,
               "arc_envelopes": arc_envelopes,
+              "thermal_face_support": rasters["heat_support"],
               "copper_raster_retention": rasters['retention'],
               "numerical_qualification": False,
               "grid_convergence_verified": False,

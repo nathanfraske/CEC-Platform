@@ -80,9 +80,10 @@ def test_collinear_bridge_attachment_split_is_the_same_exact_integer_boundary():
 @pytest.mark.parametrize('fault',['one_nm_edge','fill_hole'])
 def test_decoder_cannot_hide_changed_native_geometry(fault,monkeypatch):
     original=holed(); original.Fracture(False); before=original.Format()
-    actual=pcbnew.SHAPE_POLY_SET.Unfracture
-    def changed(shape):
-        actual(shape)
+    import cec_fill_contours
+    actual=cec_fill_contours.rebuild
+    def changed(original,check):
+        shape=actual(original,check)
         if fault=='one_nm_edge':
             p=shape.Outline(0).CPoint(0)
             shape.Outline(0).SetPoint(0,pcbnew.VECTOR2I(p.x+1,p.y))
@@ -90,6 +91,7 @@ def test_decoder_cannot_hide_changed_native_geometry(fault,monkeypatch):
             simple=owner._poly([(30000000,30000000),(40000000,30000000),
                 (40000000,40000000),(30000000,40000000)])
             shape.RemoveAllContours();shape.Append(simple)
-    monkeypatch.setattr(pcbnew.SHAPE_POLY_SET,'Unfracture',changed)
+        return shape
+    monkeypatch.setattr(cec_fill_contours,'rebuild',changed)
     with pytest.raises(owner.Refused): native.decode_linear_hole_bridges(original,time.monotonic()+2.)
     assert original.Format()==before

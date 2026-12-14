@@ -533,7 +533,7 @@ def _raster(board, th, grid, nets, stackup, include_traces, deadline):
     """Reconstruct, do not dilate/patch, the production current masks."""
     masks = {}
     stds = dict(th.STD_CU_LAYERS)
-    for (net, std), polys in th._zone_polys(board, stds).items():
+    for (net, std), polys in th._zone_polys(board, stds, nets=nets).items():
         _check(deadline)
         if net in nets and stackup.get(std, 0) > 0:
             mask = th._rasterize_polys(polys, grid)

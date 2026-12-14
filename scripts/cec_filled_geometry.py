@@ -27,31 +27,69 @@ class InvalidNativeFill(ValueError):
         )
 
 
-def rings(zone, layer, poly, region=None):
-    """Read an unfractured copy. A later union can hide an invalid individual ring."""
+def _polygon(zone, layer, poly, index):
+    from cec_fill_contours import ContourError, contours
 
-    def polygon(chain, outline, hole=None):
-        points = [
-            (p.x / 1e6, p.y / 1e6) for p in (chain.CPoint(i) for i in range(chain.PointCount()))
-        ]
-        try:
-            shape = sh.Polygon(points)
-        except (sh.errors.GEOSException, ValueError) as exc:
-            raise InvalidNativeFill(zone, layer, outline, hole, str(exc)) from exc
-        if shape.is_empty or not shape.is_valid:
-            # Only withhold a bad outline outside a local coupon if its entire
-            # bounding box is disjoint. Preserve the ordering of all valid shapes.
-            if region is not None and not shape.is_empty and not region.intersects(shape.envelope):
-                return None
-            reason = "empty ring" if shape.is_empty else sh.is_valid_reason(shape)
-            raise InvalidNativeFill(zone, layer, outline, hole, reason)
+    def mm(points):
+        return [(x / 1e6, y / 1e6) for x, y in points]
+
+    try:
+        boundary, holes = contours(poly, index)
+        shell = mm(boundary)
+        inner = [mm(ring) for ring in holes]
+        for j, points in enumerate(inner):
+            hole = sh.Polygon(points)
+            if hole.is_empty or not hole.is_valid:
+                raise ContourError(sh.is_valid_reason(hole), hole=j)
+        shape = sh.Polygon(shell, inner)
+        if shape.is_empty or not shape.is_valid or shape.area <= 0:
+            raise ContourError(sh.is_valid_reason(shape))
         return shape
+    except (ValueError, sh.errors.GEOSException) as exc:
+        raise InvalidNativeFill(zone, layer, index, getattr(exc, "hole", None), str(exc)) from exc
 
+
+def _outside(poly, index, region):
+    # A local coupon may ignore only a wholly disjoint linear contour,
+    # including all of its explicit holes. Missing or curved bounds fail closed.
+    points = []
+    for chain in [
+        poly.COutline(index),
+        *(poly.CHole(index, j) for j in range(poly.HoleCount(index))),
+    ]:
+        if chain.ArcCount() or not chain.PointCount():
+            return False
+        for j in range(chain.PointCount()):
+            p = chain.CPoint(j)
+            points.append((p.x / 1e6, p.y / 1e6))
+    return region.disjoint(sh.MultiPoint(points).envelope)
+
+
+def polygons(zone, layer, poly, region=None):
+    """Validate each saved outline with its own holes before any union."""
     for i in range(poly.OutlineCount()):
-        shell = polygon(poly.COutline(i), i)
-        if shell is not None:
-            holes = (polygon(poly.CHole(i, j), i, j) for j in range(poly.HoleCount(i)))
-            yield i, shell, [hole for hole in holes if hole is not None]
+        try:
+            shape = _polygon(zone, layer, poly, i)
+        except InvalidNativeFill:
+            if region is not None and _outside(poly, i, region):
+                continue
+            raise
+        yield i, shape
+
+
+def invalid_outlines(zone, layer, poly):
+    """Diagnostic-only pass. Never return partial copper from a failed field."""
+    for i in range(poly.OutlineCount()):
+        try:
+            _polygon(zone, layer, poly, i)
+        except InvalidNativeFill as exc:
+            yield exc.finding
+
+
+def rings(zone, layer, poly, region=None):
+    """Index holes separately for fast HF queries after validating ownership."""
+    for i, shape in polygons(zone, layer, poly, region):
+        yield i, sh.Polygon(shape.exterior), [sh.Polygon(ring) for ring in shape.interiors]
 
 
 def _boundary_tie(shape, window, exact, center_test):

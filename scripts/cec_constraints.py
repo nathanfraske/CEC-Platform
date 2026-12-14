@@ -2059,6 +2059,10 @@ def _chk_min_cross(board, path, ctx):
     if fails:
         return (False, "pour cross-section under J<=%.0f A/mm^2 (advisory; OQ-10/12 input): %s"
                 % (j_max, "; ".join(fails[:6])), payload)
+    unresolved = sorted(n for n, row in res.items() if not row)
+    if unresolved:
+        return None, ("DC field incomplete for %d requested nets including %s"
+                      % (len(unresolved), ", ".join(unresolved[:6])))
     hi = max(worst)
     return True, ("all %d solved high-current nets within J<=%.0f A/mm^2 (worst %s J=%.0f)"
                   % (len(solved), j_max, hi[1], hi[0]))

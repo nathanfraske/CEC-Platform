@@ -2421,23 +2421,40 @@ def _tht_filled_material(zone, layer, work):
 
     KiCad may serialize holes joined to an exterior by repeated bridge edges.
     Those contours are meaningful to its native clipping kernel but are not
-    simple GEOS polygons. Unfracture can introduce integer rounding changes,
-    so its result alone is NOT an equivalent-material certificate. Only use a
-    two-nanometre inward native subset after native subtraction proves it has
-    NO material outside the original saved fill. No PCB fill is rewritten and
-    no area tolerance, snapping, buffer(0), outline/filler copper is accepted.
+    simple GEOS polygons. Recover the literal cycles first. Only use a
+    two-nanometre inward native subset after native subtraction proves that
+    it has no material outside the original saved fill. Leave the source
+    untouched and reject any unproved containment.
     """
     import hashlib
     import cec_kelvin_copper_cut as native
-    try:
-        return native._filled_shape(zone, layer, False, work)
-    except native.Unknown as exc:
-        if str(exc) != 'invalid_native_polygon':
-            raise
+    from cec_fill_contours import ContourError, rebuild
     snapshot_key = native._key(zone)
     original = pcbnew.SHAPE_POLY_SET(zone.GetFilledPolysList(layer))
-    guarded = pcbnew.SHAPE_POLY_SET(original)
-    guarded.Unfracture()
+    # Kelvin's reader now accepts proven bridges. Select the stricter THT
+    # inset by actual contour structure, never by a parser error message.
+    fractured = False
+    for i in range(original.OutlineCount()):
+        points = set()
+        chain = original.COutline(i)
+        for j in range(chain.PointCount()):
+            work.tick()
+            p = chain.CPoint(j)
+            if (p.x, p.y) in points:
+                fractured = True
+                break
+            points.add((p.x, p.y))
+        if fractured:
+            break
+    if not fractured:
+        return native._filled_shape(zone, layer, False, work)
+    try:
+        guarded = rebuild(original, work.tick)
+    except ContourError as exc:
+        raise native.Unknown('THT_normalized_fill_lower_containment_unproved') from exc
+    # Require valid reconstructed material before an offset could hide
+    # an invalid contour. The subset proof below is independent of this.
+    native._poly(guarded, work)
     guarded.Deflate(native.GUARD_NM, pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, 1)
     exterior = pcbnew.SHAPE_POLY_SET(guarded)
     exterior.BooleanSubtract(original)
@@ -2465,10 +2482,8 @@ def _tht_filled_material(zone, layer, work):
         native_filled_polygon_sha256=digest, bounds_nm=bounds,
         native_inward_guard_nm=native.GUARD_NM,
         exterior_difference_contours=0, geometric_contacts_only=True,
-        provenance='native_unfracture_inward_subset_and_empty_original_difference')
-    # The strict Kelvin model intentionally still refuses fractured polygons.
-    # Keep this separate contact-only epoch rather than registering it in that
-    # model's validator, which would correctly re-refuse the same raw contour.
+        provenance='literal_edges_inward_subset_and_empty_original_difference')
+    # Bind the separate contact-only inset proof to its original native epoch.
     epochs = getattr(work, 'tht_fill_epochs', {})
     key = (snapshot_key, int(layer))
     if key in epochs and (epochs[key][0] != int(zone.this) or epochs[key][1] != digest):

@@ -130,8 +130,9 @@ def fractured_fill_fixture():
         poly.Hole(0, hole).Append(pcbnew.FromMM(x), pcbnew.FromMM(y))
     poly.Fracture()
     z.SetFilledPolysList(pcbnew.In1_Cu, poly)
-    with pytest.raises(native.Unknown, match='invalid_native_polygon'):
-        native._poly(poly, native._Work(time.monotonic()+1))
+    decoded = native._poly(poly, native._Work(time.monotonic()+1))
+    assert len(decoded.interiors) == 1
+    assert decoded.area == pytest.approx((8 * 6 - 1.5) * 1e12)
     return b, z
 
 
@@ -150,15 +151,17 @@ def test_real_fractured_fill_uses_proven_lower_material_without_rewriting_it():
     assert zone.GetFilledPolysList(pcbnew.In1_Cu).Format() == original
 
 
-def test_unfracture_alone_cannot_credit_invented_material(monkeypatch):
+def test_reconstruction_alone_cannot_credit_invented_material(monkeypatch):
     b, zone = fractured_fill_fixture()
-    original = pcbnew.SHAPE_POLY_SET.Unfracture
-    def inject_exterior(poly):
-        original(poly)
+    import cec_fill_contours
+    original = cec_fill_contours.rebuild
+    def inject_exterior(source, check):
+        poly = original(source, check)
         index = poly.NewOutline()
         for x, y in ((100, 100), (101, 100), (101, 101), (100, 101)):
             poly.Outline(index).Append(pcbnew.FromMM(x), pcbnew.FromMM(y))
-    monkeypatch.setattr(pcbnew.SHAPE_POLY_SET, 'Unfracture', inject_exterior)
+        return poly
+    monkeypatch.setattr(cec_fill_contours, 'rebuild', inject_exterior)
     proof = {}
     assert fr.filled_tht_exclusion_pins(b, evidence=proof) == {}
     assert not proof['complete']

@@ -4,9 +4,8 @@ import math
 import numpy as np
 
 
-def outline_mask(board, grid):
+def outline_shape(board):
     import pcbnew
-    import shapely
     from cec_assembly_envelope import polygon_from_native
 
     poly = pcbnew.SHAPE_POLY_SET()
@@ -15,6 +14,13 @@ def outline_mask(board, grid):
     area = polygon_from_native(poly)
     if not area.is_valid or area.is_empty:
         raise ValueError("thermal_invalid_board_domain")
+    return area
+
+
+def outline_mask(board, grid):
+    import shapely
+
+    area = outline_shape(board)
     shapely.prepare(area)
     mask = shapely.contains_xy(area, grid.xc[None, :], grid.yc[:, None])
     if not mask.any():

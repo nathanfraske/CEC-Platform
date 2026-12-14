@@ -58,42 +58,14 @@ import pcbnew                                             # noqa: E402
 
 
 def _zone_polys(z, lid, filled=False):
-    """Outline (reserved region) or filled polygons of a zone on one layer."""
-    from shapely.geometry import Polygon
-    src = None
-    if filled:
-        try:
-            src = z.GetFilledPolysList(lid)
-        except Exception:                                  # noqa: BLE001
-            return []
-    else:
-        src = z.Outline()
-    out = []
-    for i in range(src.OutlineCount()):
-        o = src.Outline(i)
-        pts = [(o.CPoint(k).x / 1e6, o.CPoint(k).y / 1e6)
-               for k in range(o.PointCount())]
-        if len(pts) >= 3:
-            g = Polygon(pts).buffer(0)
-            if not g.is_empty:
-                out.append((g, pts))
-    return out
+    """Authored reservation or saved material, always preserving native holes."""
+    from cec_filled_geometry import polygons
 
-
-def _fill_pts(z, lid):
-    """Filled-polygon vertex rings -- the copper that actually renders."""
-    try:
-        src = z.GetFilledPolysList(lid)
-    except Exception:                                      # noqa: BLE001
+    if filled and (not z.IsFilled() or z.NeedRefill()):
         return []
-    out = []
-    for i in range(src.OutlineCount()):
-        o = src.Outline(i)
-        pts = [(o.CPoint(k).x / 1e6, o.CPoint(k).y / 1e6)
-               for k in range(o.PointCount())]
-        if len(pts) >= 3:
-            out.append(pts)
-    return out
+    poly = z.GetFilledPolysList(lid) if filled else z.Outline()
+    return [(shape, list(shape.exterior.coords)[:-1])
+            for _, shape in polygons(z, pcbnew.LayerName(lid), poly)]
 
 
 def _long_diag_edges(pts, tol=1e-6, min_len=1.0):
@@ -132,10 +104,11 @@ def audit(board_path):
         name = z.GetZoneName() or ""
         net = z.GetNetname() or ""
         key = name.split(":")[0] if ":" in name else (name or "(unnamed)")
-        fill = z.GetFilledArea() / 1e12
+        if not z.IsFilled() or z.NeedRefill():
+            rep["dead_zones"].append({"name": name, "net": net, "reason": "unfilled or stale"})
+        fill = 0.0
         p = prod[key]
         p["zones"] += 1
-        p["area"] += fill
         for lid in b.GetEnabledLayers().CuStack():
             if not z.IsOnLayer(lid):
                 continue
@@ -146,10 +119,15 @@ def audit(board_path):
                 p["verts"] += len(pts)
                 p["diagonal"] += _diag_edges(pts)
             # THE ONE THAT RENDERS: fill geometry, long edges only.
-            for pts in _fill_pts(z, lid):
-                p["fill_diagonal"] += _long_diag_edges(pts)
-            zones.append((net, lid, name, unary_union([g for g, _ in polys]), fill))
-        if fill <= 0.0:
+            layer_fill = _zone_polys(z, lid, filled=True)
+            for shape, _ in layer_fill:
+                for ring in (shape.exterior, *shape.interiors):
+                    p["fill_diagonal"] += _long_diag_edges(list(ring.coords)[:-1])
+            area = unary_union([shape for shape, _ in layer_fill]).area
+            fill += area
+            zones.append((net, lid, name, unary_union([g for g, _ in polys]), area))
+        p["area"] += fill
+        if fill <= 0.0 and z.IsFilled() and not z.NeedRefill():
             rep["dead_zones"].append({"name": name, "net": net, "reason": "zero fill"})
     rep["producers"] = {k: v for k, v in sorted(prod.items(), key=lambda kv: -kv[1]["area"])}
 

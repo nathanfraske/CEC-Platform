@@ -92,13 +92,13 @@ def section(board, path, region, plating, detail):
 
 def triangulate(boundaries, region, step):
     xmin, ymin, xmax, ymax = region.bounds
-    # Use the same 1 micrometre snap grid for every foil.
+    # Resolve both barrel boundaries on the same quarter-micrometre grid.
     segments = [g.boundary for g in boundaries if not g.is_empty]
     for x in np.arange(xmin + step, xmax - 0.01, step):
         segments.append(sh.LineString([(x, ymin), (x, ymax)]))
     for y in np.arange(ymin + step, ymax - 0.01, step):
         segments.append(sh.LineString([(xmin, y), (xmax, y)]))
-    linework = sh.union_all(segments, grid_size=0.001)
+    linework = sh.union_all(segments, grid_size=0.00025)
     faces = sh.get_parts(sh.polygonize(sh.get_parts(linework)))
     triangles = sh.get_parts(sh.constrained_delaunay_triangles(faces))
     triangles = sh.orient_polygons(triangles)
@@ -188,9 +188,13 @@ def geometry(path, plan, step, plating, variant):
     )
     if not all(measures["heat_land_mm2"]) or not barrel.any():
         raise ValueError("Lost a heat source or conductive barrel")
-    from cec_elmer_validation import check_geometry
+    from cec_elmer_validation import check_geometry, spatial_check
 
     check_geometry(measures)
+    measures["spatial_geometry"] = spatial_check(
+        (stack, domain, void, wall, hot, native, positive, count),
+        ((hi, lo, layer[layer > 0], xy[triples[layer > 0]]) for lo, hi, layer, pcb in bodies if pcb),
+    )
     return xy, triples, area, bodies, measures
 
 
@@ -393,7 +397,7 @@ def export(out, mesh, power):
     )
 
 
-def read_field(out, expected):
+def read_field(out, expected, *, profile=None):
     log = (out / "elmer.log").read_text(errors="replace")
     if (
         "ALL DONE" not in log
@@ -422,8 +426,17 @@ def read_field(out, expected):
                         peak_node=int(np.argmax(temp)) + 1,
                     )
                 )
-    if len(frames) != sum(n for _, n in PROFILE) // 2 + 1 or frames[-1]["time_s"] != 300.0:
-        raise ValueError("Transient field history is incomplete")
+    # Elmer writes the first step, then every second step and the endpoint.
+    # A duplicated intermediate time cannot replace a missing observation.
+    profile = PROFILE if profile is None else profile
+    if len(profile) != 1:
+        raise ValueError("Expected one fixed-step Elmer profile")
+    dt, count = profile[0]
+    times = [i * dt for i in range(1, count + 1, 2)]
+    if count % 2 == 0:
+        times.append(count * dt)
+    if not times or times[-1] != 300.0 or [r["time_s"] for r in frames] != times:
+        raise ValueError("Transient field history is incomplete or out of order")
     return frames
 
 
@@ -462,7 +475,7 @@ def main():
                     "--step", str(step), "--time-step", str(dt), "--power-w", str(args.power_w),
                     "--plating-mm", str(args.plating_mm), "--solve",
                 ], check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        comparison = study(out, board_id, plan_id, args.plating_mm, args.power_w)
+        comparison = study(out, board_id, plan_id, args.plating_mm, args.power_w, board_path=args.board)
         if (board_id, plan_id) != (sha(args.board), sha(args.contact_plan)):
             raise ValueError("Native inputs changed during comparison")
         text = json.dumps(comparison, indent=2, allow_nan=False)
@@ -502,7 +515,7 @@ def main():
         frames = read_field(out, report["dofs"])
         from cec_elmer_validation import verify
 
-        endpoint = verify(out)
+        endpoint = verify(out, board_path=args.board)
         report.update(
             endpoint=endpoint,
             frames=frames,

@@ -15,8 +15,7 @@
 # J (A/mm^2), and the bottleneck effective cross-section (mm^2 = I / J).
 #
 # DESIGN CHOICES (deliberate, documented):
-#   * numpy ONLY (no scipy) -- runs in KiCad's bundled python (which has numpy, not scipy) AND in
-#     the Linux compute container. The solve is a Jacobi-preconditioned CG on the graph Laplacian.
+#   * Shapely 2 for validated copper, NumPy for Jacobi-preconditioned CG on the graph Laplacian.
 #   * FALLBACK-SAFE: returns None for any net it cannot resolve (no filled pour, or no two-terminal
 #     connector<->shunt force path), so the caller keeps the analytic estimate for that net.
 #   * ADDITIVE: meant to populate a 'dcir' sub-dict ALONGSIDE the existing per-net values, NOT to
@@ -143,7 +142,7 @@ def _terminals(b, net, src_refs=None, sink_refs=None):
 
 def _pad_cells(pad, li_layer, x0, y0, h, nx, ny):
     """Grid cells (ix,iy) whose centre is inside this pad on layer li_layer."""
-    if not pad.IsOnLayer(li_layer):
+    if not pad.IsOnLayer(li_layer) or not pad.FlashLayer(li_layer):
         return []
     bb = pad.GetBoundingBox()
     ix0 = max(0, int((bb.GetLeft() / 1e6 - x0) / h) - 1)
@@ -183,63 +182,49 @@ def _net_bbox(b, net, layers):
     return lo[0], lo[1], hi[0], hi[1]
 
 
-def _raster(b, net, layers, x0, y0, h, nx, ny):
-    """Boolean copper mask per layer: cell is copper if inside any filled zone on that layer, or
-    within w/2 of any track on that layer. Returns {layer_id: bool ndarray (nx,ny)}. Zones use the
-    pcbnew SHAPE_POLY_SET.Contains (holes handled); tracks are rasterized analytically in numpy."""
-    masks = {li: np.zeros((nx, ny), dtype=bool) for (li, _, _) in layers}
-    gx = x0 + np.arange(nx) * h
-    gy = y0 + np.arange(ny) * h
-    GX, GY = np.meshgrid(gx, gy, indexing="ij")        # (nx,ny) cell-centre coords in mm
+def _raster(b, net, layers, x0, y0, h, nx, ny, *, support=None):
+    """Legacy (x,y) node layout with the same saved metal as board_thermal.
 
-    # zones: SHAPE_POLY_SET.Contains per cell within the zone bbox (the dominant copper)
-    for z in b.Zones():
-        if z.GetNetname() != net:
-            continue
-        for li in z.GetLayerSet().Seq():       # ONLY the zone's own layers: GetFilledPolysList()
-            if li not in masks:                  # C++ asserts (aborts the process) on a foreign layer
-                continue
-            try:
-                sps = z.GetFilledPolysList(li)
-            except Exception:
-                continue
-            if sps is None or sps.OutlineCount() == 0:
-                continue
-            bb = z.GetBoundingBox()
-            ix0 = max(0, int((bb.GetLeft() / 1e6 - x0) / h))
-            ix1 = min(nx - 1, int((bb.GetRight() / 1e6 - x0) / h))
-            iy0 = max(0, int((bb.GetTop() / 1e6 - y0) / h))
-            iy1 = min(ny - 1, int((bb.GetBottom() / 1e6 - y0) / h))
-            m = masks[li]
-            for ix in range(ix0, ix1 + 1):
-                xpt = int(round((x0 + ix * h) * 1e6))
-                for iy in range(iy0, iy1 + 1):
-                    if m[ix, iy]:
-                        continue
-                    ypt = int(round((y0 + iy * h) * 1e6))
-                    if sps.Contains(pcbnew.VECTOR2I(xpt, ypt)):
-                        m[ix, iy] = True
+    Keep the NumPy solve independent of SciPy. Shapely supplies geometry.
+    The first centers lie at x0,y0. face_widths expects (y,x) instead.
+    """
+    from types import SimpleNamespace
+    import shapely as sh
+    from cec_thermal_faces import conductors, face_widths
 
-    # tracks: vectorized distance from every cell centre to the segment <= w/2 + h/2
-    for t in b.GetTracks():
-        if t.GetNetname() != net or t.Type() != pcbnew.PCB_TRACE_T:
+    grid = SimpleNamespace(xmin=x0-h/2, ymin=y0-h/2, xc=x0+np.arange(nx)*h,
+                           yc=y0+np.arange(ny)*h, nx=nx, ny=ny, n=nx*ny, grid_mm=h)
+    names = {lid: name for lid, name, _ in layers}
+    sheets = conductors(b, names, {net}, True, lambda: None)
+    result = {}
+    for lid, name in names.items():
+        foil = sheets.get((net, name))
+        if foil is None:
+            result[lid] = np.zeros((nx, ny), dtype=bool)
             continue
-        li = t.GetLayer()
-        if li not in masks:
-            continue
-        ax, ay = t.GetStart().x / 1e6, t.GetStart().y / 1e6
-        bx, by = t.GetEnd().x / 1e6, t.GetEnd().y / 1e6
-        half = (t.GetWidth() / 1e6) / 2.0 + h / 2.0
-        dx, dy = bx - ax, by - ay
-        seg2 = dx * dx + dy * dy
-        if seg2 < 1e-12:
-            d2 = (GX - ax) ** 2 + (GY - ay) ** 2
-        else:
-            tt = np.clip(((GX - ax) * dx + (GY - ay) * dy) / seg2, 0.0, 1.0)
-            px, py = ax + tt * dx, ay + tt * dy
-            d2 = (GX - px) ** 2 + (GY - py) ** 2
-        masks[li] |= (d2 <= half * half)
-    return masks
+        mask = sh.contains_xy(foil, grid.xc[:, None], grid.yc[None, :])
+        result[lid] = mask
+        if support is not None and mask.any():
+            fractions, evidence = face_widths(foil, mask.T, grid, lambda: None)
+            support[lid] = (fractions.reshape(2, ny, nx).transpose(0, 2, 1), evidence)
+    return result
+
+
+def _connected_contacts(a, b, n, contacts):
+    """Require a copper path before adding any virtual terminal edges."""
+    if not contacts or not len(a):
+        return False
+    labels = np.arange(n)
+    while True:
+        left, right = labels[a], labels[b]
+        different = left != right
+        if not different.any():
+            return len({int(labels[node]) for node in contacts}) == 1
+        lo = np.minimum(left[different], right[different])
+        hi = np.maximum(left[different], right[different])
+        np.minimum.at(labels, hi, lo)
+        while not np.array_equal(labels, labels[labels]):
+            labels = labels[labels]
 
 
 # --------------------------------------------------------------------------- solver
@@ -298,7 +283,10 @@ def solve_net(b, net, I, layers, h, *, oz_outer=2.0, oz_inner=1.0,
     if nx * ny > 4_000_000:                       # guard: refuse an absurd grid (raise h instead)
         return None
 
-    masks = _raster(b, net, layers, x0, y0, h, nx, ny)
+    support = {}
+    masks = _raster(b, net, layers, x0, y0, h, nx, ny, support=support)
+    if any(evidence['split_cells'] for _, evidence in support.values()):
+        return None  # no refinement proof for a multi-fragment center cell
     lset = [(li, name, outer) for (li, name, outer) in layers if masks[li].any()]
     if not lset:
         return None
@@ -326,14 +314,14 @@ def solve_net(b, net, I, layers, h, *, oz_outer=2.0, oz_inner=1.0,
             name, outer, oz_outer, oz_inner, copper_mm_by_layer)
         g = t_m / RHO_CU
         idl = nid[li]
-        a = idl[:-1, :]; b2 = idl[1:, :]           # horizontal neighbours
-        mask = (a >= 0) & (b2 >= 0)
-        ea.append(a[mask]); eb.append(b2[mask])
-        eg.append(np.full(mask.sum(), g)); et.append(np.full(mask.sum(), t_m))
-        a = idl[:, :-1]; b2 = idl[:, 1:]           # vertical neighbours
-        mask = (a >= 0) & (b2 >= 0)
-        ea.append(a[mask]); eb.append(b2[mask])
-        eg.append(np.full(mask.sum(), g)); et.append(np.full(mask.sum(), t_m))
+        fractions, _ = support[li]
+        for a, b2, f in ((idl[:-1, :], idl[1:, :], fractions[0, :-1, :]),
+                         (idl[:, :-1], idl[:, 1:], fractions[1, :, :-1])):
+            mask = (a >= 0) & (b2 >= 0) & (f > 0)
+            ea.append(a[mask]); eb.append(b2[mask])
+            width = f[mask].astype(float)
+            eg.append(g * width)
+            et.append(t_m * width)  # J uses this same actual cross-section
 
     # via edges: link the via's cell across consecutive copper layers it spans (barrel conductance)
     order = [li for (li, _, _) in lset]
@@ -348,16 +336,12 @@ def solve_net(b, net, I, layers, h, *, oz_outer=2.0, oz_inner=1.0,
         if not (0 <= ix < nx and 0 <= iy < ny):
             continue
         d = t.GetDrillValue() / 1e6 / 1000.0       # mm -> m
-        try:
-            via_layers = set(t.GetLayerSet().CuStack())
-        except Exception:
-            via_layers = set(order)
-        present = [li for li in order
-                   if li in via_layers and nid[li][ix, iy] >= 0]
+        if d <= 0:
+            return None
+        present = [li for li in order if t.IsOnLayer(li) and t.FlashLayer(li)
+                   and nid[li][ix, iy] >= 0]
         for li_a, li_b in zip(present, present[1:]):
-            if d <= 0:
-                g_via = TIE_G
-            elif z_mm is None:
+            if z_mm is None:
                 g_via = ((math.pi * d * VIA_PLATING_M)
                          / (RHO_CU * via_sep_m))
             else:
@@ -372,20 +356,35 @@ def solve_net(b, net, I, layers, h, *, oz_outer=2.0, oz_inner=1.0,
             n_vias += 1
 
     # virtual terminal ties: connector pads -> S, shunt pads -> K
+    physical_edges = len(ea)
+    contacted = set()
+
     def tie(pads, node):
         cnt = 0
         for p in pads:
+            before = cnt
             for (li, _, _) in lset:
                 for (ix, iy) in _pad_cells(p, li, x0, y0, h, nx, ny):
                     j = nid[li][ix, iy]
                     if j >= 0:
+                        contacted.add(j)
                         ea.append(np.array([j])); eb.append(np.array([node]))
                         eg.append(np.array([TIE_G])); et.append(np.array([0.0])); cnt += 1
+            if before == cnt:
+                return 0
         return cnt
 
-    if tie(conn_pads, S) == 0 or tie(shunt_pads, K) == 0:
+    if tie(conn_pads, S) == 0:
         return None
+    sources = contacted.copy()
+    contacted.clear()
+    if tie(shunt_pads, K) == 0 or sources & contacted:
+        return None
+    contacted.update(sources)
 
+    if not _connected_contacts(np.concatenate(ea[:physical_edges]),
+                               np.concatenate(eb[:physical_edges]), n, contacted):
+        return None
     ea = np.concatenate(ea); eb = np.concatenate(eb)
     eg = np.concatenate(eg); et = np.concatenate(et)
 
@@ -422,6 +421,8 @@ def solve_net(b, net, I, layers, h, *, oz_outer=2.0, oz_inner=1.0,
         return None
     return {
         "ir_drop_V": round(ir_drop, 5),
+        "screen_only": True,
+        "face_support": {name: support[li][1] for li, name, _ in lset},
         "j_max_A_mm2": round(float(J.max()), 1),
         "j_p995_A_mm2": round(float(np.percentile(J, 99.5)), 1),
         "eff_cross_mm2": round(I / max(float(np.percentile(J, 99.5)), 1e-6), 4),

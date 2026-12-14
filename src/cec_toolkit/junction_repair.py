@@ -327,7 +327,15 @@ def local_clearance(k, board, layer, net, scope, retired, widths, options):
             if zone.GetDoNotAllowTracks():
                 obstacles.append(polygon_from_native(zone.Outline()))
         elif zone.GetNetCode() == net and zone.IsFilled() and zone.HasFilledPolysForLayer(layer):
-            contacts[uid(zone)] = polygon_from_native(zone.GetFilledPolysList(layer))
+            from cec_filled_geometry import polygons
+
+            if zone.NeedRefill():
+                raise ValueError("stale_junction_pour:" + uid(zone))
+            contacts[uid(zone)] = union_all([
+                shape for _, shape in polygons(
+                    zone, board.GetLayerName(layer), zone.GetFilledPolysList(layer), region=scope
+                )
+            ])
     base = union_all(obstacles).buffer(options["clearance_mm"])
     obstacles = base.union(union_all(bores))
     return [obstacles.buffer(width / 2 + 0.003) for width in widths], contacts

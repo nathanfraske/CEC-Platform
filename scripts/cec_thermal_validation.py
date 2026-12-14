@@ -41,6 +41,7 @@ def observe(result):
     data = dict(
         pitch_mm=result.grid_mm,
         split_cells=split,
+        thermal_face_support=meta.get("thermal_face_support", {}),
         usable=bool(ok),
         temperature_iterations=meta.get("thermal_iterations_completed"),
         budget_phase=meta.get("budget_phase"),
@@ -138,6 +139,10 @@ def compare(a, b, *, relative_loss=0.05, delta_K=1.0, regional_fraction=0.15):
         errors.append("mesh_or_load_identity")
     if b.get("split_cells", 0):
         errors.append("unresolved_split_copper_cells")
+    if b.get("thermal_face_support", {}).get("split_cells", 0):
+        errors.append("unresolved_split_thermal_cells")
+    if b.get("thermal_face_support", {}).get("unresolved_sheets", 0):
+        errors.append("unresolved_thermal_sheets")
     if abs(a["rise_K"] - b["rise_K"]) > delta_K:
         errors.append("temperature_change")
 

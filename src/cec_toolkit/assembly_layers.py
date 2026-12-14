@@ -50,8 +50,8 @@ def _shape(item, layer, margin=0):
         item.TransformShapeToPolygon(poly, layer, margin, CHORD_NM, k.ERROR_INSIDE)
     # KiCad also emits annuli as a ring with a cut line to the hole.
     # Decode native holes on this temporary polygon before testing validity.
-    poly.Unfracture()
-    geom = polygon_from_native(poly)
+    from cec_fill_contours import rebuild
+    geom = polygon_from_native(rebuild(poly))
     if geom.is_empty or not geom.is_valid or geom.area <= 0:
         raise ValueError("empty_or_invalid_native_shape")
     return geom

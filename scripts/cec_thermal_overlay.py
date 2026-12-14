@@ -357,22 +357,71 @@ def _edge_segments(board):
 
 
 def _copper_patches(board, std_layers):
-    """Filled-copper polygons (mm) per std layer, for the grey background."""
-    from shapely.geometry import Polygon  # noqa: F401  (only need points)
+    """Group the same validated saved metal used by the field solver."""
     out = {std: [] for std in std_layers.values()}
-    for z in board.Zones():
-        for lid in z.GetLayerSet().Seq():
-            std = std_layers.get(lid)
-            if std is None:
-                continue
-            poly = z.GetFilledPolysList(lid)
-            for oi in range(poly.OutlineCount()):
-                ol = poly.Outline(oi)
-                pts = [(ol.CPoint(k).x / 1e6, ol.CPoint(k).y / 1e6)
-                       for k in range(ol.PointCount())]
-                if len(pts) >= 3:
-                    out[std].append(pts)
+    for (_, layer), shapes in t2._zone_polys(board, std_layers).items():
+        out[layer].extend(shapes)
     return out
+
+
+def _paint_pours(mask, shapes, transform_x, transform_y):
+    """Union positive islands. A hole may erase only its own parent's coverage."""
+    from PIL import Image, ImageDraw
+
+    edges = []
+    draw = ImageDraw.Draw(mask)
+    for shape in shapes:
+        paths = [[(transform_x(x * 1e6), transform_y(y * 1e6)) for x, y in ring.coords]
+                 for ring in (shape.exterior, *shape.interiors)]
+        edges.extend(paths)
+        if len(paths) == 1:
+            draw.polygon(paths[0], fill=255)
+            continue
+        left, top, right, bottom = shape.bounds
+        x = max(0, int(np.floor(transform_x(left * 1e6))))
+        y = max(0, int(np.floor(transform_y(top * 1e6))))
+        w = min(mask.width, 1 + int(np.ceil(transform_x(right * 1e6)))) - x
+        h = min(mask.height, 1 + int(np.ceil(transform_y(bottom * 1e6)))) - y
+        if w <= 0 or h <= 0:
+            continue
+        local = Image.new("L", (w, h), 0)
+        pen = ImageDraw.Draw(local)
+        for j, path in enumerate(paths):
+            pen.polygon([(u-x, v-y) for u, v in path], fill=0 if j else 255)
+        mask.paste(255, (x, y, x+w, y+h), local)
+    return edges
+
+
+def _display_support(board, result, px, py):
+    """Do not extend a computed field into padding, routed cutouts or omitted cells."""
+    xmin, ymin, xmax, ymax = result.extent_mm
+    x = np.floor((px - xmin) / result.grid_mm).astype(int)
+    y = np.floor((py - ymin) / result.grid_mm).astype(int)
+    inside = ((px >= xmin) & (px < xmax))[None, :] & ((py >= ymin) & (py < ymax))[:, None]
+    mask = getattr(result, "board_mask", None)
+    if mask is not None:
+        ny, nx = mask.shape
+        inside &= mask[np.ix_(y.clip(0, ny-1), x.clip(0, nx-1))]
+    if result.meta.get("board_outline_used"):
+        import shapely as sh
+        from cec_thermal_domain import outline_shape
+        area = outline_shape(board)
+        sh.prepare(area)
+        inside &= sh.contains_xy(area, px[None, :], py[:, None])
+    return inside
+
+
+def _require_field(res):
+    if res.meta.get("field_computed") is False:
+        raise ValueError("thermal_field_unavailable:" + str(res.meta.get("operation_refusal")))
+
+
+def _image_extent(res):
+    # Last cells may extend past Edge.Cuts. Crop at the axes, never stretch
+    # sampled values to fit the board's non-integral number of grid steps.
+    x, y = res.extent_mm[:2]
+    ny, nx = res.T.shape
+    return [x, x + nx * res.grid_mm, y + ny * res.grid_mm, y]
 
 
 def _xy(point):
@@ -773,6 +822,8 @@ def _draw_thermal_detail(board_path, res, out_png, cool_label="still-air (no cas
         cuT = res.T[cu_any]
         vmin = max(float(res.ambient), float(np.percentile(cuT, _vmin_pct)))
         vmax = max(float(np.percentile(cuT, _vmax_pct)), vmin + 1.0)
+        if vmax > res.max_T:
+            vmin, vmax = res.ambient, max(res.ambient + 1.0, res.max_T)
     else:
         vmin = float(res.ambient)
         vmax = max(float(res.max_T), vmin + 1.0)
@@ -807,24 +858,9 @@ def _draw_thermal_detail(board_path, res, out_png, cool_label="still-air (no cas
     masks = {lid: Image.new("L", (bw, bh), 0) for lid in CU}
     md = {lid: ImageDraw.Draw(masks[lid]) for lid in CU}
 
-    for z in b.Zones():                                       # filled pours (honour clearance voids)
-        for lid in z.GetLayerSet().Seq():
-            if lid not in md:
-                continue
-            poly = z.GetFilledPolysList(lid)
-            for oi in range(poly.OutlineCount()):
-                ol = poly.Outline(oi)
-                pts = [(Xs(ol.CPoint(k).x), Ys(ol.CPoint(k).y)) for k in range(ol.PointCount())]
-                if len(pts) >= 3:
-                    md[lid].polygon(pts, fill=255)
-                try:
-                    for hi in range(poly.HoleCount(oi)):
-                        hl = poly.Hole(oi, hi)
-                        hp = [(Xs(hl.CPoint(k).x), Ys(hl.CPoint(k).y)) for k in range(hl.PointCount())]
-                        if len(hp) >= 3:
-                            md[lid].polygon(hp, fill=0)
-                except Exception:                            # noqa: BLE001 -- holes are a refinement, never block
-                    pass
+    saved = _copper_patches(b, {lid: lid for lid in CU})
+    pour_edges = {lid: _paint_pours(masks[lid], shapes, Xs, Ys)
+                  for lid, shapes in saved.items()}
 
     for tk in b.GetTracks():                                  # routed tracks at real width + arcs
         tp = tk.Type()
@@ -872,6 +908,7 @@ def _draw_thermal_detail(board_path, res, out_png, cool_label="still-air (no cas
     #      be misread as temperature. Layer identity is carried by the pour EDGE colour instead (drawn below).
     comp = np.empty((bh, bw, 3), np.uint8)
     comp[:] = np.array([13, 17, 23], np.uint8)
+    union &= _display_support(b, res, px, py)
     comp[union] = field_rgb[union]
 
     # ---- canvas + overlay vectors (board outline, pour edges, vias) drawn with the top-offset transform
@@ -897,16 +934,9 @@ def _draw_thermal_detail(board_path, res, out_png, cool_label="still-air (no cas
             pass
 
     edge_col = {pcbnew.F_Cu: (255, 120, 120), pcbnew.B_Cu: (120, 160, 255)}  # outer pour edges -> lanes pop
-    for z in b.Zones():
-        for lid in z.GetLayerSet().Seq():
-            if lid not in edge_col:
-                continue
-            poly = z.GetFilledPolysList(lid)
-            for oi in range(poly.OutlineCount()):
-                ol = poly.Outline(oi)
-                pts = [P(ol.CPoint(k)) for k in range(ol.PointCount())]
-                if len(pts) >= 2:
-                    g.line(pts + [pts[0]], fill=edge_col[lid], width=2)
+    for lid, color in edge_col.items():
+        for ring in pour_edges.get(lid, ()):
+            g.line([(x, y + top) for x, y in ring], fill=color, width=2)
 
     for tk in b.GetTracks():                                  # vias on top
         if tk.Type() != pcbnew.PCB_VIA_T:
@@ -1031,6 +1061,7 @@ def _thermal_operation_report(res):
             "load_basis": meta.get("load_basis", "unverified"),
             "outer_converged": meta.get("outer_converged") is True,
             "energy_balance": meta.get("energy_balance"),
+            "thermal_face_support": meta.get("thermal_face_support"),
             "grid_convergence_verified": meta.get("grid_convergence_verified") is True,
             "mesh_review": meta.get("mesh_review"),
             "board_outline_used": meta.get("board_outline_used") is True,
@@ -1120,6 +1151,8 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
             cuT = res.T[cu_any]
             vlo = max(float(res.ambient), float(np.percentile(cuT, _vmin_pct)))
             vhi = max(float(np.percentile(cuT, _vmax_pct)), vlo + 1.0)
+            if vhi > res.max_T:
+                vlo, vhi = res.ambient, max(res.ambient + 1.0, res.max_T)
         else:
             vlo, vhi = float(res.ambient), max(float(res.max_T), float(res.ambient) + 1.0)
 
@@ -1144,31 +1177,8 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
                    "trace": Image.new("L", (bw, bh), 0),
                    "pad": Image.new("L", (bw, bh), 0)} for std in STD.values()}
     md = {std: {k: ImageDraw.Draw(v) for k, v in masks[std].items()} for std in masks}
-    pour_edges = {std: [] for std in STD.values()}
-    # Retain exact native edges independently of the numerical field.
-    # filled pours (honour clearance voids = holes)
-    for z in b.Zones():
-        net = z.GetNetname()
-        for lid in z.GetLayerSet().Seq():
-            std = STD.get(lid)
-            if std is None:
-                continue
-            poly = z.GetFilledPolysList(lid)
-            for oi in range(poly.OutlineCount()):
-                ol = poly.Outline(oi)
-                pts = [(Xb(ol.CPoint(k).x), Yb(ol.CPoint(k).y)) for k in range(ol.PointCount())]
-                if len(pts) >= 3:
-                    md[std]["pour"].polygon(pts, fill=255)
-                    pour_edges[std].append(pts)
-                try:
-                    for hi in range(poly.HoleCount(oi)):
-                        hl = poly.Hole(oi, hi)
-                        hp = [(Xb(hl.CPoint(k).x), Yb(hl.CPoint(k).y)) for k in range(hl.PointCount())]
-                        if len(hp) >= 3:
-                            md[std]["pour"].polygon(hp, fill=0)
-                            pour_edges[std].append(hp)
-                except Exception:                            # noqa: BLE001
-                    pass
+    pour_edges = {std: _paint_pours(masks[std]["pour"], shapes, Xb, Yb)
+                  for std, shapes in _copper_patches(b, STD).items()}
 
     # routed tracks at real width (+ arcs), rounded ends; vias collected for the top overlay
     vias = []
@@ -1288,10 +1298,12 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
         layer_rgb = lc * (1.0 - K_TINT) + tint[None, None, :] * K_TINT
         a3 = alpha[..., None]
         canvas_f = layer_rgb * a3 + canvas_f * (1.0 - a3)
-    board_img = Image.fromarray(np.clip(canvas_f, 0, 255).astype(np.uint8), "RGB")
-
     # ---- full canvas + vector overlays -------------------------------------
     BG = (15, 18, 24)
+    display = _display_support(b, res, (np.arange(bw)+.5)/scale + minx,
+                               (np.arange(bh)+.5)/scale + miny)
+    canvas_f[~display] = BG
+    board_img = Image.fromarray(np.clip(canvas_f, 0, 255).astype(np.uint8), "RGB")
     W = bw + legw
     nets_T = sorted(((n, v) for n, v in res.per_net_maxT.items() if not n.startswith("unconnected-")),
                     key=lambda kv: -kv[1])
@@ -1365,16 +1377,15 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
     else:
         vcol = (165, 220, 167) if verdict == "PASS" else (239, 154, 154)
         g.text((14 * ss, 10 * ss),
-               "%s  -  electro-thermal copper map (smooth field + detailed copper)" % base_title,
+               "Board temperature   ·   %s" % base_title,
                fill=(238, 241, 244), font=_pil_font(22 * ss))
         g.text((14 * ss, 44 * ss),
-               "colour = local copper temperature (turbo)   ·   peak %.1f°C   dT %.1f°C (gate %d)   [%s]%s   %s"
+               "Peak %.1f°C   ·   rise %.1f K   ·   limit %g K   [%s]%s   %s"
                % (res.max_T, dt, gate_dt, verdict,
                   "  FIELD INCOMPLETE" if injection_incomplete else "", cool_label),
                fill=vcol, font=_pil_font(15 * ss, False))
         g.text((14 * ss, 68 * ss),
-               "smooth field base + %d copper layers drawn translucent & stacked (overlaps show through)   ·   "
-               "ambient %.0f°C   ·   grid %.2f mm"
+               "Shared field across %d copper layers   ·   ambient %.1f°C   ·   grid %.4g mm"
                % (len(blend_stack), res.ambient, res.grid_mm),
                fill=(150, 165, 178), font=_pil_font(13 * ss, False))
 
@@ -1401,9 +1412,9 @@ def _draw_detail_blend(board_path, res, out_png, mode="thermal", currents=None,
                "local mesh values, no ampacity rating", fill=(146, 166, 176), font=fsm)
     else:
         g.text((lx, cby + cbh + 8 * ss),
-               "scale %.1f–%.1f (contrast-stretched)" % (vlo, vhi), fill=(146, 166, 176), font=fsm)
+               "Display range %.1f–%.1f°C" % (vlo, vhi), fill=(146, 166, 176), font=fsm)
         g.text((lx, cby + cbh + 26 * ss),
-               "ambient %.0f°C  ·  TRUE peak %.1f°C" % (res.ambient, res.max_T), fill=(146, 166, 176), font=fsm)
+               "Ambient %.1f°C  ·  peak %.1f°C" % (res.ambient, res.max_T), fill=(146, 166, 176), font=fsm)
 
     # feature-type legend
     fy = cby + cbh + 58 * ss
@@ -1468,6 +1479,7 @@ def render_detail_blend(board_path, out_png, mode="thermal", currents=None, stac
     res, fpath, cool_label = _solve_thermal(board_path, currents=currents, stackup=stackup,
                                             ambient=ambient, grid_mm=grid_mm, h_eff=h_eff,
                                             src_sink_override=src_sink_override)
+    _require_field(res)
     leg_cur = (dict(res.nets_requested) if mode == "current" else None)
     _draw_detail_blend(fpath, res, out_png, mode=mode, currents=leg_cur, cool_label=cool_label,
                        gate_dt=gate_dt, cmap_name=cmap_name, final_board_w=final_board_w,
@@ -1499,6 +1511,7 @@ def render_thermal_detail(board_path, out_png, currents=None, stackup=None,
     res, fpath, cool_label = _solve_thermal(board_path, currents=currents, stackup=stackup,
                                             ambient=ambient, grid_mm=grid_mm, h_eff=h_eff,
                                             src_sink_override=src_sink_override)
+    _require_field(res)
     _draw_detail_blend(fpath, res, out_png, mode="thermal", cool_label=cool_label, gate_dt=gate_dt,
                        cmap_name=cmap_name, title=os.path.basename(board_path))
     verdict, incomplete = _blend_thermal_verdict(res, gate_dt)
@@ -1523,7 +1536,9 @@ def render_overlay(board_path, out_png, currents=None, stackup=None,
     if plt is None:
         raise RuntimeError("matplotlib unavailable -- overlay render needs it (solve path is unaffected)")
     import pcbnew
-    from matplotlib.patches import Polygon as MplPoly
+    from matplotlib.patches import PathPatch
+    from matplotlib.path import Path
+    from shapely.geometry.polygon import orient
     from matplotlib.collections import PatchCollection, LineCollection
 
     res, board_path, _cool_label = _solve_thermal(
@@ -1531,6 +1546,7 @@ def render_overlay(board_path, out_png, currents=None, stackup=None,
         grid_mm=grid_mm, h_eff=h_eff,
         src_sink_override=src_sink_override)
 
+    _require_field(res)
     board = pcbnew.LoadBoard(board_path)
     xmin, ymin, xmax, ymax = res.extent_mm
     w, h = max(xmax - xmin, 1.0), max(ymax - ymin, 1.0)
@@ -1546,7 +1562,13 @@ def render_overlay(board_path, out_png, currents=None, stackup=None,
              "In1.Cu": "#333d44", "In2.Cu": "#333d44",
              "In3.Cu": "#333d44", "In4.Cu": "#333d44"}
     for std, polys in cu.items():
-        patches = [MplPoly(p, closed=True) for p in polys]
+        patches = []
+        for shape in polys:
+            # Matplotlib uses nonzero winding for compound paths.
+            shell = orient(shape, sign=1.)
+            paths = [Path(np.asarray(ring.coords), closed=True)
+                     for ring in (shell.exterior, *shell.interiors)]
+            patches.append(PathPatch(Path.make_compound_path(*paths)))
         if patches:
             ax.add_collection(PatchCollection(
                 patches, facecolor=shade.get(std, "#333"), edgecolor="none", alpha=0.55))
@@ -1568,7 +1590,7 @@ def render_overlay(board_path, out_png, currents=None, stackup=None,
     vmax = (max(float(np.percentile(_cuT, _vmax_pct)), res.ambient + 1.0)
             if _cuT.size else max(res.max_T, res.ambient + 1.0))
     im = ax.imshow(Tm, origin="upper",
-                   extent=[xmin, xmax, ymax, ymin], aspect="equal",
+                   extent=_image_extent(res), aspect="equal",
                    cmap="inferno", vmin=vmin, vmax=vmax, alpha=0.78,
                    interpolation="bilinear")
 
@@ -1611,17 +1633,10 @@ def render_overlay(board_path, out_png, currents=None, stackup=None,
 
 def _layer_mask(polys, res):
     """Boolean mask (== res.T.shape) of a layer's filled-copper polygons rasterized onto the solver grid."""
-    from matplotlib.path import Path
-    xmin, ymin, xmax, ymax = res.extent_mm
-    ny, nx = res.T.shape
-    gx, gy = np.meshgrid(np.linspace(xmin, xmax, nx), np.linspace(ymin, ymax, ny))
-    pts = np.column_stack([gx.ravel(), gy.ravel()])
-    m = np.zeros(pts.shape[0], dtype=bool)
-    for poly in polys:
-        a = np.asarray(poly, dtype=float)
-        if a.shape[0] >= 3:
-            m |= Path(a).contains_points(pts)
-    return m.reshape(ny, nx)
+    grid = t2.Grid(*res.extent_mm, res.grid_mm)
+    if (grid.ny, grid.nx) != res.T.shape:
+        raise ValueError("thermal_overlay_grid_mismatch")
+    return t2._rasterize_polys(polys, grid)
 
 
 def draw_current_density_diagnostic(res, out_png, title="PCB"):
@@ -1639,7 +1654,7 @@ def draw_current_density_diagnostic(res, out_png, title="PCB"):
     if not fields:
         raise RuntimeError("solver result has no spatial current-density field")
     xmin, ymin, xmax, ymax = res.extent_mm
-    extent = [xmin, xmax, ymax, ymin]
+    extent = _image_extent(res)
     layer_order = [name for name in t2.STACK_ORDER if name in fields]
     ncols = 2
     nrows = max(1, int(np.ceil(len(layer_order) / ncols)))
@@ -1767,6 +1782,7 @@ def render_per_layer(board_path, out_dir, currents=None, stackup=None,
         board_path, currents=currents, stackup=stackup, ambient=ambient,
         grid_mm=grid_mm, h_eff=h_eff, src_sink_override=src_sink_override)
 
+    _require_field(res)
     board = pcbnew.LoadBoard(board_path)
     segs = _edge_segments(board)
     xmin, ymin, xmax, ymax = res.extent_mm
@@ -1810,19 +1826,9 @@ def render_per_layer(board_path, out_dir, currents=None, stackup=None,
         # layer the solver's std-layer map does not key).
         std = t2.STD_CU_LAYERS.get(lid)
         mask = lcm.get(std) if std else None
+        polys = _copper_patches(board, {lid: lid})[lid]
         if mask is None or not mask.any():
-            polys = []
-            for z in board.Zones():
-                if z.IsOnLayer(lid):
-                    pl = z.GetFilledPolysList(lid)
-                    for oi in range(pl.OutlineCount()):
-                        ol = pl.Outline(oi)
-                        pts = [(ol.CPoint(k).x / 1e6, ol.CPoint(k).y / 1e6)
-                               for k in range(ol.PointCount())]
-                        if len(pts) >= 3:
-                            polys.append(pts)
-            mask = _layer_mask(polys, res) if polys else \
-                np.zeros(res.T.shape, dtype=bool)
+            mask = _layer_mask(polys, res)
             mask = mask | _track_mask_for_layer(board, lid, res)
         if not mask.any():
             continue
@@ -1832,23 +1838,15 @@ def render_per_layer(board_path, out_dir, currents=None, stackup=None,
         fig = plt.figure(figsize=(8.0, 8.0 * H / W), dpi=130)
         ax = fig.add_axes([0, 0, 1, 1]); ax.set_axis_off()
         base = np.ma.array(np.zeros_like(res.T), mask=~mask)   # this layer's copper SHAPE -> dim slate base
-        ax.imshow(base, origin="upper", extent=[xmin, xmax, ymax, ymin], aspect="equal",
+        ax.imshow(base, origin="upper", extent=_image_extent(res), aspect="equal",
                   cmap=base_cmap, vmin=0, vmax=1, interpolation="nearest")
-        ax.imshow(Tm, origin="upper", extent=[xmin, xmax, ymax, ymin], aspect="equal",
+        ax.imshow(Tm, origin="upper", extent=_image_extent(res), aspect="equal",
                   cmap=heat_cmap, vmin=vmin, vmax=vmax, interpolation="nearest")
         # POUR OUTLINES: trace this layer's filled ZONE boundaries in bright cyan so the
         # wide pours are UNMISTAKABLE as copper regions on the heatmap, not lost among the
         # equally-warm traces (the owner's "I can't see the pours on the dash").
-        zsegs = []
-        for z in board.Zones():
-            if not z.IsOnLayer(lid):
-                continue
-            pl = z.GetFilledPolysList(lid)
-            for oi in range(pl.OutlineCount()):
-                ol = pl.Outline(oi)
-                pts = [(ol.CPoint(k).x / 1e6, ol.CPoint(k).y / 1e6) for k in range(ol.PointCount())]
-                for i in range(len(pts)):
-                    zsegs.append((pts[i], pts[(i + 1) % len(pts)]))
+        zsegs = [list(ring.coords) for shape in polys
+                 for ring in (shape.exterior, *shape.interiors)]
         if zsegs:
             ax.add_collection(LineCollection(zsegs, colors="#00e5ff", linewidths=0.5, alpha=0.85))
         if segs:

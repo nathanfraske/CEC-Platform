@@ -1,4 +1,4 @@
-"""Native-metal support for the electrical sheet stencil.
+"""Native-metal support for the electrical and thermal sheet stencils.
 
 The center raster supplies candidate nodes. A pair of occupied pixels does
 not by itself imply a conductive edge. At each boundary cell clip the metal
@@ -10,7 +10,7 @@ from collections import defaultdict
 import numpy as np
 import shapely as sh
 
-from cec_filled_geometry import InvalidNativeFill, clip_rectangle, rings
+from cec_filled_geometry import clip_rectangle, polygons
 
 
 def conductors(board, layers, nets, include_traces, check, *, region=None, arc_evidence=None):
@@ -20,7 +20,11 @@ def conductors(board, layers, nets, include_traces, check, *, region=None, arc_e
     parts = defaultdict(list)
     for zone in board.Zones():
         net = zone.GetNetname()
-        if net not in nets or zone.GetIsRuleArea():
+        if (
+            net not in nets
+            or zone.GetIsRuleArea()
+            or not any(zone.IsOnLayer(lid) for lid in layers)
+        ):
             continue
         if not zone.IsFilled() or zone.NeedRefill():
             raise ValueError("thermal_fresh_zone_fill_required:" + net)
@@ -29,15 +33,7 @@ def conductors(board, layers, nets, include_traces, check, *, region=None, arc_e
                 check()
                 poly = zone.GetFilledPolysList(lid)
                 if poly.OutlineCount():
-                    # Fractured KiCad contours can contain a cut to a void.
-                    copy = k.SHAPE_POLY_SET(poly)
-                    copy.Unfracture()
-                    islands = []
-                    for i, shell, holes in rings(zone, name, copy, region):
-                        shape = sh.Polygon(shell.exterior, [h.exterior for h in holes])
-                        if not shape.is_valid:
-                            raise InvalidNativeFill(zone, name, i, None, sh.is_valid_reason(shape))
-                        islands.append(shape)
+                    islands = [shape for _, shape in polygons(zone, name, poly, region)]
                     if islands:
                         parts[net, name].append(sh.union_all(islands))
     for item in [*board.GetPads(), *board.GetTracks()]:
@@ -100,6 +96,7 @@ def face_widths(metal, mask, grid, check):
     partial = {}
     split = retries = verified_ties = 0
     samples = []
+    split_samples = []
 
     def record_tie(label, proof):
         nonlocal verified_ties
@@ -133,6 +130,13 @@ def face_widths(metal, mask, grid, check):
                 pieces = [g for g in sh.get_parts(p) if g.area > 1.0e-12]
                 if len(pieces) > 1:
                     split += 1
+                    if len(split_samples) < 8:
+                        split_samples.append(
+                            dict(
+                                xy_mm=[float(grid.xc[xx]), float(grid.yc[yy])],
+                                fragments=len(pieces),
+                            )
+                        )
                 center = sh.Point(grid.xc[xx], grid.yc[yy])
                 p = min(pieces, key=lambda g: (g.distance(center), -g.area), default=sh.Polygon())
             partial[int(at[loc])] = p
@@ -176,9 +180,123 @@ def face_widths(metal, mask, grid, check):
         verified_boundary_ties=verified_ties,
         boundary_tie_samples=samples,
         split_cells=split,
+        split_cell_samples=split_samples,
         blocked_links=blocked,
         narrowed_links=narrowed,
     )
+
+
+def _drill_voids(board, layers, check):
+    """Circumscribe nominal bore voids on pierced foils, including slotted pads."""
+    import pcbnew as k
+    from cec_assembly_envelope import polygon_from_native
+
+    voids = defaultdict(list)
+    for item in [*board.GetPads(), *board.GetTracks()]:
+        if isinstance(item, k.PCB_VIA):
+            check()
+            p = item.GetPosition()
+            radius = item.GetDrillValue() / 2e6
+            # Circumscribed 64-gon. Do not credit plating inside the bore.
+            hole = sh.Point(p.x / 1e6, p.y / 1e6).buffer(radius / np.cos(np.pi / 64), quad_segs=16)
+            span = [name for lid, name in layers.items() if item.IsOnLayer(lid)]
+        elif isinstance(item, k.PAD) and item.HasHole():
+            check()
+            poly = k.SHAPE_POLY_SET()
+            if not item.TransformHoleToPolygon(poly, 0, 1000, k.ERROR_OUTSIDE):
+                raise ValueError("thermal_drill_geometry:" + item.m_Uuid.AsString())
+            hole = polygon_from_native(poly)
+            span = layers.values()
+        else:
+            continue
+        if hole.is_empty or not hole.is_valid:
+            raise ValueError("thermal_drill_geometry:" + item.m_Uuid.AsString())
+        for name in span:
+            voids[name].append(hole)
+    return voids
+
+
+def heat_links(metals, grid, sheet_W_K, raster, check, *, voids=None, domain=None):
+    """Sum supported sheet conductance at each east/south face.
+
+    Each foil and net contributes independently. Evaluate the complete metal,
+    including inactive islands. A shared cell of the 2-D through-thickness
+    model still has one temperature, even for separate conductors within it.
+    """
+    links = np.zeros((2, grid.n))
+    audit = dict(
+        basis="same_net_same_foil_clipped_faces",
+        through_thickness_isothermal=True,
+        positive_faces=0,
+        blocked_links=0,
+        narrowed_links=0,
+        split_cells=0,
+        unresolved_sheets=0,
+        unresolved_sheet_samples=[],
+        split_cell_samples=[],
+        drill_sections=0,
+        exact_clip_retries=0,
+    )
+    for name, conductance in sheet_W_K.items():
+        check()
+        holes = (voids or {}).get(name, [])
+        audit["drill_sections"] += len(holes)
+        tree = sh.STRtree(holes) if holes else None
+        occupied = np.zeros_like(links)
+        for (net, layer), shape in metals.items():
+            if layer != name:
+                continue
+            check()
+            if domain is not None and not domain.covers(shape):
+                shape = shape.intersection(domain)
+            if tree is not None:
+                selected = tree.query(shape, predicate="intersects")
+                if len(selected):
+                    shape = shape.difference(sh.union_all(tree.geometries.take(selected)))
+            if shape.is_empty or shape.area == 0:
+                continue
+            mask = raster([shape], grid)
+            if not mask.any():
+                audit["unresolved_sheets"] += 1
+                if len(audit["unresolved_sheet_samples"]) < 12:
+                    audit["unresolved_sheet_samples"].append(
+                        dict(net=net, foil=name, area_mm2=shape.area, bounds_mm=list(shape.bounds))
+                    )
+                continue
+            fractions, evidence = face_widths(shape, mask, grid, check)
+            for row in evidence["split_cell_samples"]:
+                if len(audit["split_cell_samples"]) < 12:
+                    audit["split_cell_samples"].append(dict(net=net, foil=name, **row))
+            for key in ("split_cells", "blocked_links", "narrowed_links", "exact_clip_retries"):
+                audit[key] += evidence[key]
+            # face_widths leaves non-candidate entries at unity. Only use
+            # actual neighbors in this sheet, never the next row's first cell.
+            east, south = occupied.reshape(2, grid.ny, grid.nx)
+            fx, fy = fractions.reshape(2, grid.ny, grid.nx)
+            east[:, :-1] += fx[:, :-1] * (mask[:, :-1] & mask[:, 1:])
+            south[:-1] += fy[:-1] * (mask[:-1] & mask[1:])
+        audit["positive_faces"] += int(np.count_nonzero(occupied))
+        links += conductance * np.minimum(occupied, 1.0)
+    return links, audit
+
+
+def board_heat_links(board, layers, grid, sheet_W_K, raster, include_traces, check, use_outline):
+    from cec_thermal_domain import outline_shape
+
+    nets = {item.GetNetname() for item in [*board.Zones(), *board.GetTracks(), *board.GetPads()]}
+    arcs = []
+    sheets = conductors(board, layers, nets, include_traces, check, arc_evidence=arcs)
+    links, evidence = heat_links(
+        sheets,
+        grid,
+        sheet_W_K,
+        raster,
+        check,
+        voids=_drill_voids(board, layers, check),
+        domain=outline_shape(board) if use_outline else None,
+    )
+    evidence["arc_envelopes"] = arcs
+    return links, evidence
 
 
 def components(mask, fractions):

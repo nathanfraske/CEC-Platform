@@ -48,6 +48,7 @@ def _read_policy_identity():
     return dict(schema=1,modules={name:hashlib.sha256((root/name).read_bytes()).hexdigest()
         for name in ('cec_route_quality.py','cec_route_stubs.py','cec_route_loops.py',
                      'cec_route_foldbacks.py','cec_assembly_envelope.py','cec_fill_witness.py',
+                     'cec_filled_geometry.py','cec_fill_contours.py',
                      'cec_kelvin_copper_cut.py','cec_power_contours.py','cec_arc_copper.py',
                      'cec_route_fillets.py','cec_route_shortcuts.py','cec_hf_channel.py',
                      'cec_native_track_ports.py')})

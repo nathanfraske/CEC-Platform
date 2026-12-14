@@ -225,7 +225,7 @@ def coupon(workspace, args, out):
         return dict(
             result,
             report=str(report),
-            state="local_sensitivity" if result["sensitivity_within_limits"] else "review_required",
+            state="local_sensitivity" if result["local_screen_complete"] else "review_required",
         )
     data = json.loads((folder / "result.json").read_text())
     return dict(
@@ -233,5 +233,5 @@ def coupon(workspace, args, out):
         report=str(folder / "result.json"),
         endpoint=data["endpoint"],
         scope=data["scope"],
-        state="local_sensitivity",
+        state="local_sensitivity" if data["endpoint"]["spatial_geometry_verified"] else "review_required",
     )

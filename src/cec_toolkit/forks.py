@@ -207,9 +207,13 @@ class FoilMasks:
             if not zone.IsFilled() or zone.NeedRefill():
                 self.unknown_fills.append(uuid)
                 continue
-            poly = k.SHAPE_POLY_SET(zone.GetFilledPolysList(layer))
-            poly.Unfracture()
-            for island in parts(polyset(poly)):
+            from cec_filled_geometry import InvalidNativeFill, polygons
+            try:
+                shapes = list(polygons(zone, board.GetLayerName(layer), zone.GetFilledPolysList(layer)))
+            except InvalidNativeFill:
+                self.unknown_fills.append(uuid)
+                continue
+            for _, island in shapes:
                 add("fill", uuid, island)
         self.index = STRtree([shape for _, _, shape in self.records])
 

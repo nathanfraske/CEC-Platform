@@ -144,8 +144,12 @@ def decode_linear_hole_bridges(shape, deadline, *, max_vertices=200000):
     first, bridge_count, input_vertices, old_holes = edges(shape, True)
     if not bridge_count:
         raise native.Refused('actual_paired_native_hole_bridges_required')
-    decoded = shape.CloneDropTriangulation()
-    native._check_deadline(deadline); decoded.Unfracture(); native._check_deadline(deadline)
+    from cec_fill_contours import ContourError, rebuild
+    try:
+        decoded = rebuild(shape, lambda: native._check_deadline(deadline))
+    except ContourError as exc:
+        raise native.Refused('native_bridge_contours_or_boundary_edges_changed') from exc
+    native._check_deadline(deadline)
     last, _, output_vertices, new_holes = edges(decoded, False)
     if (first != last or new_holes-old_holes+decoded.OutlineCount()-shape.OutlineCount() != bridge_count):
         raise native.Refused('native_bridge_contours_or_boundary_edges_changed')

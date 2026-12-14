@@ -354,9 +354,7 @@ class FilledPlane:
                 continue
             if not z.IsFilled() or z.NeedRefill():
                 raise ValueError(f"Refill {net} on {layer} before measuring native reference copper")
-            # PCBNew fractures holes into bridge contours. Unfracture a private copy.
-            poly = pcb.SHAPE_POLY_SET(z.GetFilledPolysList(layer_id))
-            poly.Unfracture()
+            poly = z.GetFilledPolysList(layer_id)
             self.zone_count += 1
             self.native_zones.append(z)
             for _, shell, voids in rings(z, layer, poly):

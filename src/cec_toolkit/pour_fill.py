@@ -19,8 +19,7 @@ def _outline(polyset, k):
     from shapely.geometry import Polygon
 
     copy = k.SHAPE_POLY_SET(polyset)
-    # Authored outlines already contain explicit holes. Unfracture is for
-    # fractured saved-fill contours and would discard these authored cutouts.
+    # Authored reservations already carry explicit cutouts. Read them separately.
 
     def ring(chain):
         return [(chain.CPoint(i).x / 1e6, chain.CPoint(i).y / 1e6)
@@ -219,6 +218,19 @@ def audit_pour_fill(path, layers=None, profile=None):
             field = dict(layer=layer, net=net, status="unverified_geometry",
                          error=f"{type(error).__name__}: {error}")
             field.update(getattr(error, "finding", {}))
+            from cec_filled_geometry import InvalidNativeFill, invalid_outlines
+            if isinstance(error, InvalidNativeFill):
+                lid = board.GetLayerID(layer)
+                failures = (finding for z in board.Zones()
+                            if z.GetNetname() == net and z.IsOnLayer(lid) and not z.GetIsRuleArea()
+                            for finding in invalid_outlines(z, layer, z.GetFilledPolysList(lid)))
+                examples = []
+                count = 0
+                for finding in failures:
+                    count += 1
+                    if len(examples) < 64:
+                        examples.append(finding)
+                field.update(invalid_outline_count=count, invalid_outlines=examples)
             measured[layer, net] = (field, [])
     from cec_thermal_terminal_selection import scoped_pad_id
     items = {}

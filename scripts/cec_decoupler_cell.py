@@ -1867,7 +1867,7 @@ def _straight_filled_return_mm(board, pad, via, *, include_native_tracks=False):
     """
     from shapely.geometry import LineString, Point, Polygon
     from shapely.ops import unary_union
-    from shapely import make_valid
+    from cec_filled_geometry import InvalidNativeFill, polygons as saved_polygons
     if type(include_native_tracks) is not bool:
         raise ValueError('explicit_native_track_body_return_observation_required')
 
@@ -1884,9 +1884,8 @@ def _straight_filled_return_mm(board, pad, via, *, include_native_tracks=False):
                               for i in range(ring.PointCount())])
             if len(shell) >= 3:
                 shape = Polygon(shell, holes)
-                # KiCad may fracture a polygon into a self-touching outline
-                # to encode holes. Preserve those cutouts with make_valid.
-                rows.append(shape if shape.is_valid else make_valid(shape))
+                if shape.is_valid:
+                    rows.append(shape)
         return rows
 
     p, v = pad.GetPosition(), via.GetPosition()
@@ -1903,7 +1902,16 @@ def _straight_filled_return_mm(board, pad, via, *, include_native_tracks=False):
             if (not zone.GetIsRuleArea() and zone.IsFilled()
                     and zone.GetNetCode() == pad.GetNetCode()
                     and zone.IsOnLayer(layer)):
-                fills.extend(polygons(zone.GetFilledPolysList(layer)))
+                if zone.NeedRefill():
+                    continue
+                try:
+                    metal = list(saved_polygons(zone, board.GetLayerName(layer),
+                                                zone.GetFilledPolysList(layer), region=strip))
+                except InvalidNativeFill:
+                    # No direct-path credit from this fill. Independent native
+                    # strokes or other zones can still support a local path.
+                    continue
+                fills.extend(shape for _, shape in metal)
         for track in tracks:
             if (track.GetClass()!='PCB_TRACK' or track.GetNetCode()!=pad.GetNetCode()
                     or not track.IsOnLayer(layer) or track.GetWidth()<=0):
