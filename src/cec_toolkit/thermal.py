@@ -7,11 +7,12 @@ from pathlib import Path
 from .paths import native_path, sha
 
 
-def screen(board, modes, out, *, design=None):
+def screen(board, modes, out, *, design=None, pour_report=None):
     from .circuit_results import evaluate
     import cec_thermal2d as thermal
     from cec_thermal_overlay import _blend_thermal_verdict
     from cec_thermal_validation import scenario_inputs, sweep
+    from .pour_flow import Capture
 
     identity = sha(board)
     rows = []
@@ -44,10 +45,19 @@ def screen(board, modes, out, *, design=None):
         ):
             raise ValueError("Invalid thermal grid or rise budget")
         options = scenario_inputs(mode["scenario"], linear=mode.get("linear", False))
+        if pour_report is None:
+            from .pour_fill import audit_pour_fill
+
+            pour_report = audit_pour_fill(board, loaded=options.get("net_currents", {}))
+        if pour_report["board_sha256"] != identity:
+            raise ValueError("Thermal lane evidence belongs to another board")
+        capture = Capture(pour_report.get("power_lanes", {}))
+        options["sheet_observer"] = capture
         result = sweep(thermal.solve_board_thermal, board, grid_mm=grid, **options)
         verdict, _ = _blend_thermal_verdict(result, limit)
         meta = result.meta
         mesh = meta["mesh_review"]
+        capture.attach(mesh)
         samples = [q for q in mesh["runs"] if q["usable"]]
         # The largest excursion may come from an earlier, coarser grid.
         # A failed refinement can also leave the previous field in result.
@@ -89,6 +99,13 @@ def screen(board, modes, out, *, design=None):
                 id=mode["id"],
                 circuits=circuits,
                 verdict=verdict,
+                sheet_status=samples[-1]["sheet_status"] if samples else "unassessed",
+                sheet_advisories=sum(
+                    len(q["advisories"]) for q in samples[-1]["sheet_observations"]
+                )
+                if samples
+                else 0,
+                sheet_pitch_mm=samples[-1]["pitch_mm"] if samples else None,
                 field_status=(
                     "unavailable"
                     if not samples
@@ -132,6 +149,8 @@ def screen(board, modes, out, *, design=None):
         report=str(path),
         verdicts={q["id"]: q["verdict"] for q in rows},
         status={q["id"]: q["field_status"] for q in rows},
+        sheet_status={q["id"]: q["sheet_status"] for q in rows},
+        sheet_advisories={q["id"]: q["sheet_advisories"] for q in rows},
         field_checks_passed=all(q["verdict"] == "PASS" for q in rows),
     )
 
@@ -165,6 +184,8 @@ def run(workspace, args, out):
     # A conducting trace can legitimately carry heat across a break in a
     # required pour. Keep field quality and the declared foil test distinct.
     pour_review = False
+    fills = None
+    loaded = {n for m in modes for n in m.get("scenario", {}).get("net_currents", {})}
     pour_file = checked.parent / "pour-fill-profile.json"
     if (design and design["pours"]) or pour_file.is_file():
         from .design import enroll
@@ -174,7 +195,7 @@ def run(workspace, args, out):
         constraints = (
             json.loads(pour_file.read_text(encoding="utf-8-sig")) if pour_file.is_file() else None
         )
-        fills = audit_pour_fill(checked, profile=enroll(design, {}, constraints))
+        fills = audit_pour_fill(checked, profile=enroll(design, {}, constraints), loaded=loaded)
         if fills["board_sha256"] != native["checked_board_sha256"]:
             raise ValueError("Thermal and pour evidence identities disagree")
         fill_path = out / "pour-fill.json"
@@ -189,7 +210,15 @@ def run(workspace, args, out):
         native["pour_fill"] = dict(
             summary=counts, report=str(fill_path), review_required=pour_review
         )
-    thermal = screen(checked, modes, out, design=design)
+    if fills is None:
+        from .pour_fill import audit_pour_fill
+        from .review import _save
+
+        fills = audit_pour_fill(checked, loaded=loaded)
+        fill_path = out / "pour-fill.json"
+        _save(fill_path, fills)
+        native["pour_fill"] = dict(summary=fills["summary"], report=str(fill_path))
+    thermal = screen(checked, modes, out, design=design, pour_report=fills)
     if thermal["board_sha256"] != native["checked_board_sha256"]:
         raise ValueError("Thermal and native board identities disagree")
     return native | dict(

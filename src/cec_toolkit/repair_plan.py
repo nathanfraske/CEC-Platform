@@ -187,6 +187,17 @@ def group_actions(rows):
             )
         elif first["rule"] == "projected_reference_gap":
             detail = f"{info['total_gap_mm']:.3f} mm cumulative gap over {info['reference'][1]} on {info['reference'][0]}."
+        elif first["rule"] == "pour_throat":
+            detail = f"Advisory. {info['width_mm']:.4f} mm separating throat on saved fill."
+        elif first["rule"] == "pour_lane_interruption":
+            detail = f"Advisory. Local gap of {info['gap_mm']:.4f} mm despite a connected fill."
+        elif first["rule"] in ("low_branch_utilization", "sheet_current_concentration"):
+            arm = info["arm"]
+            detail = (
+                f"Advisory. {info['id']} at {info['cut_axis']}={info['cut_mm']:.4f} mm. "
+                f"{arm['signed_A']:.4g} A net, {arm['absolute_A']:.4g} A absolute, "
+                f"{arm['peak_A_mm2']:.4g} A/mm² peak on a {info['pitch_mm']:g} mm grid."
+            )
         elif group == "thermal":
             reasons = info["issues"] or list(set(info["dropped"].values())) or info["mesh_errors"]
             detail = " ".join([info["id"], info["field_status"], *sorted(reasons)[:3]])
@@ -199,6 +210,7 @@ def group_actions(rows):
             nets=sorted({q["net"] for q in batch if q["net"]}),
             layers=sorted({q["layer"] for q in batch if q["layer"]}),
             detail=detail,
+            advisory_only=bool(first.get("advisory_only")),
             action=first["action"],
             xy_mm=first["xy_mm"],
             protected=any(q["protected"] for q in batch),

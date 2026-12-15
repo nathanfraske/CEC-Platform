@@ -177,6 +177,10 @@ ACTIONS = {
     "abrupt_bend": "Check tangency and spacing before trying a shorter alternative.",
     "return": "Follow the signal over saved reference copper and verify the local return transfer.",
     "pour": "Inspect the filled throat, relief spokes and terminal contact on the named foil.",
+    "pour_throat": "Check the measured local cut against the required current path. Preserve reliefs and validate on a finer field.",
+    "pour_lane_interruption": "Inspect the two local arms and nearby antipads. Check where the current can actually detour.",
+    "sheet_current_concentration": "Review signed flow and face density here on another grid. Check actual copper and temperature before rerouting.",
+    "low_branch_utilization": "Trace the quiet arm to both ends and check its via access and parallel function before changing copper.",
     "route": "Check the specified conductor budget and the full path through its branches.",
     "fabrication": "Inspect the drill pair, local copper and chosen supplier floor before moving the hole.",
     "cross_part_mask_opening": "Inspect the shared opening on the plotted mask. Confirm solder isolation and assembly intent even for one net.",
@@ -494,16 +498,29 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
                     )
                     item["anchor_pins"] = bank.get("anchors", {}).get(row["reference"][1], [])
                 add("return", item, row["status"])
+    from .pour_flow import queue_rows
+
+    lanes = fills.get("power_lanes", {})
+    scope["power_lanes"] = lanes.get("coverage", "unassessed")
+    scope["sheet_current"] = lanes.get("electrical_status", "unassessed")
+    advisory = list(lanes.get("advisories", []))
+    for observed in lanes.get("fields_by_mode", []):
+        advisory.extend(queue_rows([observed], "external/" + observed["mode"], False))
     scope["thermal_modes"] = "unassessed"
     if "thermal_modes" in profile:
         from .thermal import screen
 
-        thermal = screen(board, profile["thermal_modes"], out, design=design)
+        thermal = screen(board, profile["thermal_modes"], out, design=design, pour_report=fills)
         reports.append(thermal)
         result["thermal"] = thermal
         scope["thermal_modes"] = "assessed" if thermal["field_checks_passed"] else "incomplete"
         for details in json.loads(Path(thermal["report"]).read_text())["modes"]:
             mode, verdict = details["id"], details["verdict"]
+            usable = [q for q in details["mesh"]["runs"] if q["usable"]]
+            if usable and usable[-1].get("sheet_status") == "diagnostic":
+                scope["sheet_current"] = "diagnostic"
+                advisory.extend(queue_rows(usable[-1]["sheet_observations"], mode,
+                                           details["grid_convergence_verified"]))
             if verdict != "PASS":
                 add(
                     "thermal",
@@ -517,6 +534,9 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
                     ),
                     "thermal_" + verdict.lower(),
                 )
+    for item in advisory:
+        add("pour", item)
+        rows[-1].update(advisory_only=True, priority=2)
     if "low_speed" in profile:
         import cec_manhattan_audit
 
@@ -560,16 +580,17 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
     )
     write_table(
         out / "repair-queue.csv",
-        "id priority site group rule net layer xy_mm roles connections protected native_ids action board_sha256".split(),
+        "id priority site group rule net layer xy_mm roles connections protected native_ids action board_sha256 advisory_only".split(),
         (dict(row, board_sha256=identity) for row in rows),
     )
     write_table(
         out / "repair-plan.csv",
-        "priority group rule nets layers detail action xy_mm protected witness_count target_ids board_sha256".split(),
+        "priority group rule nets layers detail action xy_mm protected witness_count target_ids board_sha256 advisory_only".split(),
         (dict(row, board_sha256=identity) for row in plan),
     )
     state = (
-        "findings" if rows or inventory or not craft.get("craft_ok") else "checked_declared_scope"
+        "findings" if any(not q.get("advisory_only") for q in rows)
+        or inventory or not craft.get("craft_ok") else "checked_declared_scope"
     )
     result.update(
         review_state=state,
@@ -588,6 +609,7 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
         ),
         repair_queue=dict(
             count=len(rows),
+            advisory_count=len(advisory),
             sites=len({r["site"] for r in rows}),
             by_priority=dict(Counter(str(r["priority"]) for r in rows)),
             by_rule=dict(Counter(q["rule"] for q in rows)),
@@ -723,6 +745,15 @@ def _preserved_contacts(board):
     )
 
 
+def _trial_counts(queue):
+    """Lane observations can neither admit a proposal nor veto an improvement."""
+    required, advisory = Counter(), Counter()
+    for row in queue["rows"] + queue["inventory"]:
+        bucket = advisory if row.get("advisory_only") else required
+        bucket[row["id"]] += 1
+    return required, advisory
+
+
 def trial(workspace, args, out):
     """Test the proposed board in isolation. A refused trial never moves HEAD."""
     from .receiving import bulk_receive
@@ -758,10 +789,8 @@ def trial(workspace, args, out):
         or before["policy_sha256"] != after["policy_sha256"]
     ):
         raise ValueError("Trial inputs, review policy or checked geometry changed")
-    a, b = [
-        Counter(row["id"] for row in queue["rows"] + queue["inventory"])
-        for queue in (before, after)
-    ]
+    a, previous_advisories = _trial_counts(before)
+    b, current_advisories = _trial_counts(after)
     reasons = []
     changes = None
     if before["design_intent"].get("profile_sha256") or before["design_intent"].get("product"):
@@ -788,7 +817,8 @@ def trial(workspace, args, out):
     # Losing a reference check or an entire selected connection must not
     # look like a repair just because the corresponding report row vanished.
     if old["review_scope"] != new["review_scope"] and any(
-        new["review_scope"][k] == "unassessed" and status != "unassessed"
+        k not in ("power_lanes", "sheet_current")
+        and new["review_scope"][k] == "unassessed" and status != "unassessed"
         for k, status in old["review_scope"].items()
     ):
         reasons.append("review_scope_lost")
@@ -833,6 +863,8 @@ def trial(workspace, args, out):
         added=list((b - a).elements()),
         disappeared=list((a - b).elements()),
         persisting=list((a & b).elements()),
+        advisories_added=list((current_advisories - previous_advisories).elements()),
+        advisories_disappeared=list((previous_advisories - current_advisories).elements()),
         native_introduced=list((current - prior).elements()),
         native_disappeared=list((prior - current).elements()),
         review_scope=after["scope"],

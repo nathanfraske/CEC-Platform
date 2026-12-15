@@ -121,6 +121,55 @@ The separate `copper_shortcut` check looks along open planar runs for non-neighb
 
 Both findings block critical nets. Bus and series flight withhold delay, and ordered intent withholds length and skew on affected nets even when native continuity passes. A clear screen does not exclude shorter folds or bypasses through branches, pads, planes and barrels. Keep the native cycle and fill checks. Deliberate parallel current paths require separate engineering review.
 
+## Automatic pour and current review
+
+Run the saved-fill survey without a profile, or add a `cec.pour-fill.v1` profile with just the endpoints. The same survey runs in `bulk_receive`, `board_review`, `board_thermal` and the saved-fill portion of `fab_margins`. The latter workflows use their own checked board. Keep the SHA-256 with every comparison.
+
+```sh
+node scripts/cec-mcp-host.mjs board run pour_fill_audit --json '{"board":"design/module.kicad_pcb"}'
+node scripts/cec-mcp-host.mjs board run pour_fill_audit --json '{"board":"design/module.kicad_pcb","profile":"design/pour-fill-profile.json","sheet_profile":"run/sheets.json"}'
+```
+
+Inspect `pour-fill.json` under `power_lanes.fields`. Each eligible net and foil is checked, even when the only declared role is Kelvin. Loaded nets and requested endpoint pairs get priority within the work limits.
+
+* `pour_throat` gives the local width and both opposing boundary points. Candidate pairs come from boundary samples spaced at most 0.25 mm apart, including interior rings. The check projects onto the actual segments, verifies clearance to the rest of the boundary and requires wider copper on both sides. A local slit test distinguishes a separating cut from a neck with another path on the same foil. Uniform strips need no local contraction. The minimum reported here is the smallest **detected** separating width.
+* `pour_lane_interruption` identifies a gap up to 0.60 mm between two local arms of the same connected fill. Nearby foreign objects must lie on opposite sides and include a via. Review each candidate UUID and position against the native clearance, authored cutouts and any intentional relief. The check cannot establish which object caused the gap or that a parallel feed was intended.
+* Every declared path gets a `disk_path_width` estimate when its endpoints can be assessed. The tool erodes saved metal by half the trial diameter and looks for a common remaining component at both endpoints. A point must be covered. A real terminal requires positive metal overlap. The search narrows the interval to 0.001 mm in ordinary board dimensions. The interval describes numerical resolution, not fabrication tolerance. Endpoint clearance can limit this width. The explicit `min_neck_mm` requirement and continuity verdict remain independent.
+
+This survey uses saved fills and their voids. It adds no trace, pad or barrel bridges and subtracts no additional holes absent from the fill geometry. The width search starts at 0.01 mm for local candidates. Components below 0.05 mm², work limits (32,000 boundary sites per component, 240,000 per board, 128 retained witnesses per field, 96 distinct endpoint estimates) and geometry errors appear in the report. Check `power_lanes.coverage`, field `issues` and per-path status even if ordinary fill decoding was complete.
+
+The queue includes up to three examples per geometric rule, net and foil. It prioritizes interruptions and separating throats with at least 1.3× wider shoulders and a smaller side of at least the larger of 0.25 mm² and twice the squared width. Further candidates remain in `selected_sites`. The queue and plan mark these and the field observations below as `advisory_only`. They never grant or deny private trial acceptance, set a design limit, authorize copper edits or establish ampacity.
+
+### Reading the signed sheet currents
+
+For declared thermal modes, `thermal-modes.json` contains `mesh.runs[].sheet_observations` on usable grids. The solver observes signed links before hotspot ranking. The repair queue uses the finest usable run and records its pitch. If a subsequent refinement failed, its earlier result stays diagnostic. Thermal grid convergence cannot prove local current convergence. Check both grids, terminal attachment, lost links, return conductors and the board stack before drawing conclusions.
+
+The nearest Cartesian cut across each throat, or beside an obstruction at a nearby land, samples all modeled sheet metal including traces and pads. Each contiguous arm must meet the same saved component within a 6 mm transverse search. These are local projections. The two arms need not share terminals. The report separates net current, sum of absolute currents, effective width, directional loss per mm and peak face density. A near-zero signed sum may hide substantial counterflow.
+
+* `low_branch_utilization` needs at least three faces, at least two grid pitches and 10% of the observed width, at most 5% of the absolute current, and another arm carrying at least 5% of load.
+* `sheet_current_concentration` needs at least 5% of load. A dominant arm carrying at least half of local absolute flow must reach twice the width-weighted section mean density, or a throat must have twice the mean loading of both neighboring sections at comparable through-current (within 20%).
+
+No usable field means `unassessed`. A ranked hotspot list cannot reconstruct a quiet branch. Look for omitted cuts in each mode's `issues`. The limits are 72 cut locations per field and two million links per solve observation or export.
+
+### Replaying a signed field
+
+An optional `sheet_profile` on `pour_fill_audit` or `bulk_receive` uses `cec.pour-sheets.v1`. Supply the SHA-256 of the exact checked file, copper layer names in physical order and up to eight unique mode/net exports. Optional `native_board_sha256` additionally binds the KiCad serialization. For a cropped export specify `bounds_mm` as [xmin, ymin, xmax, ymax]. The tool withholds sections when a declared crop could truncate an arm.
+
+```json
+{
+  "format": "cec.pour-sheets.v1",
+  "board_sha256": "<checked file SHA-256>",
+  "layers": ["F.Cu", "B.Cu"],
+  "fields": [{
+    "mode": "full-load", "net": "VCC", "file": "supply.npy",
+    "sha256": "<array file SHA-256>", "pitch_mm": 0.08, "current_A": 4,
+    "foil_mm": [0.035, 0.035], "scope": "Complete signed sheet links for VCC"
+  }]
+}
+```
+
+Each row of the float64 NumPy array contains the zero-based layer index, face x and y in mm, axis (1 for x, 0 for y), signed A in increasing board coordinates, mW, supported width in mm and unsigned A/mm². Include quiet links. Files are relative to the manifest. Identity, finite values, grid alignment, duplicate faces and consistency of density with current, width and thickness are checked. The importer cannot independently verify omitted links, boundary conditions or convergence. Review `power_lanes.fields_by_mode` with the producing solve and use the native solver when possible.
+
 ## Thermal validation
 
 `board_thermal` looks for the board’s `pcb-intent.json`. When the project has no design file it accepts a profile containing `thermal_modes`. It refills independently and runs the same modes as `bulk_receive`. For a single saved-fill diagnostic, the standalone `--scenario` file contains only the inner scenario object.

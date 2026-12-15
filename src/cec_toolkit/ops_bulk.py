@@ -110,7 +110,8 @@ TOOLS = [
         "bulk",
         "Refill a private copy, check DRC, connectivity, parity/ERC and whole-board engineering intent. Inspect review_state and repair_queue.",
         "@receiving.bulk_receive",
-        params=(session, optional_revision, *review_inputs),
+        params=(session, optional_revision, *review_inputs,
+                file("sheet_profile", "Optional signed sheet export for the exact checked revision.", True)),
     ),
     Tool(
         "bulk_trim_stub",

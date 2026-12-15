@@ -291,7 +291,9 @@ def bulk_receive(workspace, args, out, *, trial_board=None):
     from .pour_fill import audit_pour_fill
 
     try:
-        fills = audit_pour_fill(Path(checked["board"]), profile=profile)
+        loaded = {net for mode in policy.get("thermal_modes", [])
+                  for net in mode["scenario"].get("net_currents", {})}
+        fills = audit_pour_fill(Path(checked["board"]), profile=profile, loaded=loaded)
     except Exception as exc:
         fills = dict(
             board_sha256=result["checked_board_sha256"],
@@ -299,6 +301,15 @@ def bulk_receive(workspace, args, out, *, trial_board=None):
             summary={},
             error=f"{type(exc).__name__}: {exc}",
         )
+    if "sheet_profile" in args and "power_lanes" in fills:
+        from .pour_flow import attach_imported
+        import pcbnew as k
+
+        attach_imported(fills["power_lanes"], native_path(args["sheet_profile"], workspace),
+                        fills["board_sha256"], k.LoadBoard(str(checked["board"])))
+        fills["summary"].update(lane_electrical_status=fills["power_lanes"]["electrical_status"],
+                                flow_advisories=sum(len(m["advisories"])
+                                    for m in fills["power_lanes"]["fields_by_mode"]))
     fill_report = out / "pour-fill.json"
     fill_report.write_text(json.dumps(fills, indent=2) + "\n", encoding="utf-8")
     result["pour_fill"] = dict(

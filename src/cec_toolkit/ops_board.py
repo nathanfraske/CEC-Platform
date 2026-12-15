@@ -115,6 +115,7 @@ TOOLS = [
             board,
             Param("layers", "strings", "Optional distinct native copper foils; default all enabled foils.", True),
             file("profile", "Optional cec.pour-fill.v1 terminal connections, paths and fill-fraction requirements.", True),
+            file("sheet_profile", "Optional hash-bound cec.pour-sheets.v1 signed face currents for a local lane review.", True),
         ),
     ),
     Tool(

@@ -2012,7 +2012,8 @@ def solve_board_thermal(board_path,
                         time_budget_s=None,
                         raster_topology_limits=None,
                         raster_topology_receipt=None,
-                        continuation_dir=None):
+                        continuation_dir=None,
+                        sheet_observer=None):
     """2.5D electro-thermal solve on a real board.
 
     stackup_oz:   optional dict std-layer -> oz-equivalent copper thickness.
@@ -2602,6 +2603,10 @@ def solve_board_thermal(board_path,
                 jmaps, jrecords = _current_field_from_solution(
                     sol, grid, width_frac=wfrac_by_layer, oz_by_layer=oz_by_layer,
                     total_current_A=I, net=net)
+                # The later peak ranking drops most of the links, including
+                # quiet arms. Inspect the complete, balanced signed solution.
+                if sheet_observer is not None:
+                    sheet_observer(net, grid, I, jrecords, sol)
             total_joule += tW
             net_copper_joule_W[net] = float(tW)
             per_net_maxK[net] = maxK

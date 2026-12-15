@@ -2,6 +2,7 @@
 
 import json
 import math
+from pathlib import Path
 
 from .paths import native_path, sha
 
@@ -193,11 +194,12 @@ def _probe(pieces, points, explicit):
                 note="Probe gaps do not imply disconnection: a continuous pour may go around a void.")
 
 
-def audit_pour_fill(path, layers=None, profile=None):
+def audit_pour_fill(path, layers=None, profile=None, *, sheet_profile=None, loaded=()):
     import pcbnew as k
     from cec_swig_guard import pin
 
     pin()
+    path = Path(path)
     identity = sha(path)
     requests = _profile(profile, identity)
     board = k.LoadBoard(str(path))
@@ -241,7 +243,10 @@ def audit_pour_fill(path, layers=None, profile=None):
         for key in keys:
             # An unqualified duplicate can never choose the last pad silently.
             items[key] = item if key not in items else None
+    from .pour_lanes import estimate_width, survey
+
     connections = []
+    widths = {}
     for request in requests:
         field, pieces = measured[request["layer"], request["net"]]
         row = {key: request[key] for key in ("id", "net", "layer")}
@@ -251,6 +256,20 @@ def audit_pour_fill(path, layers=None, profile=None):
             endpoints = [_endpoint(request[side], board, k, request["net"], request["layer"], items, pieces)
                          for side in ("source", "sink")]
             common = sorted(set(endpoints[0]["component_ids"]) & set(endpoints[1]["component_ids"]))
+            key = (request["layer"], request["net"],
+                   json.dumps([request["source"], request["sink"]], sort_keys=True))
+            if key not in widths:
+                def reaches(cores):
+                    ends = [_endpoint(request[side], board, k, request["net"], request["layer"], items, cores)
+                            for side in ("source", "sink")]
+                    return bool(set(ends[0]["component_ids"]) & set(ends[1]["component_ids"]))
+
+                try:
+                    widths[key] = (estimate_width(pieces, common, reaches) if len(widths) < 96
+                                   else dict(status="unassessed", reason="endpoint_estimate_budget"))
+                except Exception as error:
+                    widths[key] = dict(status="unassessed", reason=f"{type(error).__name__}: {error}")
+            row["disk_path_width"] = widths[key]
             row.update(source=endpoints[0], sink=endpoints[1], common_component_ids=common,
                        continuous=bool(common), status="continuous" if common else "separate_or_uncovered")
             enough = (field.get("fill_fraction") is not None
@@ -290,24 +309,33 @@ def audit_pour_fill(path, layers=None, profile=None):
                                           or row.get("meets_neck_screen") is False
                                           or row.get("meets_requested_fill_fraction") is False for row in connections),
                    connections_unverified=sum(row.get("continuous") is None for row in connections))
+    lanes = survey(board, k, path, measured, set(loaded) | {q["net"] for q in requests})
+    if sheet_profile is not None:
+        from .pour_flow import attach_imported
+
+        attach_imported(lanes, sheet_profile, identity, board)
+    summary.update(lane_coverage=lanes["coverage"], lane_advisories=len(lanes["advisories"]),
+                   lane_electrical_status=lanes["electrical_status"],
+                   flow_advisories=sum(len(mode["advisories"]) for mode in lanes.get("fields_by_mode", [])))
     if sha(path) != identity:
         raise ValueError("Board changed during the saved-pour audit")
     return dict(format="cec.pour-fill-report.v1", board_sha256=identity,
-                complete=not unverified, summary=summary, fields=rows, connections=connections,
+                complete=not unverified, summary=summary, fields=rows, connections=connections, power_lanes=lanes,
                 within_declared_intent=bool(connections) and not (unverified or summary["connections_failed"]),
                 endpoint_coverage="declared" if connections else "unassessed",
                 geometry_basis="Actual saved zone fill and native voids; no trace, pad or via bridges added.",
                 component_area_review_floor_mm2=1e-6,
-                limitations="Geometry only, not ampacity, thermal, minimum-neck-width or fabricated-metal qualification. "
-                            "Drill metal and current distribution require their own audits. A single connected "
-                            "component can still contain a severe narrow neck. No electrical source/load is inferred.",
+                limitations="Local necks and field observations are advisory. No ampacity, thermal or fabrication "
+                            "qualification. No electrical source/load is inferred.",
                 release_authority=False)
 
 
 def run(workspace, args, out):
     profile = (json.loads(native_path(args["profile"], workspace).read_text(encoding="utf-8-sig"))
                if "profile" in args else None)
-    result = audit_pour_fill(native_path(args["board"], workspace), args.get("layers"), profile)
+    sheet = native_path(args["sheet_profile"], workspace) if "sheet_profile" in args else None
+    result = audit_pour_fill(native_path(args["board"], workspace), args.get("layers"), profile,
+                             sheet_profile=sheet)
     destination = out / "pour-fill.json"
     destination.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return dict(board_sha256=result["board_sha256"], complete=result["complete"],
