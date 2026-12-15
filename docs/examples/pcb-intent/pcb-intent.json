@@ -155,7 +155,7 @@
         "J2": 2,
         "J3": 0
       },
-      "grid_mm": 0.5,
+      "grid_mm": 0.2,
       "rise_limit_K": 10,
       "linear": true,
       "boundary": {
@@ -169,7 +169,7 @@
         "J2": 1.5,
         "J3": 0.5
       },
-      "grid_mm": 0.5,
+      "grid_mm": 0.2,
       "rise_limit_K": 10,
       "linear": true,
       "boundary": {

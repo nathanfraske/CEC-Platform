@@ -95,6 +95,7 @@ def face_widths(metal, mask, grid, check):
     sh.prepare(metal)
     partial = {}
     split = retries = verified_ties = 0
+    off_center = empty = 0
     samples = []
     split_samples = []
 
@@ -139,6 +140,10 @@ def face_widths(metal, mask, grid, check):
                         )
                 center = sh.Point(grid.xc[xx], grid.yc[yy])
                 p = min(pieces, key=lambda g: (g.distance(center), -g.area), default=sh.Polygon())
+            if p.is_empty:
+                empty += 1
+            elif not inside[loc]:
+                off_center += 1
             partial[int(at[loc])] = p
     fractions = np.ones((2, grid.n), dtype=np.float32)
     edges = set()
@@ -176,6 +181,8 @@ def face_widths(metal, mask, grid, check):
         fractions[direction, a] = frac
     return fractions, dict(
         checked_partial_cells=len(partial),
+        empty_cells=empty,
+        off_center_cells=off_center,
         exact_clip_retries=retries,
         verified_boundary_ties=verified_ties,
         boundary_tie_samples=samples,
@@ -235,6 +242,7 @@ def heat_links(metals, grid, sheet_W_K, raster, check, *, voids=None, domain=Non
         unresolved_sheet_samples=[],
         split_cell_samples=[],
         drill_sections=0,
+        drill_rim_cells=0,
         exact_clip_retries=0,
     )
     for name, conductance in sheet_W_K.items():
@@ -249,21 +257,33 @@ def heat_links(metals, grid, sheet_W_K, raster, check, *, voids=None, domain=Non
             check()
             if domain is not None and not domain.covers(shape):
                 shape = shape.intersection(domain)
+            if shape.is_empty or shape.area == 0:
+                continue
+            # Barrel heat is deposited in cells crossed by the wall. Their
+            # centers can sit inside a bore. Use the undrilled land only for
+            # candidate selection, then clip every face to the pierced foil.
+            # A wholly empty cell has no supported face in any direction.
+            mask = raster([shape], grid)
             if tree is not None:
                 selected = tree.query(shape, predicate="intersects")
                 if len(selected):
                     shape = shape.difference(sh.union_all(tree.geometries.take(selected)))
             if shape.is_empty or shape.area == 0:
                 continue
-            mask = raster([shape], grid)
-            if not mask.any():
+            sampled = np.count_nonzero(mask)
+            if sampled:
+                fractions, evidence = face_widths(shape, mask, grid, check)
+                audit["drill_rim_cells"] += evidence["off_center_cells"]
+                sampled -= evidence["empty_cells"] + evidence["off_center_cells"]
+            # Retain the refinement hold if the whole sheet lacks even one
+            # directly sampled metal center. Rim fragments cannot clear it.
+            if not sampled:
                 audit["unresolved_sheets"] += 1
                 if len(audit["unresolved_sheet_samples"]) < 12:
                     audit["unresolved_sheet_samples"].append(
                         dict(net=net, foil=name, area_mm2=shape.area, bounds_mm=list(shape.bounds))
                     )
                 continue
-            fractions, evidence = face_widths(shape, mask, grid, check)
             for row in evidence["split_cell_samples"]:
                 if len(audit["split_cell_samples"]) < 12:
                     audit["split_cell_samples"].append(dict(net=net, foil=name, **row))

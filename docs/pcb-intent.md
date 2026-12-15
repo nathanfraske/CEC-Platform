@@ -15,6 +15,8 @@ node scripts/cec-mcp-host.mjs board run bulk_receive --json '{"session":"<sessio
 
 Use the session and revision returned by `bulk_begin`. The demo should return four continuous pour checks, a backed DATA trace and two passing three-grid screens. Removing both ground vias leaves the front-side terminals joined and the back ground island floating. The routing review reports `reference_island_without_anchor` even though the projected gap is zero. The [regressions](../tests/test_pcb_intent.py) also exercise a missing supply pour, a tightened voltage budget, an unauthorized pour edit and a successful width repair.
 
+Both demo modes start at 0.20 mm, the radius of the ground via bores. They repeat at 0.10 and 0.05 mm. At the former 0.50 mm starting pitch some refined cells contained separate pieces of the annulus. Those grids require review. Inspect `mesh.runs[].thermal_face_support` when selecting a starting pitch for a different board.
+
 ## Review a set of projects
 
 From the repository root, run the [eleven-project request](examples/pcb-intent/cec-boards.json) or supply your own list of distinct native board paths. Paths resolve from the board workspace.

@@ -49,6 +49,14 @@ def screen(board, modes, out, *, design=None):
         meta = result.meta
         mesh = meta["mesh_review"]
         samples = [q for q in mesh["runs"] if q["usable"]]
+        # The largest excursion may come from an earlier, coarser grid.
+        # A failed refinement can also leave the previous field in result.
+        worst = max(samples, key=lambda q: q["rise_K"], default=None)
+        converged = (
+            meta.get("grid_convergence_verified") is True
+            and len(samples) == len(mesh["runs"]) == 3
+            and not mesh["errors"]
+        )
         if samples and any(
             not math.isfinite(x) or x < 0 for q in samples for x in q["terminal_span_mV"].values()
         ):
@@ -93,8 +101,12 @@ def screen(board, modes, out, *, design=None):
                 unassessed_limits=unavailable,
                 issues=issues,
                 rise_limit_K=limit,
-                worst_rise_K=max((q["rise_K"] for q in samples), default=None),
+                worst_rise_K=worst["rise_K"] if worst else None,
+                worst_rise_pitch_mm=worst["pitch_mm"] if worst else None,
+                grid_convergence_verified=converged,
+                converged_rise_K=samples[-1]["rise_K"] if converged else None,
                 energy=meta.get("energy_balance"),
+                energy_pitch_mm=result.grid_mm if meta.get("energy_balance") else None,
                 mesh=mesh,
                 topology=meta["raster_topology"],
                 stack_assumptions=meta.get("stack_assumptions"),
@@ -216,7 +228,9 @@ def coupon(workspace, args, out):
         "--solve",
     ]
     subprocess.run(
-        command, check=True, stdin=subprocess.DEVNULL,
+        command,
+        check=True,
+        stdin=subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if args["variant"] == "compare":
@@ -233,5 +247,7 @@ def coupon(workspace, args, out):
         report=str(folder / "result.json"),
         endpoint=data["endpoint"],
         scope=data["scope"],
-        state="local_sensitivity" if data["endpoint"]["spatial_geometry_verified"] else "review_required",
+        state="local_sensitivity"
+        if data["endpoint"]["spatial_geometry_verified"]
+        else "review_required",
     )

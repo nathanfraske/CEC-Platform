@@ -55,6 +55,7 @@ def observe(result):
             board_outline_used=bool(meta.get("board_outline_used")),
         ),
         rise_K=result.max_T - result.ambient if ok else None,
+        energy=energy or None,
         currents_A=requested,
         copper_W=power,
         component_W=energy.get("component_W"),

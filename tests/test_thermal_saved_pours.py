@@ -176,6 +176,27 @@ def test_heat_conservation_against_independent_four_node_network(kind):
     assert links[0, 3] == links[0, 7] == 0
 
 
+def test_wall_cell_has_only_its_supported_faces_even_when_center_is_drilled():
+    grid = th.Grid(0, 0, 3, 2, 1)
+    sheet = {("P", "F"): sh.box(0, 0, 3, 2)}
+    # The center of cell 1 is in a slot. Half the common face with the
+    # next row still has copper, and the remaining foil wraps around the tip.
+    links, audit = _links(sheet, grid, voids={"F": [sh.box(1.25, 0.25, 1.75, 1.25)]})
+    assert audit["drill_rim_cells"] == 1 and audit["split_cells"] == 0
+    assert links[1, 1] == pytest.approx(0.005)
+    # A completely drilled cell cannot couple to either neighbor.
+    links, _ = _links(sheet, grid, voids={"F": [sh.box(0.95, -0.1, 2.05, 2.1)]})
+    assert links[0, 0] == links[0, 1] == links[1, 1] == 0
+    # Extending the slot through both cells separates left from right.
+    links, audit = _links(sheet, grid, voids={"F": [sh.box(1.25, -0.1, 1.75, 2.1)]})
+    assert audit["split_cells"] == 2
+    assert links[0, 0] * links[0, 1] == 0
+    # Only an unsampled rim remains. The refinement hold must survive.
+    land = {("P", "F"): sh.box(1.1, 0.1, 1.9, 0.9)}
+    links, audit = _links(land, grid, voids={"F": [sh.box(1.2, 0.2, 1.8, 0.8)]})
+    assert audit["unresolved_sheets"] == 1 and not links.any()
+
+
 def test_partial_faces_add_only_supported_foil_width():
     g = th.Grid(0, 0, 4, 2, 1)
     p = sh.box(0, 0.25, 4, 0.75)
@@ -222,6 +243,45 @@ def _coupon():
     board = k.LoadBoard(str(src))
     zone = next(iter(board.Zones()))
     return board, zone
+
+
+@pytest.mark.parametrize("refuse_last", [False, True])
+def test_summary_keeps_power_and_rise_bound_to_their_grid(tmp_path, monkeypatch, refuse_last):
+    import json
+    from pathlib import Path
+
+    from cec_toolkit.thermal import screen
+
+    folder = Path(__file__).resolve().parents[1] / "docs/examples/pcb-review/solid"
+    modes = json.loads((folder / "pcb-review-profile.json").read_bytes())["thermal_modes"]
+    solve = th.solve_board_thermal
+
+    def trial(*args, **kwargs):
+        result = solve(*args, **kwargs)
+        if refuse_last and kwargs["grid_mm"] == 0.125:
+            result.meta.update(
+                operation_complete=False, operation_refusal="topology_grid_cell_limit"
+            )
+        return result
+
+    monkeypatch.setattr(th, "solve_board_thermal", trial)
+    receipt = screen(folder / "coupon.kicad_pcb", modes, tmp_path)
+    row = json.loads(Path(receipt["report"]).read_bytes())["modes"][0]
+    coarse, middle, fine = row["mesh"]["runs"]
+    assert row["worst_rise_pitch_mm"] == coarse["pitch_mm"] == 0.5
+    assert row["worst_rise_K"] == coarse["rise_K"]
+    retained = middle if refuse_last else fine
+    assert row["energy_pitch_mm"] == retained["pitch_mm"]
+    assert row["energy"] == retained["energy"] != coarse["energy"]
+    for run in (coarse, retained):
+        assert run["energy"]["copper_W"] == pytest.approx(run["copper_W"]["BUS"])
+    if refuse_last:
+        assert fine["refusal"] == "topology_grid_cell_limit"
+        assert not row["grid_convergence_verified"] and row["converged_rise_K"] is None
+        assert row["field_status"] == "incomplete" and row["verdict"] != "PASS"
+    else:
+        assert row["grid_convergence_verified"] and row["converged_rise_K"] == fine["rise_K"]
+        assert row["field_status"] == "computed" and row["verdict"] == "PASS"
 
 
 def test_dcir_subcell_gap_opens_at_identical_occupancy():
