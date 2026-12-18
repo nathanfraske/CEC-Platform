@@ -63,11 +63,10 @@ else
   printf '  skip: python3 not available\n'
 fi
 
-printf '==> host test suites (AM-02 corpus anchors + prompt-tier-audit / EI-02 control-lane; all pcbnew-free)\n'
+printf '==> corpus, extractor, routing, placement and thermal suites (KiCad Python)\n'
 if command -v python3 >/dev/null 2>&1; then
-  # M3 (new-impl audit): the prompt-audit / auditor-dispatch / EI-02 control-lane suites cover code this
-  # branch changes and were CI-only -- run them in the checklist too so a regression cannot pass the
-  # local disaster-recovery gate (CLAUDE.md WSL-ephemeral policy warns against relying on manual runs).
+  # Run the same modules locally and in CI. Use a KiCad Python environment
+  # with the board-tools dependencies so the native imports are exercised.
   python3 -W ignore -m unittest \
     tests.test_measurement_claims_corpus \
     tests.test_fault_phenomenology_corpus \
@@ -78,16 +77,16 @@ if command -v python3 >/dev/null 2>&1; then
     tests.test_wave_new_best_thermal \
     tests.test_thermal2d_determinism \
     tests.test_locked_residue \
-    tests.test_wave_prune \
+    tests.test_cl19_eval \
     tests.test_anneal_vectorized \
     tests.test_stagger_feedback \
     tests.test_ei02_control_lane \
     tests.test_placer_oracle \
     tests.test_cec_seats \
     tests.test_fs_actuator \
-    tests.test_actuation_lever >/dev/null 2>&1 \
-    && printf '  ok: host suites pass\n' \
-    || { printf 'FAIL: a host suite is red (corpus AM-02 anchor or a prompt-audit / EI-02 regression)\n' >&2; status=1; }
+    tests.test_actuation_lever \
+    && printf '  ok: checklist suites pass\n' \
+    || { printf 'FAIL: checklist test suites failed. See unittest output above.\n' >&2; status=1; }
 else
   printf '  skip: python3 not available\n'
 fi

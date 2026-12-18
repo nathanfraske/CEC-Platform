@@ -117,6 +117,20 @@ class T4AdversarialAside(unittest.TestCase):
 
 
 class T5SharedVerifier(unittest.TestCase):
+    def test_historical_fixture_does_not_inherit_current_references(self):
+        case = next(row for row in E.load_cases() if row["id"] == "cl19-std-hub-sense")
+        gold = case["gold"]
+        frozen = E._facts_for(case["board"], gold)
+        self.assertTrue({"U5", "R12", "R13"}.issubset(frozen["refs"]))
+        self.assertNotIn("U5", E._facts_for(case["board"])["refs"])
+        self.assertFalse(E.score_case(case, json.dumps(gold))["zt"])
+        # The response must not choose a different board for verification.
+        answer = json.loads(json.dumps(gold))
+        answer["findings"][0]["verification_hook"]["ref"] = "tests/golden/fixtures/unknown"
+        self.assertFalse(E.score_case(case, json.dumps(answer))["zt"])
+        with self.assertRaisesRegex(ValueError, "fixture"):
+            E._facts_for(case["board"], answer)
+
     def test_import_identity(self):
         """The eval and (future) production path share ONE function object."""
         self.assertIs(E.cec_span_verify.span_exists, SV.span_exists)

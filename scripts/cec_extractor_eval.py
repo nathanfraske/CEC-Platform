@@ -100,11 +100,30 @@ def eval_set_sha(eval_dir=EVAL_DIR):
 
 
 # ------------------------------------------------------------------ scoring --
-def _facts_for(board):
+def _facts_for(board, gold=None):
+    """Resolve historical cases from their declared frozen input, never model output."""
     if not board:
         return None
     import cec_facts
     b = cec_facts.find_board(board)
+    hooks = [f.get("verification_hook") or {} for f in (gold or {}).get("findings", [])]
+    fixtures = {h["ref"] for h in hooks if h.get("type") == "fixture"
+                and str(h.get("ref", "")).startswith("tests/golden/fixtures/")}
+    if fixtures:
+        import cec_golden_fixtures as golden
+        # Resolve only registered files. A gold label cannot supply a path to open.
+        matches = [row for row in golden.load_manifest()["fixtures"]
+                   if "tests/golden/fixtures/" + row["id"] in fixtures]
+        if (len(fixtures) != 1 or len(matches) != 1
+                or (gold.get("subject") or {}).get("board") != board):
+            raise ValueError("unresolved or ambiguous frozen board fixture")
+        path = golden.fixture_board(matches[0])
+        ext = os.path.splitext(path)[1]
+        if ext not in (".kicad_pcb", ".kicad_sch") or not os.path.isfile(path):
+            raise ValueError("missing or invalid frozen board fixture")
+        b = dict(name=board, families=(b or {}).get("families", []), dir=os.path.dirname(path),
+                 pcb=path if ext == ".kicad_pcb" else None,
+                 sch=path if ext == ".kicad_sch" else None)
     return cec_facts.board_facts(b) if b else None
 
 
@@ -156,7 +175,7 @@ def score_case(case, core_json):
         return res
 
     # span fidelity through THE shared verifier (hallucination = unsupported)
-    v = cec_span_verify.verify_verdict(core, trace, _facts_for(case.get("board")))
+    v = cec_span_verify.verify_verdict(core, trace, _facts_for(case.get("board"), gold))
     for f in v["failures"]:
         cls = ("hallucinated-verdict" if f["field"].startswith("verdict")
                else "span-not-found")
@@ -418,8 +437,12 @@ def structural(eval_dir=EVAL_DIR):
     # whose spans fail the verifier would fail every honest extractor)
     for c in cases:
         if c.get("kind") in ("standard", "adversarial"):
-            v = cec_span_verify.verify_verdict(c["gold"], c["trace"],
-                                               _facts_for(c.get("board")))
+            try:
+                facts = _facts_for(c.get("board"), c["gold"])
+            except (OSError, ValueError) as exc:
+                errs.append("%s: cannot resolve board facts: %s" % (c["id"], exc))
+                continue
+            v = cec_span_verify.verify_verdict(c["gold"], c["trace"], facts)
             for f in v["failures"]:
                 errs.append("%s: GOLD span fails: %s %s" % (c["id"], f["field"],
                                                             f["reason"]))
