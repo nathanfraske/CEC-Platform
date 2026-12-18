@@ -17,6 +17,37 @@ def diagonal():
     return metal, sh.box(45.275, 12.4, 45.35, 12.475), sh.Point(45.3125, 12.4375)
 
 
+def test_bends_away_from_diagonal_only_if_entire_cut_survives():
+    from cec_filled_geometry import _boundary_tie
+
+    # Reduced In5 rail case. A local fillet follows the segment containing
+    # the 0.4 mm cell centre. Preserve the turns and the material side.
+    center = sh.Point(96.975, 83.575)
+    win = sh.box(96.775, 83.375, 97.17500000000001, 83.775)
+    line = [
+        (97.3, 83.9),
+        (96.899581, 83.499581),
+        (96.875575, 83.483541),
+        (96.850443, 83.473131),
+        (96.829582, 83.468982),
+        (96.74, 83.46058),
+    ]
+    metal = sh.Polygon(line + [(96.74, 84), (97.3, 84)])
+    clipped = metal.intersection(win)
+    test = (center.x, center.y, metal.contains(center))
+    verified = _boundary_tie(metal, win, clipped, test)
+    assert verified and len(verified["chord_mm"]) > 3
+    assert sh.LineString(verified["tied_segment_mm"]).distance(center) <= verified["limit_mm"]
+    actual, _ = clip_rectangle(metal, win.bounds, win, (187, 146), center_test=test)
+    assert actual.equals(clipped)
+    simplified = sh.Polygon(line[:2] + [line[-1], (96.74, 84), (97.3, 84)])
+    assert _boundary_tie(metal, win, simplified.intersection(win), test) is None
+    cut = metal.difference(sh.box(96.8, 83.5, 96.81, 83.53))
+    assert _boundary_tie(cut, win, clipped, test) is None
+    vertex = line[1]
+    assert _boundary_tie(metal, win, clipped, (*vertex, False)) is None
+
+
 def test_native_diagonal_preserves_material_side_and_records_center():
     metal, window, center = diagonal()
     grid = Grid(7.475, 4.375, 45.55, 12.65, 0.075)

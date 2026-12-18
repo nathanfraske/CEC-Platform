@@ -7,6 +7,30 @@ from pathlib import Path
 from .paths import native_path, sha
 
 
+def _mesh_follow_up(board, out, identity, design, rows):
+    """Point failed, supported compiled modes to a separate diagnostic."""
+    from .thermal_mesh import _compiled_mode
+
+    compiled = out / "design-intent.json"
+    if not design or design.get("board_sha256") != identity or not compiled.is_file():
+        return []
+    choices = []
+    for row in rows:
+        if row["verdict"] == "PASS":
+            continue
+        try:
+            mode, _ = _compiled_mode(design, identity, row["id"])
+        except (ValueError, TypeError, KeyError):
+            continue
+        if mode != row["scenario"]:
+            continue
+        choices.append(dict(
+            tool="board_thermal_mesh", mode=mode["id"], board=str(board),
+            design_report=str(compiled), requires=["plating_um"], diagnostic_only=True,
+        ))
+    return choices
+
+
 def screen(board, modes, out, *, design=None, pour_report=None):
     from .circuit_results import evaluate
     import cec_thermal2d as thermal
@@ -135,10 +159,12 @@ def screen(board, modes, out, *, design=None, pour_report=None):
         )
     if identity != sha(board):
         raise ValueError("Board changed between thermal modes")
+    follow_up = _mesh_follow_up(board, out, identity, design, rows)
     report = dict(
         board_sha256=identity,
         modes=rows,
-        voltage_basis="Differences of current-weighted bank means within each net. Loop totals include return and declared series devices. Solver potentials have an independent zero on each net.",
+        mesh_follow_up=follow_up,
+        voltage_basis="Differences of current-weighted bank means within each net. Loop totals include return and declared series devices. Each net has an independent zero. No regulated voltage is inferred.",
         release_authority=False,
         scope="Steady board-field screen of the declared loads. Package and enclosure evidence separate.",
     )
@@ -147,6 +173,7 @@ def screen(board, modes, out, *, design=None, pour_report=None):
     return dict(
         board_sha256=identity,
         report=str(path),
+        mesh_follow_up=follow_up,
         verdicts={q["id"]: q["verdict"] for q in rows},
         status={q["id"]: q["field_status"] for q in rows},
         sheet_status={q["id"]: q["sheet_status"] for q in rows},

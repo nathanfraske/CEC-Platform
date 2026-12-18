@@ -492,6 +492,7 @@ def write_spines(
                 guides_sha256=sha256(recipe.read_bytes()).hexdigest(),
                 before_counts=before["counts"],
                 after_counts=after["counts"],
+                self_coupling=after["self_coupling"],
                 native_drc=drc,
                 state="private_draft_with_findings" if has_findings else "candidate",
                 release_authority=False,

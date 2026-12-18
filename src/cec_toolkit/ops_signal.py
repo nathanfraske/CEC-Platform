@@ -211,7 +211,7 @@ TOOLS = [
     Tool(
         "bus_plan",
         "timing",
-        "Trace FPGA/RAM or ADC/DAC buses to named pads, include barrel and endpoint delay, compare against shared clocks or strobes.",
+        "Trace timed buses to named pads. Compare barrel and endpoint delays against clock or strobe. Screen same-leg folds and use profile self_coupling.sections for field and transient sensitivity.",
         BUS,
         ("plan", "$board", "$profile", "$sections", *OUTPUT),
         (board, profile, sections),

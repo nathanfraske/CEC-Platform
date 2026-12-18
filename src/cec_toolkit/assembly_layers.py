@@ -48,6 +48,15 @@ def _shape(item, layer, margin=0):
         poly.Simplify()
     else:
         item.TransformShapeToPolygon(poly, layer, margin, CHORD_NM, k.ERROR_INSIDE)
+        # A wide silkscreen arc can wrap its inner stroke past the arc center.
+        # Union only that temporary stroke, never a saved fill or mask opening.
+        if (
+            layer in (k.F_SilkS, k.B_SilkS)
+            and isinstance(item, k.PCB_SHAPE)
+            and item.GetShape() == k.SHAPE_T_ARC
+            and item.GetWidth() >= 2 * item.GetRadius() > 0
+        ):
+            poly.Simplify()
     # KiCad also emits annuli as a ring with a cut line to the hole.
     # Decode native holes on this temporary polygon before testing validity.
     from cec_fill_contours import rebuild

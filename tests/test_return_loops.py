@@ -3,19 +3,82 @@
 import json
 import math
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pcbnew as k
 import pytest
-from shapely import LineString, box
+from shapely import LineString, Point, box
 
 import cec_swig_guard
 from cec_toolkit.design import compile_design
 from cec_toolkit.loop_inductance import inductance, polyline, rectangle_gmd
 from cec_toolkit.return_loops import main
+from cec_toolkit.return_mesh import _contact_station
 from cec_toolkit.signal_graph import Unmeasured
 
 cec_swig_guard.pin()
+
+
+def test_offset_cap_landing_one_ulp_outside_eroded_sheet():
+    sheet = box(79, 79, 80, 80)
+    contact = sheet.intersection(box(78.8, 79.1, 79.2, 79.6))
+    p = Point(math.nextafter(79.0, 78.0), 79.385)
+    landing = _contact_station(p, contact, sheet)
+    assert contact.contains(landing) and sheet.contains(landing)
+    assert 0 < p.distance(landing) <= 2e-6
+    assert _contact_station(landing, contact, sheet) is landing
+
+
+def test_landing_cannot_borrow_another_island_or_close_a_real_gap():
+    # The patch nearest the cap is too narrow to inset. A different patch
+    # is within 2 nm, but it must not provide the substitute landing.
+    a = box(79, 79, 79.0000002, 80)
+    b = box(79.0000004, 79, 80, 80)
+    pair = a.union(b)
+    with pytest.raises(Unmeasured, match="ground_launch_not_resolved"):
+        _contact_station(Point(math.nextafter(79.0, 78.0), 79.3), pair, pair)
+    with pytest.raises(Unmeasured, match="ground_launch_not_resolved"):
+        _contact_station(Point(79, 79.3), b, b)
+
+
+@pytest.mark.parametrize("capped", [False, True])
+def test_inset_still_requires_cap_and_records_adjustment(monkeypatch, capped):
+    import shapely.ops as ops
+    from shapely import STRtree
+
+    import cec_drill_margin
+    import cec_toolkit.return_mesh as mesh
+
+    nearest = ops.nearest_points
+    center = Point(78.95, 79.3)
+    miss = Point(math.nextafter(79.0, 78.0), 79.3)
+    monkeypatch.setattr(
+        ops, "nearest_points", lambda p, q: (p, miss) if p.equals(center) else nearest(p, q)
+    )
+    monkeypatch.setattr(mesh, "_shape", lambda *_: box(78.8, 79.1, 79.2, 79.6))
+    monkeypatch.setattr(cec_drill_margin, "_finish", lambda *_: {"capped": capped})
+    pad = SimpleNamespace(GetPosition=lambda: SimpleNamespace(x=78950000, y=79300000))
+    via = SimpleNamespace(GetNetname=lambda: "GND", FlashLayer=lambda _: True)
+    copper = SimpleNamespace(
+        domain=box(0, 0, 100, 100),
+        net="GND",
+        layers={0: "F.Cu"},
+        holes=STRtree([center.buffer(0.02)]),
+        drills=[via],
+        k=SimpleNamespace(PCB_VIA=SimpleNamespace),
+        settings=None,
+    )
+    adjustments = []
+    sheet = box(79, 79, 80, 80)
+    if not capped:
+        with pytest.raises(Unmeasured, match="uncertain_ground_pad_cap"):
+            mesh._terminal(pad, 0, sheet, copper, adjustments)
+        assert not adjustments
+    else:
+        point = mesh._terminal(pad, 0, sheet, copper, adjustments)
+        assert sheet.contains(Point(point))
+        assert 0 < adjustments[0]["inset_displacement_mm"] <= 2e-6
 
 
 def _fixture(

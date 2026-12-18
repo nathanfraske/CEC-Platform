@@ -10,10 +10,12 @@ from collections import defaultdict
 import numpy as np
 import shapely as sh
 
-from cec_filled_geometry import clip_rectangle, polygons
+from cec_filled_geometry import clip_rectangle, polygons, verify_boundary
 
 
-def conductors(board, layers, nets, include_traces, check, *, region=None, arc_evidence=None):
+def conductors(
+    board, layers, nets, include_traces, check, *, region=None, arc_evidence=None, fill_audit=None
+):
     import pcbnew as k
     from cec_assembly_envelope import polygon_from_native
 
@@ -33,7 +35,12 @@ def conductors(board, layers, nets, include_traces, check, *, region=None, arc_e
                 check()
                 poly = zone.GetFilledPolysList(lid)
                 if poly.OutlineCount():
-                    islands = [shape for _, shape in polygons(zone, name, poly, region)]
+                    islands = []
+                    for index, shape in polygons(zone, name, poly, region):
+                        if fill_audit is not None:
+                            check()
+                            verify_boundary(zone, name, poly, index, shape, fill_audit)
+                        islands.append(shape)
                     if islands:
                         parts[net, name].append(sh.union_all(islands))
     for item in [*board.GetPads(), *board.GetTracks()]:

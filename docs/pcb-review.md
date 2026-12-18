@@ -151,6 +151,8 @@ The nearest Cartesian cut across each throat, or beside an obstruction at a near
 
 No usable field means `unassessed`. A ranked hotspot list cannot reconstruct a quiet branch. Look for omitted cuts in each mode's `issues`. The limits are 72 cut locations per field and two million links per solve observation or export.
 
+For a large drilled plane, a refused raster or a measurement at a specific voltage pickup, use the [layered electrothermal study](thermal-mesh.md). A failed compatible operating mode exposes `mesh_follow_up` with the checked board, design report and mode. Supply the plating assumption explicitly. This separate study retains all declared circuit limits and leaves the ordinary receipt and repair queue in force.
+
 ### Replaying a signed field
 
 An optional `sheet_profile` on `pour_fill_audit` or `bulk_receive` uses `cec.pour-sheets.v1`. Supply the SHA-256 of the exact checked file, copper layer names in physical order and up to eight unique mode/net exports. Optional `native_board_sha256` additionally binds the KiCad serialization. For a cropped export specify `bounds_mm` as [xmin, ymin, xmax, ymax]. The tool withholds sections when a declared crop could truncate an arm.

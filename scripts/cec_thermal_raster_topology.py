@@ -283,11 +283,11 @@ def _geometry_pairs(board, th):
             continue
         layers = (item.GetLayerSet().Seq() if hasattr(item, 'GetLayerSet')
                   else [item.GetLayer()])
-        pairs.update((net, enabled[l]) for l in layers if l in enabled)
+        pairs.update((net, enabled[lid]) for lid in layers if lid in enabled)
     for fp in board.GetFootprints():
         for p in fp.Pads():
             if p.GetNetname():
-                layers = {enabled[l] for l in p.GetLayerSet().Seq() if l in enabled}
+                layers = {enabled[lid] for lid in p.GetLayerSet().Seq() if lid in enabled}
                 # Reserve the full nominal layer set even for trimmed lands.
                 pairs.update((str(p.GetNetname()), std) for std in (layers or set(enabled.values())))
     # _zone_polys also represents unnamed zones and any saved filled known
@@ -295,8 +295,8 @@ def _geometry_pairs(board, th):
     # which the unchanged thermal raster will process.
     all_layers = dict(th.STD_CU_LAYERS)
     for zone in board.Zones():
-        pairs.update((str(zone.GetNetname()), all_layers[l])
-                     for l in zone.GetLayerSet().Seq() if l in all_layers)
+        pairs.update((str(zone.GetNetname()), all_layers[lid])
+                     for lid in zone.GetLayerSet().Seq() if lid in all_layers)
     return pairs
 
 
@@ -330,7 +330,61 @@ def _working_memory_reservation(grid, pairs, currents, enabled_layers, limits):
         total_bytes=sum(pieces.values()))
 
 
-def _physical_terminal_witness(board, net, plan, limits, deadline):
+def _plane_terminal_witness(board, net, plan, limits, deadline, metal):
+    """Bound plane work by drilled geometry, independent of Kelvin cut pairs.
+
+    This positive-path test only authorizes another raster attempt. Retain
+    all explicit terminal, foreign drill and native topology guards.
+    """
+    import shapely as sh
+    import cec_thermal2d as th
+    from cec_thermal_domain import outline_shape
+    from cec_thermal_planes import drills, bind
+
+    def check():
+        _check(deadline)
+
+    try:
+        layers = th._enabled_std_layers(board, dict(th.STD_CU_LAYERS))
+        if plan["native_net_items"] > limits["max_native_items"]:
+            raise ValueError("plane_item_budget")
+        holes = drills(board, layers)
+        if len(holes) > limits["max_drills"]:
+            raise ValueError("plane_drill_budget")
+        lower = {}
+        vertices = 0
+        for key, shape in metal.items():
+            if key[0] != net:
+                continue
+            check()
+            vertices += int(sh.get_num_coordinates(shape))
+            if vertices > 2000000:
+                raise ValueError("plane_vertex_budget")
+            # A two-nanometre inward guard on the inscribed metal can
+            # remove positive witnesses, never grant a bridge across a gap.
+            guarded = shape.buffer(-2e-6, quad_segs=4)
+            if guarded.is_empty or not guarded.is_valid or not shape.covers(guarded):
+                raise ValueError("uncertified_inward_envelope:" + key[1])
+            lower[key] = guarded
+        _, evidence = bind(net, plan, lower, holes, layers, outline_shape(board), check)
+        check()
+        return dict(kind="drilled_plane_terminal_connectivity", net=net,
+                    geometry_only=True, conductance_or_ampacity_qualified=False,
+                    complete_drill_inventory_count=len(holes), guard_nm=2,
+                    vertices=vertices, proof=evidence)
+    except (ValueError, sh.errors.GEOSException) as exc:
+        raise PreflightRefusal("physical_terminal_connectivity_unproved:" + net + ":" + str(exc)) from exc
+
+
+def _use_plane_witness(plan, metal):
+    import cec_kelvin_copper_cut as copper
+
+    # A tightened per-net budget must not itself enable the plane fallback.
+    return (metal is not None and copper.MAX_NET_ITEMS >= copper.DEFAULT_MAX_NET_ITEMS
+            and plan.get("native_net_items", 0) > copper.MAX_NET_ITEMS)
+
+
+def _physical_terminal_witness(board, net, plan, limits, deadline, metal=None):
     """Prove a real positive-material path before general mesh refinement.
 
     Reuse the native conservative polygon/drill model without a shunt cut.
@@ -342,6 +396,11 @@ def _physical_terminal_witness(board, net, plan, limits, deadline):
     The returned proof only authorizes retrying the unchanged rasterizer.
     """
     import cec_kelvin_copper_cut as copper
+
+    # Large plane banks use the complete sheet inventory already built by
+    # select_grid. Never raise the independent two-sided Kelvin cut budgets.
+    if _use_plane_witness(plan, metal):
+        return _plane_terminal_witness(board, net, plan, limits, deadline, metal)
 
     work = copper._Work(deadline)
     work.scan_limit = min(copper.MAX_BOARD_ITEMS, limits['max_native_items'])
@@ -417,7 +476,7 @@ def _physical_terminal_witness(board, net, plan, limits, deadline):
         raise PreflightRefusal('physical_terminal_connectivity_unproved:' + net + ':' + str(exc)) from exc
 
 
-def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=None):
+def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=None, metal=None):
     """Certify the supported lost-contact class without granting a shortcut.
 
     A shared integer endpoint of two straight tracks contains their minimum
@@ -514,7 +573,7 @@ def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=Non
                     conductance_or_ampacity_qualified=False))
     if refused_cap is not None:
         try:
-            proof = _physical_terminal_witness(board, net, plan, limits, deadline)
+            proof = _physical_terminal_witness(board, net, plan, limits, deadline, metal)
         except PreflightRefusal as exc:
             refused_cap['independent_proof_refusal'] = str(exc)
             if exc.evidence:
@@ -524,7 +583,7 @@ def _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=Non
         return [dict(proof, rejected_cap=refused_cap)]
     if not witnesses:
         if plan is not None:
-            return [_physical_terminal_witness(board, net, plan, limits, deadline)]
+            return [_physical_terminal_witness(board, net, plan, limits, deadline, metal)]
         raise PreflightRefusal('unsupported_native_raster_contact_class:' + net)
     return witnesses
 
@@ -636,17 +695,22 @@ def _compare(board, th, grid, plans, masks, vertical, limits, deadline, recovery
                                 first_center_mm=[float(grid.xc[ix]), float(grid.yc[iy])]))
             if diagnostics is not None:
                 import cec_kelvin_copper_cut as copper
+                plane = _use_plane_witness(plan, metal)
                 diagnostics['unresolved_mesh'] = dict(net=net, pitch_mm=grid.grid_mm,
-                    native_net_items=plan['native_net_items'], physical_proof_item_limit=copper.MAX_NET_ITEMS,
+                    native_net_items=plan['native_net_items'],
+                    physical_proof_method='drilled_sheet' if plane else 'individual_contacts',
+                    physical_proof_item_limit=limits['max_native_items'] if plane else copper.MAX_NET_ITEMS,
                     missing_cells=missing, **results[net])
             if false_merge:
                 raise PreflightRefusal('raster_merges_native_terminal_components:' + net)
             if recovery_cache is not None and net in recovery_cache:
                 witnesses = recovery_cache[net]
             else:
-                witnesses = _recovery_witnesses(board, th, net, grid, labels, limits, deadline, plan=plan)
-                if (recovery_cache is not None and all('rejected_cap' not in w and w['kind'] ==
-                        'complete_native_lower_copper_terminal_connectivity' for w in witnesses)):
+                witnesses = _recovery_witnesses(board, th, net, grid, labels, limits, deadline,
+                                                plan=plan, metal=metal)
+                if (recovery_cache is not None and all('rejected_cap' not in w and w['kind'] in (
+                        'complete_native_lower_copper_terminal_connectivity',
+                        'drilled_plane_terminal_connectivity') for w in witnesses)):
                     # Only immutable geometry proofs are mesh-independent.
                     # verify_epoch() brackets every attempt and the cache is
                     # private to this single native board/process/deadline.

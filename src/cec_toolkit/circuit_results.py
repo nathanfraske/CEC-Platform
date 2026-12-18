@@ -60,7 +60,7 @@ def _measure(design, mode, run):
     run["circuits"] = results
 
 
-def evaluate(design, mode, mesh, issues, unavailable):
+def evaluate(design, mode, mesh, issues, unavailable, *, required_grids=3):
     """Screen every active circuit on every usable pitch. Never fill a missing result with zero."""
     if not design or mode not in design.get("allocations", {}):
         return {}
@@ -78,7 +78,7 @@ def evaluate(design, mode, mesh, issues, unavailable):
         limit = design["declaration"]["circuits"][name].get("max_loop_drop_mV")
         peak = max(values, default=None)
         if limit is not None:
-            if len(values) != 3:
+            if len(values) != max(3, required_grids):
                 unavailable.append("max_loop_drop_mV:" + name)
             if peak is not None and peak > limit:
                 issues.append("max_loop_drop_mV:" + name)

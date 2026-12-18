@@ -97,6 +97,7 @@ def doctor():
         kicad_version=build,
         pcbnew=util.find_spec("pcbnew") is not None,
         packages={n: version(n) for n in ("numpy", "scipy", "shapely", "jsonschema", "mcp")},
+        optional_thermal_mesh={n: version(n) for n in ("triangle", "cvxopt", "pyamg")},
         git=shutil.which("git"),
         operations=len(TOOLS),
     )

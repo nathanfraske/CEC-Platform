@@ -18,7 +18,8 @@ import time
 # Native inventory scan and expensive local geometry are separate bounds.
 MAX_BOARD_ITEMS = 131_072
 MAX_ITEMS = 8192
-MAX_NET_ITEMS = 512
+DEFAULT_MAX_NET_ITEMS = 512
+MAX_NET_ITEMS = DEFAULT_MAX_NET_ITEMS
 MAX_VERTICES = 200_000
 MAX_COMPONENTS = 2048
 MAX_CONTACTS = 262_144

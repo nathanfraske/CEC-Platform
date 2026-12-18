@@ -72,6 +72,7 @@ class Edge:
     layer: str
     uid: str | None
     pad_barrel_mm: float = 0.0
+    interval_nm: tuple | None = None
 
 
 def planar_intervals(tracks, landings):
@@ -109,6 +110,7 @@ class NativeFlight:
             raise ValueError("Stack description and enabled copper layers disagree")
         self.layers.sort(key=self.depths.get)
         self.sections = profile["layer_sections"]
+        self.fold_policy = profile.get("self_coupling", {})
         self.rates, self.widths = {}, {}
         for row in sections["rows"]:
             key = row["section"], row["target_ohm"]
@@ -184,7 +186,7 @@ class NativeFlight:
 
         for track, start, end, mm in planar_intervals(tracks, landings):
             self.edge(net, station(start), station(end), mm * self.rate(net, layer),
-                      mm, layer, track.m_Uuid.AsString())
+                      mm, layer, track.m_Uuid.AsString(), (start, end))
 
     def _native_contact_access(self):
         """Resolve entry points within flashed metal separately from routed centerline topology."""
@@ -258,11 +260,12 @@ class NativeFlight:
             raise ValueError(f"No field-model rate for {n} on {layer} ({key})")
         return self.rates[key]
 
-    def edge(self, n, a, b, ps, mm, layer, uid):
+    def edge(self, n, a, b, ps, mm, layer, uid, interval=None):
         if a == b:
             return
         for u, v in ((a, b), (b, a)):
-            self.graphs[n][u].append(Edge(v, ps, mm, layer, uid))
+            ordered = interval[::-1] if interval is not None and u == b else interval
+            self.graphs[n][u].append(Edge(v, ps, mm, layer, uid, interval_nm=ordered))
             self.stations[n, u[0]].add(u)
 
     def endpoint(self, n, leg, side):
@@ -374,9 +377,10 @@ class NativeFlight:
                     heappush(queue, (cost, next(seq), e.end))
         if dest not in dist:
             return {**base, "status": "unresolved"}, []
-        lengths, route, u = defaultdict(float), [], dest
+        lengths, route, walk, u = defaultdict(float), [], [], dest
         while u is not None:
             u, edge = prev[u]
+            walk.append((u, edge))
             lengths[edge.layer] += edge.mm
             if edge.pad_barrel_mm:
                 lengths["barrel"] += edge.pad_barrel_mm
@@ -394,8 +398,13 @@ class NativeFlight:
         vertical = abs(self.depths[foils[0]] - self.depths[foils[1]])
         fastest = min(rate for (_, target), rate in self.rates.items() if target == self.targets[n])
         minimum = horizontal * fastest + vertical * self.barrel_rate
+        from cec_meander import assess, native_path
+
+        spans = native_path(self.tracks, reversed(walk))
+        folds = assess(spans, self.fold_policy)
         return {
             **base,
+            "self_coupling": folds,
             "status": "ok",
             "foil_and_barrel_mm": dict(sorted(lengths.items())),
             "board_ps": ps,

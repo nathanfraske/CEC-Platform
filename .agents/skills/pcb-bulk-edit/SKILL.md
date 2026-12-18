@@ -5,6 +5,8 @@ description: Make large coordinated changes to an existing KiCad board, includin
 
 # Change a routed board
 
+For duplicate branches or interrupted pours, read [`copper_refine`](../../../docs/local-copper.md) and the local copper report. Verify anchors, net roles and via contacts across the stack. An explicit digest-bound batch can stage a private candidate. Compare the regenerated copper and check the whole checkpoint after the edit.
+
 Run `board_intent` first. Keep the captured policy and design files with the project. Use routing plan priorities and ownership to choose changes, save intermediate edits privately and confirm each proposed improvement with `bulk_trial`. Only opt-in signal tips are eligible for automatic trim under a design profile. See [design intent](../../../docs/pcb-intent.md).
 
 1. Use `cec-board.bulk_begin` with `board` and `intent`. Supply `expected_sha256` when the user pins an exact design. Record the session and revision. Review the listed external library or model dependencies. Add project-local inputs with `extra_files` when needed.

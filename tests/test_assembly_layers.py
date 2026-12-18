@@ -65,6 +65,22 @@ def save(board, folder):
     return path
 
 
+def test_wide_ink_arc_past_center_remains_visible(board):
+    import shapely as sh
+    arc = k.PCB_SHAPE(board)
+    arc.SetLayer(k.F_SilkS)
+    arc.SetShape(k.SHAPE_T_ARC)
+    arc.SetArcGeometry(k.VECTOR2I_MM(62.453, 36.7), k.VECTOR2I_MM(62.739, 36.854),
+                       k.VECTOR2I_MM(62.75, 37.151))
+    arc.SetWidth(k.FromMM(.704))
+    board.Add(arc)
+    ink = layers._shape(arc, k.F_SilkS)
+    assert ink.is_valid and ink.area == pytest.approx(.846, abs=.004)
+    assert ink.contains(sh.Point(62.739, 36.854))
+    assert not ink.intersects(sh.Point(62.102, 37.48))
+    assert arc.GetWidth() == k.FromMM(.704)
+
+
 def test_same_net_mask_merge_crosses_parts_even_through_a_mask_graphic(board, tmp_path):
     a, b = part(board, "Q1"), part(board, "R71")
     land(board, a, 10, "3")

@@ -428,6 +428,8 @@ def allocate(
                 corridors_sha256=sha256(corridors_path.read_bytes()).hexdigest(),
                 before_counts=before["counts"],
                 after_counts=after["counts"],
+                self_coupling=after["self_coupling"],
+                release_authority=False,
                 native_drc=drc_summary,
                 selected=receipts,
                 skipped=skipped,

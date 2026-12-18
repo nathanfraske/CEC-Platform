@@ -61,7 +61,7 @@ jobs:
               apt-get update -qq
               apt-get install -y --no-install-recommends git nodejs python3-venv python3-pytest
               python3 -m venv --system-site-packages .venv
-              .venv/bin/python -m pip install -e ".[board-tools]" pillow matplotlib pyamg pyyaml
+              .venv/bin/python -m pip install -e ".[board-tools,thermal-mesh]" pillow matplotlib pyyaml
               node scripts/cec-mcp-host.mjs board doctor
               .venv/bin/python -m pytest -q --tb=short \
                 tests/test_board_agent_toolkit.py tests/test_bulk_*.py tests/dense_pack \
@@ -70,6 +70,8 @@ jobs:
                 tests/test_bus_physics.py tests/test_bus_slew.py tests/test_ddr3_channel.py \
                 tests/test_quiet_review.py tests/test_library_diagnostics.py \
                 tests/test_route_foldbacks.py tests/test_assembly_layers.py tests/test_pad_plating.py \
+                tests/test_local_copper.py tests/test_meander.py \
+                tests/test_native_exact_hole_boundaries.py tests/test_native_hole_bridge_decode.py \
                 tests/test_hf_channel.py tests/test_lane_groups.py tests/test_timed_copper.py \
                 tests/test_route_junctions.py tests/test_route_forks.py tests/test_trace_overshoot.py \
                 tests/test_drill_margin.py tests/test_return_paths.py tests/test_return_loops.py \

@@ -87,3 +87,45 @@ The tool samples cross-sections at a spacing up to `sample_mm`. It measures each
 The transaction protects earlier socket timing passes and existing overruns. An explicit `max_existing_excess_increase_ps` can relax the protection for already-outside members. Differential references stay fixed during authoring. The saved native paths must contain every new primitive and cover the full declared parallel guide. `spine.json` includes the two board hashes, changed conductors, true minimum edge clearance across their complete transitions, and post-refill plane margins. Other receipts include before-and-after geometry and timing, plus a net- and pad-guarded native copper patch. Add `--drc` with a project and schematic to require a clean KiCad all-severity DRC, zero opens and clean schematic parity before publishing the candidate directory.
 
 `geometry` and `spine` record the adjacent KiCad project and custom-rule file hashes. A guide recipe may also specify `project_sha256` and `rules_sha256` to require exact design settings. An unsuccessful DRC leaves its individual KiCad findings in a `*-rejected-<hash>.json` diagnostic beside the requested output location.
+
+
+## Check self-coupling in folds
+
+Every native bus leg now includes `self_coupling`. This follows the ordered routed path, including reversed arcs and changes in width. It compares separated portions of the **same** signal on the same foil. Close returns and co-directed runs can change delay and reshape the edge even when they never touch. An actual copper shortcut invalidates the path before this check. The geometry screen uses a three-width edge gap and a 15° tangent window by default. The 0.10 mm gap alert is an adjustable engineering review threshold. Check the selected process before accepting a gap.
+
+To enable the field calculation, include a `self_coupling` object in the bus profile. The following single-layer example uses an internal stripline, matched 40 Ω test ports and three illustrative 10–90% rise times. Supply every traversed copper section in the real profile. The dielectric entries run from the trace outwards. Use the same mask and air conventions as `cec_hf_channel.Section` for outer layers.
+
+```json
+{
+  "self_coupling": {
+    "sections": {
+      "In2.Cu": {"copper_mm": 0.0152, "above": [[0.1, 4.11]], "below": [[0.1118, 4.29]]}
+    },
+    "rise_ps": [50, 100, 250],
+    "termination_ohm": 40,
+    "gap_widths": 3,
+    "parallel_deg": 15,
+    "min_fold_gap_mm": 0.10,
+    "field_mesh_mm": 0.012,
+    "station_mm": 0.08,
+    "gap_bin_mm": 0.005,
+    "time_step_ps": 1,
+    "mesh_tolerance_ps": 0.10
+  }
+}
+```
+
+The calculation solves transverse electrostatic fields with the dielectric present and in vacuum. It converts the resulting Maxwell capacitance matrices to per-length capacitance and external inductance. A distributed line model uses each cell's direction for magnetic coupling and physical near ends for electric coupling. A matched Gaussian step drives the same path with isolated cross sections and then with the pairwise field increments. `shift_ps` records the difference at the receiver's 50% crossing. Negative values indicate earlier arrival. `peak_change_fraction` compares the two waveforms, normalized to the applied step. The replay halves spatial, temporal and gap discretization. A failed solve, ambiguous crossing or excessive shift difference withholds the erosion estimate.
+
+The top-level screen charges each leg the largest absolute shift plus its observed mesh change at that edge. It averages the leg charges for a differential clock and sums them for internal skew. Data and reference charges both reduce the comparison reserve. Original geometric offsets and counts remain available for planning. Inspect `self_coupling.review_required` on the saved candidate, including in allocation and spine receipts. Compare `gap_review_indices` against each leg's `folds`. A missing section or an unsupported route leaves affected margins unresolved.
+
+Treat the results as sensitivity estimates. The ideal sheets cannot represent a broken plane. Cross-check `board_return_loops` and the filled references on the same board revision. Width changes, finite edge rates, adjacent folds and discretization matter. A dense cluster where pairwise contributions cover more than 110% of a station gets a multiple-neighbor review. The model excludes full multi-body coupling, other nets, the complementary leg, broadside coupling, loss, realistic terminations, plane and via fields and package models. A clean geometry screen has no measured delay correction. For a tight result run the full coupled channel with the actual returns, launches and termination. See the [measured hairpin analysis](https://www.jstage.jst.go.jp/article/transcom/E92.B/6/E92.B_6_1953/_article) and [IBM's meander delay study](https://research.ibm.com/publications/study-of-meander-line-delay-in-circuit-boards--1).
+
+
+### Check a repeated bank with one joint field solution
+
+Use `cec_meander.comb_transient` for a uniform common window shared by two or more equal-width, alternating runs. Supply the cross section, the ascending transverse copper intervals in path order, the common longitudinal distance, each intervening turn length, port resistance and rise times. All dimensions are in millimeters and times in picoseconds. This solves all strips together and retains the complete mutual matrices. Verify the saved reference coverage first. The joining arcs have isolated delay in this fixture. The function returns numerical results for one mesh. Halve the three discretizations and compare the receiver shifts.
+
+The general bus check compares the overlap on each ordered pair of primitives across two meshes. A changed presence of folds always triggers review. The summed coverage change must fit half the coarse station length or `coverage_fraction` times total fine coverage, whichever is larger. The fraction defaults to 0.05. Each side of a station can contribute at most its physical length. Closer neighbors consume that allowance first.
+
+`nominal_closure_possible` reports the original linear optimization. `self_coupling.comparisons` uses the present route. `self_coupling.predicted_feasible` solves with the screened allowances held fixed and remains null for unresolved, dense or small-gap cases. Always repeat the extraction after changing geometry.

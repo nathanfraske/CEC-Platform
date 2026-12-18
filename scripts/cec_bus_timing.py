@@ -11,6 +11,7 @@ import numpy as np
 from scipy.optimize import linprog
 
 from cec_bus_routing import NativeFlight, corners
+from cec_meander import reserve_guard
 
 EPS = 1e-7
 
@@ -202,6 +203,7 @@ def analyze(board, profile, sections):
     native = NativeFlight(board, profile, sections)
     channels, traces = measured_channels(native, profile)
     rows = constraints(profile, channels)
+    guard = reserve_guard(channels, rows, profile)
     effective = {}
     for name, cfg in profile["channels"].items():
         lo, hi = cfg.get("shift_ps", [0, 0])
@@ -219,6 +221,28 @@ def analyze(board, profile, sections):
     ]
     complete = all(r["status"] != "unresolved" for r in rows)
     pairs_ok = all(c.get("pair_within", True) for c in channels.values())
+    nominal = (
+        complete
+        and all(c["status"] == "ok" for c in channels.values())
+        and pairs_ok
+        and plan["minimum_worst_excess_ps"] <= EPS
+    )
+    guard["predicted_feasible"] = None
+    if not any(guard[k] for k in ("unresolved_nets", "fold_gap_review", "multiple_neighbor_review")):
+        guarded_rows = []
+        for row in rows:
+            extra = sum(guard["per_channel_erosion_ps"][row[key]] for key in ("member", "reference"))
+            lo, hi = row["required_relative_shift_ps"]
+            start, end = row["window_ps"]
+            guarded_rows.append(dict(
+                row, required_relative_shift_ps=[lo + extra, hi - extra],
+                window_ps=[start + extra, end - extra],
+            ))
+        guard["plan_at_current_coupling"] = solve(dict(profile, channels=effective), guarded_rows)
+        guard["predicted_feasible"] = (
+            all(p["remaining_ps"] >= -EPS for p in guard["pairs"])
+            and guard["plan_at_current_coupling"]["minimum_worst_excess_ps"] <= EPS
+        )
     report = dict(
         format="cec-bus-timing-1",
         native_sha256=native.tag,
@@ -226,15 +250,14 @@ def analyze(board, profile, sections):
         layer_depth_mm=native.depths,
         barrel_ps_per_mm=native.barrel_rate,
         channels=channels,
+        self_coupling=guard,
         comparisons=rows,
         reference_windows=groups,
         counts=dict(Counter(r["status"] for r in rows)),
         plan=plan,
         all_paths_measured=all(c["status"] == "ok" for c in channels.values()),
-        modeled_closure_possible=complete
-        and all(c["status"] == "ok" for c in channels.values())
-        and pairs_ok
-        and plan["minimum_worst_excess_ps"] <= EPS,
+        nominal_closure_possible=nominal,
+        modeled_closure_possible=nominal and guard["predicted_feasible"] is True,
     )
     return report, native, traces
 
@@ -281,6 +304,12 @@ def main():
         checked = len(report["comparisons"])
         print(
             f"{report['counts'].get('within', 0)}/{checked} comparisons within budget. Report: {a.output}"
+        )
+        guard = report["self_coupling"]
+        print(
+            f"Close same-net runs on {guard['legs_with_close_spans']} legs. "
+            f"{len(guard['unresolved_nets'])} unresolved legs and "
+            f"{len(guard['negative_reserve'])} negative screened reserves."
         )
     elif a.operation in ("geometry", "spine"):
         from cec_bus_geometry import geometry, project_hashes, validate_guides

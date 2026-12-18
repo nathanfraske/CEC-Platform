@@ -181,7 +181,30 @@ def _stitch(via, hole, lid, k, usable, width):
     return None
 
 
-def _terminal(pad, lid, usable, copper):
+def _contact_station(entry, contact, usable):
+    """Keep the landing on the original patch when GEOS rounds a projection out."""
+    from shapely.ops import nearest_points
+
+    if usable.covers(entry):
+        return entry
+    # For the offset cap on U1.K4, the projection misses the sheet by
+    # 4.8e-16 mm. Never grow copper or snap across a gap to fix a lost port.
+    eps = 1e-12  # mm
+    patches = [g for g in sh.get_parts(contact) if g.area > 0 and g.distance(entry) <= eps]
+    if usable.distance(entry) <= eps and len(patches) == 1:
+        inner = patches[0].buffer(-1e-6)  # step 1 nm into the same patch
+        if not inner.is_empty:
+            candidate = nearest_points(entry, inner)[1]
+            if (
+                candidate.distance(entry) <= 2e-6
+                and patches[0].covers(candidate)
+                and usable.covers(candidate)
+            ):
+                return candidate
+    raise Unmeasured("ground_launch_not_resolved")
+
+
+def _terminal(pad, lid, usable, copper, adjustments):
     loc = xy(pad.GetPosition())
     land = _shape(pad, lid, copper.k)
     if not land.covers(sh.Point(loc)):
@@ -195,7 +218,8 @@ def _terminal(pad, lid, usable, copper):
     contact = land.intersection(usable)
     if contact.is_empty or contact.area <= 1e-9:
         raise Unmeasured("ground_launch_not_resolved")
-    entry = nearest_points(sh.Point(loc), contact)[1]
+    projected = nearest_points(sh.Point(loc), contact)[1]
+    entry = _contact_station(projected, contact, usable)
     launch = sh.LineString([loc, entry])
     if not land.covers(launch) or not copper.domain.covers(launch):
         raise Unmeasured("ground_launch_not_contained")
@@ -210,6 +234,16 @@ def _terminal(pad, lid, usable, copper):
             or not _finish(obj, copper.settings)["capped"]
         ):
             raise Unmeasured("uncertain_ground_pad_cap")
+    if entry is not projected:
+        adjustments.append(
+            dict(
+                pad_center_mm=loc,
+                layer=copper.layers[lid],
+                projection_miss_mm=usable.distance(projected),
+                inset_displacement_mm=entry.distance(projected),
+                landing_mm=(entry.x, entry.y),
+            )
+        )
     return entry.x, entry.y
 
 
@@ -268,6 +302,7 @@ def path(copper, signal, terminals, depths, thickness, width, corridor, *, refin
     sheets, portals, via_ids, raw = {}, defaultdict(list), {}, {}
     nodes, edges, labels = [], [], []
     attached = {}
+    adjustments = []
     count = 0
     node_limit = 1_100_000 if refine == 2 else 600_000
     # A circumscribing buffer protects the entire requested ribbon at curved voids.
@@ -287,7 +322,7 @@ def path(copper, signal, terminals, depths, thickness, width, corridor, *, refin
         ports = {}
         for i, (pad, face) in enumerate(terminals):
             if face == lid:
-                ports[i] = _terminal(pad, lid, sheet, copper)
+                ports[i] = _terminal(pad, lid, sheet, copper, adjustments)
         for via, hole in barrels:
             station = _stitch(via, hole, lid, copper.k, sheet, width)
             if station is not None:
@@ -407,6 +442,7 @@ def path(copper, signal, terminals, depths, thickness, width, corridor, *, refin
         layers_used=list(dict.fromkeys(copper.layers[labels[i]] for i in route)),
         mesh_nodes=count,
         drills_subtracted=drills,
+        terminal_adjustments=adjustments,
         planar_width_verified=True,
         via_transitions=traversed,
         length_mm=math.fsum(math.dist(s.a, s.b) for s in segments),

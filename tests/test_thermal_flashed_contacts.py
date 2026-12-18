@@ -132,6 +132,9 @@ def test_same_net_via_cannot_grant_a_disk_proof_or_expand_item_budget(monkeypatc
     bound = witness["independent_proof_evidence"]
     assert bound["items"] == 5 and bound["by_kind"] == dict(PAD=2, PCB_TRACK=2, PCB_VIA=1)
     assert bound["item_limit"] == 2 and len(bound["terminal_uuids"]) == 2
+    assert report["unresolved_mesh"]["physical_proof_item_limit"] == 2
+    assert report["unresolved_mesh"]["physical_proof_method"] == "individual_contacts"
+    assert not topology._use_plane_witness({"native_net_items": 3250}, {})
     assert _signature(board) == before
     trial = SimpleNamespace(
         meta=dict(raster_topology=report),

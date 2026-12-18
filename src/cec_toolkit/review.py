@@ -150,6 +150,11 @@ def _route_limits(board, profile):
 
 
 ACTIONS = {
+    "loop_via_recontact": "Check the separate contact on the via ring for bypassed tuning or a deliberate second feed. Recompute electrical length before editing.",
+    "open_pour_notch": "Review this open edge against the supply or return path. Preserve functional cutouts, clearance and thermal reliefs.",
+    "open_power_shoulder": "Review the local feed and lands with copper_refine. Check adjacent nets and current before widening the pour.",
+    "one_via_pour_lobe": "Check the plated barrel on all layers. Trim the separated lobe only if it serves no other contact or return function.",
+    "local_copper_unverified": "Refill and inspect the native ring before inferring any safe copper changes.",
     "bus_timing_hold": "Bind per-device flights and pair limits. Recheck every data bit and mask against its strobe.",
     "bus_model_missing": "Supply the missing byte, switching or field study and its input basis.",
     "bus_model_hold": "Inspect model scope, convergence and receiver crossings before using a timing change.",
@@ -337,6 +342,21 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
                 "native", dict(drc=result["drc"], opens=result["unconnected_items"]), "native_findings"
             )
     loops = craft.get("trace_loops") or {}
+    from .local_copper import audit as local_audit
+    local = local_audit(board, loops=loops)
+    reports.append(local)
+    _save(out / "local-copper.json", local)
+    scope["local_copper"] = "assessed" if local["complete"] else "incomplete"
+    result["local_copper"] = dict(summary=local["summary"], complete=local["complete"],
+                                  report=str(out / "local-copper.json"))
+    for observation in local["observations"]:
+        add("craft", observation)
+    for loop in local["loops"]:
+        for tap in loop["via_recontacts"]:
+            add("craft",dict(tap,layer=loop["layer"],net=loop["net"]),"loop_via_recontact")
+    for failure in local["unresolved"]:
+        add("craft", dict(failure, uuid=failure.get("zone"), severity="blocking"),
+            "local_copper_unverified")
     if (
         not craft.get("complete")
         or not loops.get("complete")
@@ -556,6 +576,7 @@ def review(workspace, result, out, profile, pour_profile, craft, fills, *, desig
             profile,
             pour_profile,
             craft.get("policy_identity"),
+            local["settings"],
             binding.get("profile_sha256"),
             binding.get("product_policy_sha256"),
         ]

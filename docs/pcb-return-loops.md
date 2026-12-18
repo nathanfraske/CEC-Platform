@@ -4,6 +4,8 @@ Use this screen to ask where a particular receiver can send current back to its 
 
 ## Run the check
 
+For a filled and capped via at a pad center, examine `ground.terminal_adjustments`. A projection that rounds outside an eroded sheet by at most 1e-12 mm can move at most 2 nm into the same contact polygon. The solver records the miss and displacement. Pad, drill, cap, board and ribbon containment checks still apply. An ambiguous landing stays unresolved.
+
 Add `return_loops` alongside `connections` in [board intent](pcb-intent.md). The key defaults to the connection ID. `board_intent` binds the inputs after a private refill. `bulk_receive` runs the same check on the captured revision, including trial comparisons. Inspect `return_loops` in `design-intent.json`. Both an unmeasured loop and an exceeded budget enter the repair queue.
 
 To investigate the exact saved fills without refilling, supply the same file or a smaller input with the selected `connections` and `return_loops`. Use `board_return_loops` through MCP or the CLI. The Python entry point accepts a new output filename. Add `--mesh-levels 3` to raise the minimum on every loop without changing the profile.
