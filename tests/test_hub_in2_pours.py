@@ -25,6 +25,8 @@ import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LEGACY_HUB = os.path.join(ROOT, "tests", "fixtures", "native-202608", "beta",
+                          "hub-standard-rev2", "candidate", "hub-standard-rev2-candidate.kicad_pcb")
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 
@@ -525,15 +527,40 @@ class TestPickupOwnNetExempt(unittest.TestCase):
         self.assertGreater(vias[0].GetPosition().x - pad.GetPosition().x,
                            pcbnew.FromMM(1.2))
 
+    def _pofv_coupon(self):
+        """A synthetic board whose native limits admit the selected process."""
+        import pcbnew
+
+        board = self._one_pad_board()
+        board.SetCopperLayerCount(6)
+        props = board.GetProperties()
+        props["CEC_FAB_PROFILE"] = "jlcpcb_6l_pofv_signal"
+        board.SetProperties(props)
+        rules = board.GetDesignSettings()
+        rules.m_ViasMinSize = pcbnew.FromMM(0.35)
+        rules.m_MinThroughDrill = pcbnew.FromMM(0.25)
+        rules.m_ViasMinAnnularWidth = pcbnew.FromMM(0.05)
+        return board
+
+    def test_profile_alone_cannot_override_any_native_via_floor(self):
+        import pcbnew
+        import cec_fr
+
+        for setting, floor in (("m_ViasMinSize", 0.5), ("m_MinThroughDrill", 0.3),
+                               ("m_ViasMinAnnularWidth", 0.1)):
+            with self.subTest(setting=setting):
+                board = self._pofv_coupon()
+                setattr(board.GetDesignSettings(), setting, pcbnew.FromMM(floor))
+                result = cec_fr.synthesize_power_pickups(
+                    board, [{"net": "+5VSB", "layers": ("In3.Cu",)}])
+                self.assertEqual((result["vias"], result["pofv"], result["skipped"]), (0, 0, 1))
+                self.assertFalse(list(board.GetTracks()))
+
     def test_declared_pofv_profile_prefers_contained_via_in_pad(self):
         import pcbnew
         import cec_fr
 
-        b = self._one_pad_board()
-        b.SetCopperLayerCount(6)
-        props = b.GetProperties()
-        props["CEC_FAB_PROFILE"] = "jlcpcb_6l_pofv_signal"
-        b.SetProperties(props)
+        b = self._pofv_coupon()
         pad = next(iter(next(iter(b.GetFootprints())).Pads()))
         pours = [{"net": "+5VSB", "layers": ("In3.Cu",)}]
         r = cec_fr.synthesize_power_pickups(b, pours)
@@ -545,11 +572,7 @@ class TestPickupOwnNetExempt(unittest.TestCase):
         import pcbnew
         import cec_fr
 
-        b = self._one_pad_board()
-        b.SetCopperLayerCount(6)
-        props = b.GetProperties()
-        props["CEC_FAB_PROFILE"] = "jlcpcb_6l_pofv_signal"
-        b.SetProperties(props)
+        b = self._pofv_coupon()
         power = pcbnew.NETCLASS("Power")
         power.SetTrackWidth(int(1.0e6))
         power.SetViaDiameter(int(0.8e6))
@@ -572,11 +595,7 @@ class TestPickupOwnNetExempt(unittest.TestCase):
         import pcbnew
         import cec_fr
 
-        board = self._one_pad_board()
-        board.SetCopperLayerCount(6)
-        props = board.GetProperties()
-        props["CEC_FAB_PROFILE"] = "jlcpcb_6l_pofv_signal"
-        board.SetProperties(props)
+        board = self._pofv_coupon()
         footprint = next(iter(board.GetFootprints()))
         footprint.SetReference("U_TEST")
         tiny = next(iter(footprint.Pads()))
@@ -630,11 +649,7 @@ class TestPickupOwnNetExempt(unittest.TestCase):
         import pcbnew
         import cec_fr
 
-        board = self._one_pad_board()
-        board.SetCopperLayerCount(6)
-        props = board.GetProperties()
-        props["CEC_FAB_PROFILE"] = "jlcpcb_6l_pofv_signal"
-        board.SetProperties(props)
+        board = self._pofv_coupon()
         switch = next(iter(board.GetFootprints()))
         switch.SetReference("U_SWITCH")
         source = next(iter(switch.Pads()))
@@ -796,11 +811,7 @@ class TestPickupOwnNetExempt(unittest.TestCase):
         import pcbnew
         import cec_fr
 
-        board = self._one_pad_board()
-        board.SetCopperLayerCount(6)
-        props = board.GetProperties()
-        props["CEC_FAB_PROFILE"] = "jlcpcb_6l_pofv_signal"
-        board.SetProperties(props)
+        board = self._pofv_coupon()
         footprint = next(iter(board.GetFootprints()))
         footprint.SetReference("U_ESCAPE")
         pad = next(iter(footprint.Pads()))
@@ -852,11 +863,7 @@ class TestPickupOwnNetExempt(unittest.TestCase):
         import pcbnew
         import cec_fr
 
-        b = self._one_pad_board()
-        b.SetCopperLayerCount(6)
-        props = b.GetProperties()
-        props["CEC_FAB_PROFILE"] = "jlcpcb_6l_pofv_signal"
-        b.SetProperties(props)
+        b = self._pofv_coupon()
         footprint = next(iter(b.GetFootprints()))
         first = next(iter(footprint.Pads()))
         first.SetSize(pcbnew.VECTOR2I_MM(0.40, 0.40))
@@ -1083,6 +1090,11 @@ class TestPickupOwnNetExempt(unittest.TestCase):
                          cec_fr.ENDPOINT_NECKDOWN_GROUP)
         self.assertEqual(evidence["min_width_mm"], 0.2)
         self.assertGreaterEqual(evidence["max_length_mm"], 1.0)
+        for item in board.GetTracks():
+            if item.GetClass() == "PCB_VIA":
+                for pad in (first, second):
+                    self.assertFalse(pad.GetEffectiveShape(pcbnew.F_Cu).Collide(
+                        item.GetPosition(), item.GetWidth(item.TopLayer()) // 2 + pcbnew.FromMM(0.25)))
         group = next(group for group in board.Groups()
                      if group.GetName() == cec_fr.ENDPOINT_NECKDOWN_GROUP)
         narrow = [item for item in board.GetTracks()
@@ -1718,17 +1730,22 @@ class TestLaidPipelinePourKeepouts(unittest.TestCase):
                 Board(), ({"net": "/RAIL_C"},)),
             {"GND", "/RAIL_A", "/RAIL_B", "/RAIL_C"})
 
-    def test_current_hub_candidate_contains_no_pre_topology_pours(self):
+    def test_retired_hub_has_no_pre_topology_pours(self):
         import cec_fr
 
-        board = os.path.join(
-            ROOT, "beta", "hub-standard-rev2", "candidate",
-            "hub-standard-rev2-candidate.kicad_pcb")
-        hints = cec_fr.laid_pipeline_pour_keepouts(board)
+        hints = cec_fr.laid_pipeline_pour_keepouts(LEGACY_HUB)
         self.assertEqual(
             hints, [],
             "the rev3 J_PWR retirement changed connectivity, so the reference "
             "must not carry pre-topology copper into a new route wave")
+
+    def test_routed_hub_preserves_real_power_contours(self):
+        import cec_fr
+        board = os.path.join(ROOT, "beta", "hub-standard-rev2", "candidate",
+                             "hub-standard-rev2-candidate.kicad_pcb")
+        hints = cec_fr.laid_pipeline_pour_keepouts(board)
+        self.assertEqual(len(hints), 40)
+        self.assertTrue(all(len(h["polygon"]) >= 3 and h["layers"] for h in hints))
 
     def test_baked_keepout_preserves_nonrectangular_outline(self):
         import pcbnew
@@ -1896,9 +1913,9 @@ class TestRouteArtifactContracts(unittest.TestCase):
         import cec_fr
         import cec_fr02
 
-        source = os.path.join(
-            ROOT, "beta", "hub-standard-rev2", "candidate",
-            "hub-standard-rev2-candidate.kicad_pcb")
+        # A one-net completion experiment needs a source without the later
+        # checkpoint's additional locked-copper contracts.
+        source = LEGACY_HUB
         with tempfile.TemporaryDirectory() as work, \
                 mock.patch.object(cec_fr, "ensure_jar", return_value="fake.jar"), \
                 mock.patch.object(cec_fr, "smd_via_keepouts", return_value=[]), \
@@ -1990,8 +2007,9 @@ class TestRouteArtifactContracts(unittest.TestCase):
 
     def test_usbc_vendor_hole_waiver_is_land_and_geometry_bounded(self):
         import cec_score
+        import pcbnew
 
-        board = self._hub_board()
+        board = pcbnew.LoadBoard(LEGACY_HUB)
         board.FindFootprintByReference("J_USB").SetReference("J99")
         npth = {"description": "NPTH pad of J99"}
         a4 = {"description": "Pad A4 [/USB_VBUS] of J99 on F.Cu"}
@@ -2019,6 +2037,9 @@ class TestRouteArtifactContracts(unittest.TestCase):
         kept = cec_score._drop_impossible_pad_artifacts(
             [qualified, too_close, wrong_land, routed], board)
         self.assertEqual(kept, [too_close, wrong_land, routed])
+        current = self._hub_board()
+        current.FindFootprintByReference("J_USB").SetReference("J99")
+        self.assertEqual(cec_score._drop_impossible_pad_artifacts([qualified], current), [qualified])
 
     def test_sidecar_copy_rebinds_project_and_keeps_rules(self):
         import cec_fr
