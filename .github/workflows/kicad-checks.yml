@@ -32,11 +32,16 @@ jobs:
       - name: Repo hygiene checklist
         run: |
           . ./versions.env
+          # Only package installation needs root. The host corpus tests later
+          # recompile the same rules in build/ using the runner's identity.
           docker run --rm -u 0:0 -e HOME=/tmp -e DEBIAN_FRONTEND=noninteractive \
+            -e CHECK_UID="$(id -u)" -e CHECK_GID="$(id -g)" \
             -e PYTHONDONTWRITEBYTECODE=1 -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
             -v "$PWD:$PWD" -w "$PWD" --entrypoint bash "$KICAD_IMAGE" -ec '
               apt-get update -qq
-              apt-get install -y --no-install-recommends git python3-venv
+              apt-get install -y --no-install-recommends git python3-venv util-linux
+              exec setpriv --reuid="$CHECK_UID" --regid="$CHECK_GID" --clear-groups "$@"
+            ' setup bash -ec '
               python3 -m venv --system-site-packages /tmp/checklist
               export PATH=/tmp/checklist/bin:$PATH
               python3 -m pip install -e ".[board-tools]" pillow matplotlib pyyaml
