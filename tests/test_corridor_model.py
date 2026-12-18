@@ -431,15 +431,28 @@ class TestPlacerCorridorEps(unittest.TestCase):
         self.assertEqual(a, b)
 
     def test_place_candidates_uses_production_sort_key(self):
-        # NOT a shadow re-implementation: call the real place_candidates and assert its output IS
-        # ordered by the production key, so a drift in the sort key is caught here.
+        # D3 and J5 trigger physical route preflight on this board. Observe
+        # the actual seed order before pin access and capacity can rerank it.
+        seeds = {}
+
+        def checkpoint(candidate, cfg, path, *, phase, rank, **kwargs):
+            if phase == "seed":
+                identity = (candidate.strat, candidate.seed)
+                self.assertNotIn(identity, seeds)
+                self.assertEqual(rank, sp._candidate_sort_key(candidate))
+                seeds[identity] = rank
+
         cands = sp.place_candidates(self.cfg, 96.0, 37.0,
                                     strategies=("thermal_separated", "compact"), seeds=(0, 1),
-                                    max_workers=1)
-        # assert against the REAL production key (residual, cc_aware, cc, proxy_score) -- the earlier
-        # (residual, cc, hpwl) proxy silently dropped corridor_cross_aware (the true 2nd key), so a
-        # candidate that ties on cc but differs on cc_aware looked mis-sorted when it was correct.
-        keys = [sp._candidate_sort_key(c) for c in cands]
+                                    max_workers=1, checkpoint=checkpoint)
+        self.assertEqual(set(seeds), {(s, i) for s in ("thermal_separated", "compact") for i in (0, 1)})
+        self.assertEqual(list(seeds.values()), sorted(seeds.values()))
+        self.assertCountEqual([(c.strat, c.seed) for c in cands], list(seeds))
+        for c in cands:
+            self.assertTrue(c.route_preflight)
+            self.assertNotIn("error", c.route_preflight)
+            self.assertIn("pin_access_blocked_count", c.route_preflight)
+        keys = [sp._route_aware_candidate_key(c) for c in cands]
         self.assertEqual(keys, sorted(keys))
 
     def test_stored_corridor_cross_matches_recompute(self):
