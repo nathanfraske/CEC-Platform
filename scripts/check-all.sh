@@ -66,15 +66,34 @@ is_subsheet() {  # $1 = schematic file -> 0 if some sibling sheet-references it
   return 1
 }
 
-# Electrical rule check over schematics that contain symbols.
+# A routed Standard project's thin parent can contain only sheet symbols.
+# Do not let an old DRAFT marker on its staging PCB hide that hierarchy.
+standard_roots=""
+if [ -d "$CEC_REPO_ROOT/beta" ]; then
+  standard_roots="$(PYTHONPATH="$CEC_SCRIPTS_DIR" python3 - "$CEC_REPO_ROOT" <<'PY'
+from pathlib import Path
+import sys
+from cec_beta_manifest import STANDARD_MAIN_BOARDS, project_paths
+
+root = Path(sys.argv[1])
+for _, _, schematic in project_paths(root / "beta", STANDARD_MAIN_BOARDS):
+    print(Path(schematic).relative_to(root).as_posix())
+PY
+  )" || status=1
+fi
+
+# Electrical rule check over whole projects, including hierarchical parents.
 while IFS= read -r -d '' f; do
   found=1
   rel="${f#"$CEC_REPO_ROOT"/}"
-  if is_subsheet "$f"; then
+  registered=0
+  if grep -Fxq -- "$rel" <<< "$standard_roots"; then
+    registered=1
+    printf 'ERC registered Standard project: %s\n' "$rel"
+  elif is_subsheet "$f"; then
     printf 'skip ERC (sub-sheet of a hierarchical project): %s\n' "$rel"
     continue
-  fi
-  if [ -e "$(dirname "$f")/DRAFT" ]; then
+  elif [ -e "$(dirname "$f")/DRAFT" ]; then
     if fabbed "$f"; then
       printf 'ERC despite DRAFT (fab snapshot exists): %s\n' "$rel"
     else
@@ -82,8 +101,13 @@ while IFS= read -r -d '' f; do
       continue
     fi
   fi
-  if ! grep -q '(symbol' "$f" 2>/dev/null; then
-    printf 'skip ERC (no placed symbols): %s\n' "$rel"
+  if ! grep -Eq '\((symbol|sheet)([[:space:]]|$)' "$f" 2>/dev/null; then
+    if [ "$registered" -eq 1 ]; then
+      printf 'ERROR: registered schematic has no design content: %s\n' "$rel" >&2
+      status=1
+    else
+      printf 'skip ERC (no placed symbols or sheets): %s\n' "$rel"
+    fi
     continue
   fi
   printf '==> ERC %s\n' "$rel"

@@ -7,3 +7,6 @@
 checkpoints/** -text whitespace=-blank-at-eol,-blank-at-eof
 old-revisions/beta/eps-8pin-pre-rev3/candidate/eps-8pin-candidate.kicad_pcb -text
 old-revisions/hubs/hub-standard-alpha/hub-standard.kicad_pcb -text
+# Routed diagnostic references carry native SHA-256 identities.
+beta/*/candidate/*.kicad_pcb -text
+beta/12vhpwr-standard/12vhpwr-standard-module.kicad_pcb -text

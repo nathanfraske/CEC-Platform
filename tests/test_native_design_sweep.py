@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from decimal import Decimal
 from pathlib import Path
 import runpy
 import shutil
@@ -10,8 +11,9 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from cec_beta_manifest import PROJECTS
+from cec_beta_manifest import PROJECTS, STANDARD_MAIN_BOARDS
 from cec_layout_archive import verified_archive
+from cec_sch_lint import first_string, iter_children
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,16 +104,100 @@ def test_kvm_fused_input_is_separate_from_ground(tmp_path):
     assert {("D6", "2"), ("C30", "2"), ("U7", "16"), ("U7", "21")} <= pins["GND"]
 
 
-@pytest.mark.parametrize("product", [p["board"] for p in PROJECTS if p["wave"]])
-def test_routed_product_matches_live_schematic_and_survives_refill(tmp_path, product):
+def verify_name_pins(root):
+    """Replay default ERC before the project-specific label severity is loaded."""
+    report = root.with_suffix(".erc.json")
+    subprocess.run(["kicad-cli", "sch", "erc", "--format", "json", "--severity-error",
+                    "-o", report, root], check=True, timeout=60)
+    hits = [(s["path"], v) for s in json.loads(report.read_text())["sheets"] for v in s["violations"]]
+    if not hits:
+        return
+
+    # KiCad reports a lone root naming stub as dangling. Prove the *same*
+    # local label ends on its named sheet pin and actually names a live net.
+    def point(xy):
+        return tuple(map(Decimal, xy[3:-1].split()[:2]))
+
+    labels, pins, wires = {}, {}, []
+    for tag, block in iter_children(root.read_text(encoding="utf-8").strip()):
+        if tag == "label":
+            fields = dict(iter_children(block))
+            labels[first_string(fields["uuid"])] = (first_string(block), point(fields["at"]))
+        elif tag == "sheet":
+            for kind, pin in iter_children(block):
+                if kind == "pin":
+                    pins[point(dict(iter_children(pin))["at"])] = first_string(pin)
+        elif tag == "wire":
+            pts = dict(iter_children(block))["pts"]
+            wires.append(tuple(point(xy) for kind, xy in iter_children(pts) if kind == "xy"))
+
+    xml = root.with_suffix(".xml")
+    subprocess.run(["kicad-cli", "sch", "export", "netlist", "--format", "kicadxml",
+                    "-o", xml, root], check=True, timeout=60)
+    nets = {net.get("name"): {(n.get("ref"), n.get("pin")) for n in net.findall("node")}
+            for net in ET.parse(xml).findall("nets/net")}
+    for path, violation in hits:
+        assert path == "/" and violation["type"] == "label_dangling", (root, path, violation)
+        (item,) = violation["items"]
+        name, start = labels[item["uuid"]]
+        (end,) = [b if a == start else a for a, b in wires if start in (a, b)]
+        assert start != end and pins[end] == name, (root, name, start, end)
+        assert len(nets["/" + name]) >= 2, (root, name)
+
+
+def test_standard_projects_get_native_erc_through_thin_parents_and_draft_markers(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("_common.sh", "check-all.sh", "erc.sh", "kicad-cli.sh", "audit-sch.py",
+                 "cec_sch.py", "cec_sch_layout.py", "cec_sch_lint.py", "cec_beta_manifest.py"):
+        shutil.copy2(ROOT / "scripts" / name, scripts)
+    shutil.copy2(ROOT / "versions.env", tmp_path)
+    roots = []
+    for item in PROJECTS:
+        if item["board"] not in STANDARD_MAIN_BOARDS:
+            continue
+        rel = Path("beta", item["directory"])
+        target = tmp_path / rel
+        target.mkdir(parents=True)
+        (target / "DRAFT").touch()
+        for source in (ROOT / rel).glob("*.kicad_sch"):
+            shutil.copy2(source, target)
+        roots.append(rel / item["schematic"])
+        verify_name_pins(tmp_path / roots[-1])
+        shutil.copy2((ROOT / roots[-1]).with_suffix(".kicad_pro"), target)
+    sweep = subprocess.run([scripts / "check-all.sh"], cwd=tmp_path, capture_output=True,
+                           text=True, timeout=120)
+    assert sweep.returncode == 0, sweep.stderr
+    reports = tmp_path / "build/check-all"
+    assert set(reports.rglob("erc.json")) == {reports / r.with_suffix("") / "erc.json" for r in roots}
+    for report in reports.rglob("erc.json"):
+        sheets = json.loads(report.read_text())["sheets"]
+        assert len(sheets) > 1 and not any(s["violations"] for s in sheets)
+
+
+@pytest.mark.parametrize("product,source", [(p, False) for p in STANDARD_MAIN_BOARDS]
+                         + [("12vhpwr-standard", True)])
+def test_routed_product_matches_live_schematic_and_survives_refill(tmp_path, product, source):
     import pcbnew
     import cec_constraints as checks
 
     directory = ROOT / "beta" / product
-    (layout,) = (directory / "candidate").glob("*.kicad_pcb")
+    (layout,) = (directory if source else directory / "candidate").glob("*.kicad_pcb")
     native = pcbnew.LoadBoard(str(layout))
     ok, detail = checks._chk_sch_pcb_sync(native, str(layout), {})
     assert ok, detail
+    if product in ("hub-standard-rev2", "atx-24pin-rev3"):
+        # Run through the regular policy resolver in both directions. The
+        # opposing member must be the other routed board in this checkout.
+        policy = json.loads((directory / "pipeline-policy.json").read_text())["params"]["assembly_envelope"]
+        pair = json.loads((ROOT / policy["pair"]).read_text())
+        assert ROOT / pair[policy["role"]]["path"] == layout
+        ctx = {}
+        ok, detail = checks._chk_paired_assembly_envelope(native, str(layout), ctx)
+        assert ok, detail
+        result = ctx["assembly_envelope"]
+        assert result["authority_unchanged"] and not result["release_accepted"]
+        assert result["contacts"] and result["vent_reservations"] and result["hardware"]
     for suffix in (".kicad_pcb", ".kicad_pro", ".kicad_dru"):
         shutil.copy2(layout.with_suffix(suffix), tmp_path)
     project = json.loads((tmp_path / layout.with_suffix(".kicad_pro").name).read_text())

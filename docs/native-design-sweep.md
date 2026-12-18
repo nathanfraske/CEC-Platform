@@ -28,6 +28,15 @@ unfinished projects were respectively 71, 6 and 11 before repair and
 71, 6 and 10 afterward. The existing DRAFT rules still apply. Unfinished
 pin and driver decisions remain open.
 
+The six registered Standard projects now run native ERC even when the
+parent contains only sheet references or the staging directory carries
+a DRAFT marker. All 47 sheets across these six hierarchies passed the
+project's error-only native check. Without the project settings, KiCad
+reported 50 disconnected labels on four roots. The regression repeats
+this stricter check and verifies each reported label by UUID, exact wire
+endpoints, matching sheet pin name and at least two distinct pins on the
+exported net. An unverified label or another error fails the regression.
+
 ## Layouts
 
 The six August diagnostic boards and the 12VHPWR source were superseded by
@@ -76,8 +85,14 @@ The separate netclass check still reports under-minimum features on
 does not resolve those findings. The high-current corridor check still
 rejects 56 tracks and 21 vias on EPS and seven vias on three-port PCIe.
 EPS also retains ten dangling-track warnings and one dangling-via warning
-in the candidate score. Hub and ATX require their assembly inputs and
-physical mating review. No candidate has passed the aggregate route gate.
+in the candidate score.
+
+The Hub and ATX assembly policies previously paired each routed board with
+the other board's September placement seed. Both now resolve the same two
+hash-pinned routed candidates in `beta/assembly/hub-atx-routed-pair.json`.
+They passed 382 assembly checks under the existing contract, including
+contacts, hardware and vent reservations. Physical mating still needs
+verification. No candidate has passed the aggregate route gate.
 The saved scores and intent results are diagnostic. No thermal claim is made.
 
 ## Replay
