@@ -175,6 +175,23 @@ def test_standard_projects_get_native_erc_through_thin_parents_and_draft_markers
         assert len(sheets) > 1 and not any(s["violations"] for s in sheets)
 
 
+def test_unqualified_atx_ground_vias_still_fail_geometry_conformance():
+    """Frozen counterexample. A native via-group rule cannot qualify the barrel."""
+    import pcbnew
+    from cec_constraints import CHECKERS
+
+    path = (ROOT / "checkpoints/review-20261105-outline-compaction/boards"
+            / "atx-24pin-rev3/board.kicad_pcb")
+    board = pcbnew.LoadBoard(str(path))
+    ok, detail, failures = CHECKERS["netclass-geometry-conformance"](board, str(path), {})
+    assert ok is False, detail
+    # One stitch with no bounded SMD connection and one partial C21.2 overlap.
+    witnesses = {"1076641b-2a27-468c-9995-9d74a0e78441", "37c7b200-d194-4cad-8ffc-72a2ebb2b071"}
+    drills = {uid for row in failures if row["net"] == "GND" and row["kind"] == "via_drill"
+              for uid in row["uuids"]}
+    assert witnesses <= drills and len(drills) == 12
+
+
 @pytest.mark.parametrize("product,source", [(p, False) for p in STANDARD_MAIN_BOARDS]
                          + [("12vhpwr-standard", True)])
 def test_routed_product_matches_live_schematic_and_survives_refill(tmp_path, product, source):
@@ -183,6 +200,17 @@ def test_routed_product_matches_live_schematic_and_survives_refill(tmp_path, pro
 
     directory = ROOT / "beta" / product
     (layout,) = (directory if source else directory / "candidate").glob("*.kicad_pcb")
+    meta = json.loads((directory / "candidate/candidate.json").read_text())
+    if not source:
+        receipt = ROOT / meta["receipt"]
+        assert hashlib.sha256(receipt.read_bytes()).hexdigest() == meta["receipt_sha256"]
+        (row,) = (r for r in json.loads(receipt.read_text())["boards"] if r["board"] == product)
+        assert receipt.parent / row["path"] == ROOT / meta["source"]
+        assert row["sha256"] == meta["source_sha256"]
+        for suffix in (".kicad_pcb", ".kicad_dru"):
+            data = layout.with_suffix(suffix).read_bytes()
+            assert hashlib.sha256(data).hexdigest() == row["input_family"]["board" + suffix]["sha256"]
+        assert meta["release_accepted"] is False
     native = pcbnew.LoadBoard(str(layout))
     ok, detail = checks._chk_sch_pcb_sync(native, str(layout), {})
     assert ok, detail

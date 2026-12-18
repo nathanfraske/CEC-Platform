@@ -82,7 +82,18 @@ layout directly, run `scripts/drc.sh path/to/board.kicad_pcb`.
 
 The separate netclass check still reports under-minimum features on
 12VHPWR, ATX, EPS, Hub and three-port PCIe. Passing KiCad's native rules
-does not resolve those findings. The high-current corridor check still
+does not resolve those findings. CI verifies each restored candidate PCB
+and rule file against the original review receipt. Swapping only the board
+into the older projects would have left 441 features across seven files
+outside the old rules. Of these, 429 were independently verified as bounded
+escapes or local vias. Twelve locked ATX ground vias remain blocked by the
+geometry check. Eleven stitch the two ground planes without a bounded
+surface-pad connection. The twelfth, `37c7b200` at (27.217006, 52.022984) mm,
+partially overlaps C21.2. Simply increasing drill and annulus sizes creates
+clearance violations. A regression requires the independent geometry gate
+to report the twelve undersized drills on the frozen ATX input.
+
+The high-current corridor check still
 rejects 56 tracks and 21 vias on EPS and seven vias on three-port PCIe.
 EPS also retains ten dangling-track warnings and one dangling-via warning
 in the candidate score.
