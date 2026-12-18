@@ -248,6 +248,7 @@ def test_discarded_or_incomplete_modes_cannot_pass(tmp_path):
 
 def test_an_extra_grid_must_not_be_dropped_or_silently_passed():
     from cec_thermal_phase import PHASES
+    from cec_thermal_refine import FACTORS
 
     mode = dict(id="study", rise_limit_K=30)
     design = dict(
@@ -267,6 +268,14 @@ def test_an_extra_grid_must_not_be_dropped_or_silently_passed():
             copper_bins_W={},
             component_W=1.0,
             usable=True,
+            local_refinement=dict(
+                complete=True,
+                findings=[],
+                levels=[
+                    dict(factor=f, cases=[dict(offset_cells=p, rise_K=rise) for p in PHASES])
+                    for f in FACTORS
+                ],
+            ),
             phase_review=dict(
                 complete=True,
                 findings=[],
@@ -276,6 +285,21 @@ def test_an_extra_grid_must_not_be_dropped_or_silently_passed():
         for pitch, rise in zip([0.8, 0.56, 0.4, 0.32], [24.00, 23.01, 22.29, 23.30])
     ]
     assert _results(design, mode, runs[:3])["grid_sensitivity_passed"]
+    local = runs[2].pop("local_refinement")
+    replay = _results(design, mode, runs[:3])
+    assert replay["raw_grid_sensitivity_passed"] and not replay["grid_sensitivity_passed"]
+    assert replay["grid_errors"] == ["local_refinement_unassessed"]
+    runs[2]["local_refinement"] = local
+    last = local["levels"][-1]["cases"]
+    saved = last.pop()
+    last[0]["rise_K"] = 31.0
+    replay = _results(design, mode, runs[:3])
+    assert not replay["local_refinement_complete"]
+    assert replay["worst_refined_rise_K"] == 31.0 and replay["worst_rise_K"] == 24.0
+    assert replay["limit_findings"] == ["refined_rise_limit_exceeded"]
+    assert replay["status"] == "limits_exceeded"
+    last[0]["rise_K"] = runs[2]["rise_K"]
+    last.append(saved)
     assert not _results(design, mode, runs[:3], 4)["grid_sensitivity_passed"]
     replay = _results(design, mode, runs, 4)
     assert replay["grid_errors"] == ["grid_phase_pitch_change", "temperature_change"]

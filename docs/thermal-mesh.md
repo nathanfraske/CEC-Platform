@@ -57,6 +57,18 @@ The original adjacent-grid tests remain visible in `raw_grid_sensitivity_passed`
 
 These trials test sensitivity to grid alignment at fixed losses. They omit renewed electrical feedback and movement of distant peaks. They cannot bound the true temperature. For a failed check, refine the entire coupled model, compare several window sizes, and independently fit the hot copper edges, dielectric clearances, wall metal and holes. Transfer loads using common element intersections when testing centroid bias. Confirm sheet losses, wall fluxes and raw peak position before interpreting a convergence rate. A reversal with refinement precludes a simple monotonic extrapolation. See [NASA on spatial convergence](https://www.grc.nasa.gov/www/wind/valid/tutorial/spatconv.html), [embedded interfaces with discontinuous conductivities](https://www.sciencedirect.com/science/article/pii/S0021999110006819) and [conservative transfer by mesh intersection](https://www.sciencedirect.com/science/article/pii/S0045782509001315).
 
+### Inspect the refined peak
+
+The final requested board pitch automatically triggers a second check, even in a single-pitch run. Find it in the last run's `local_refinement`. The solver rebuilds the drilled thermal geometry at half, one-third and one-quarter of the fitted board spacing. At each spacing it solves the same four grid offsets with 32 integration rays per axis. The free interior extends about 3 mm on each side of the hot cell, reduced on large stacks or fine grids to fit 150,000 layer cells. A four-cell perimeter uses bilinear samples of the enclosing field, with weights normalized over finite values only.
+
+Each linear electrical triangle has constant loss density. The solver transfers the final coupled iteration's watts in proportion to the area of each triangle inside each thermal cell. It includes clipped triangles whose centre falls outside the window. A split cell gives heat to the corresponding connected fragment. The solver checks the area and watts transferred, reprojects component lands, and distributes barrel loss over the two rim contacts. The finest aligned trial includes a paired `centroid_control` run using the original point deposition on the same thermal mesh. Its signed change is centroid minus overlap peak in K.
+
+At every pitch, empty sampled cells are checked against the drilled substrate. A remaining corner between rays contributes its clipped area, including actual foil coverage on each layer. It must share a positive-length face with a supported neighboring volume. A point contact or a detached fragment cannot transfer heat. `thermal_cut_cells.recovered_columns`, `recovered_area_mm2` and `recovered_examples_mm` record the corrections separately. These thermal corrections never create an electrical link.
+
+* Check all 12 cases, their energy residuals, peak locations, `spread_K` and corresponding `changes_K`. A phase spread, adjacent refinement change, transfer-rule change or difference between the finest offset peaks and the raw board peak above 1 K requires review. Layer and position changes use the same guards as the board phase checks.
+* `summary.worst_refined_rise_K` preserves the highest measured overlap peak. Any rise-limit violation persists if a later trial fails. Missing trials or unverified geometry leave `local_refinement_complete` false and block the combined sensitivity screen. A complete run may still fail `local_sensitivity_passed`.
+* The electrical losses and outer temperatures stay fixed. These cases isolate thermal resolution and source transfer near one peak. They cannot establish whole-board convergence, resolve a distant competing peak or predict junction temperature. A single pitch always requires further board grids.
+
 ## What is solved
 
 **Geometry and continuity.** The worker reads the saved board without modifying or refilling it. It binds scoped native pad UUIDs through KiCad's connectivity inventory and independently reconstructs connected components on drilled, flashed copper. A net name never joins islands. All active pads must meet positive-area material on one connected component in both models. Floating islands stay out of the electrical solve and still conduct heat.
@@ -93,7 +105,7 @@ Run the analytic controls and native regressions in a KiCad-enabled environment 
 
 ```sh
 python -m pytest -q -rs tests/test_thermal_layered_mesh.py tests/test_thermal_phase.py \
-  tests/test_thermal_cut_cells.py \
+  tests/test_thermal_cut_cells.py tests/test_thermal_refine.py \
   tests/test_thermal_clip_boundaries.py \
   tests/test_thermal_raster_topology.py tests/test_thermal_filled_zone_holes.py \
   tests/test_native_exact_hole_boundaries.py tests/test_native_hole_bridge_decode.py

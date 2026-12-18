@@ -173,7 +173,7 @@ def contact(grid, shape, layer, active):
 
 
 def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
-    from cec_thermal_cut_cells import CutCells
+    from cec_thermal_cut_cells import CutCells, recover_unsampled
     from cec_thermal_planes import pierce
 
     layers = list(model["z"])
@@ -191,8 +191,11 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
         return ex.ravel(), ey.ravel(), ((fx + fy) * 0.5).ravel().clip(0, 1)
 
     sx, sy, coverage = sample(substrate)
-    active = coverage > 1e-10
+    recovered, fragments = recover_unsampled(grid, substrate, coverage)
+    active = coverage > 0
     cuts = grid.cuts = CutCells(grid, model["domain"], holes, active, sx, sy)
+    if not cuts.assigned[recovered].all():
+        raise ValueError("unproved_unsampled_thermal_host")
     retained = active & ~cuts.assigned
     errs = {}
 
@@ -222,6 +225,8 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
     previous = None
     for index, name in enumerate(layers):
         ex, ey, frac = sample(foils[name])
+        if len(recovered):
+            frac[recovered] = sh.area(sh.intersection(foils[name], fragments)) / (grid.area * 1e6)
         check_area(name, foils[name], frac)
         planar = base + index * grid.n
         for offset, back, face, aspect in [
@@ -280,7 +285,12 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
         L=L,
         mask=mask,
         area=grid.area * cuts.aggregate(coverage),
-        cut_cells=cuts.report(grid, coverage),
+        cut_cells=dict(
+            **cuts.report(grid, coverage),
+            recovered_columns=len(recovered),
+            recovered_area_mm2=float(coverage[recovered].sum() * grid.area * 1e6),
+            recovered_examples_mm=[grid.point(int(k)) for k in recovered[:6]],
+        ),
         rim=rim,
         contacts=contacts,
         area_errors=errs,
@@ -354,6 +364,7 @@ def coupled(
     thermal_backend="amg",
     electrical_backend="auto",
     phase_check=False,
+    refine=False,
     progress=None,
 ):
     import cec_thermal_fem as fem
@@ -373,7 +384,7 @@ def coupled(
         # More spatial resolution on compact switches and localized power feeds.
         area = sum(p.area for _, p, _, _ in model["sheets"][name])
         target = max(0.025, size * (0.125 if area < 100 else 0.5 if area < 5000 else 1.0))
-        mesh = fem.build(model, name, target, log)
+        mesh = fem.build(model, name, target, log, keep_elements=refine)
         bc = fem.boundary(mesh, scenario["src_sink_override"][name], amps, scheme)
         planar = g.planar(mesh["x"]) + mesh["layer"].astype(int) * g.n
         if not H["mask"][planar].all():
@@ -392,7 +403,7 @@ def coupled(
                 mesh, bc, wall_um, amb + temp[idx], amb + wall_temp, backend=electrical_backend
             )
             row["target_edge_mm"] = target
-            if phase_check:
+            if phase_check or refine:
                 losses[name] = mesh, joule, wall
             nets[name] = row
             watts += np.bincount(idx, weights=joule, minlength=len(watts))
@@ -480,11 +491,17 @@ def coupled(
     )
     field = full.copy()
     field[~H["mask"].reshape(full.shape)] = np.nan
-    if phase_check:
+    if phase_check or refine:
         from cec_thermal_phase import review
 
         summary["phase_review"] = review(
             model, foils, sources, scenario, g, field, watts, losses, rays, top_fraction
         )
         log("peak phase review", summary["phase_review"]["findings"])
+    if refine:
+        from cec_thermal_refine import refine_peak
+
+        summary["local_refinement"] = refine_peak(
+            model, foils, sources, scenario, g, field, losses, top_fraction, log
+        )
     return summary, field, watts.reshape(full.shape)

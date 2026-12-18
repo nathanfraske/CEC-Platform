@@ -124,7 +124,7 @@ def _wall_probe(ports, z, layer):
     return np.array([ports[a], ports[b]]), np.array([1 - t, t])
 
 
-def build(model, net, size, log):
+def build(model, net, size, log, *, keep_elements=False):
     if not math.isfinite(size) or not 0.025 <= size <= 5:
         raise ValueError("invalid_target_edge")
     z = model["z"]
@@ -177,6 +177,10 @@ def build(model, net, size, log):
         data["area"].append(det * 0.5)
         data["faces"].append(faces)
         data["x"].append(p.mean(axis=1))
+        if keep_elements:
+            # The electrical ring nodes are equipotential. Keep real XY corners
+            # before condensation for thermal area transfer on the finest pitch.
+            data["elements"].append(p)
         data["layer"].append(np.full(len(p), order.index(layer), np.int16))
         if len(f) > 100000:
             log(net, layer, "triangles", len(f), "nodes", n)

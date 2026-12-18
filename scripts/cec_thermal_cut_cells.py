@@ -13,6 +13,40 @@ import shapely as sh
 from scipy import sparse as sp
 
 
+def recover_unsampled(grid, substrate, coverage):
+    """Verify apparently empty cells against the actual drilled substrate.
+
+    A thin corner between two rays can still receive part of an electrical
+    triangle. Keep its exact area and require the usual face-connected host.
+    """
+    empty = np.flatnonzero(coverage <= 1e-10)
+    if not len(empty):
+        return empty, np.empty(0, dtype=object)
+    sh.prepare(substrate)
+    x, y = [
+        grid.frame[i] + (grid.offset[i] + np.arange(n + 1)) * grid.step[i]
+        for i, n in enumerate(grid.dims)
+    ]
+    cells, shapes = [], []
+    for start in range(0, len(empty), 8192):
+        batch = empty[start : start + 8192]
+        j, i = np.divmod(batch, grid.dims[0])
+        boxes = sh.box(x[i], y[j], x[i + 1], y[j + 1])
+        hit = sh.intersects(substrate, boxes)
+        for cell, box in zip(batch[hit], boxes[hit], strict=True):
+            part = substrate.intersection(box)
+            if part.area > 0:
+                if len(cells) >= 20000:
+                    raise ValueError("thermal_cut_cell_budget")
+                cells.append(cell)
+                shapes.append(part)
+    coverage[empty] = 0.0
+    ids = np.asarray(cells, int)
+    parts = np.asarray(shapes, object)
+    coverage[ids] = sh.area(parts) / (grid.area * 1e6)
+    return ids, parts
+
+
 def _pieces(grid, domain, holes, active, sx, sy):
     nx, ny = grid.dims
     weak = (sx + sy + np.roll(sx, 1) + np.roll(sy, nx)) == 0

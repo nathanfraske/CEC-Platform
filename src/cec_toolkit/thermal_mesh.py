@@ -88,6 +88,7 @@ def _validate(design, identity, args):
 
 def _results(design, mode, runs, requested=3):
     from cec_thermal_phase import PHASES
+    from cec_thermal_refine import FACTORS
     from cec_thermal_validation import compare
     from .circuit_results import evaluate
 
@@ -167,6 +168,21 @@ def _results(design, mode, runs, requested=3):
             if any(abs(c["change_K"]) > 1.0 for c in changes):
                 errors.append("grid_phase_pitch_change")
         previous = cases
+    local = runs[-1].get("local_refinement", {}) if runs else {}
+    levels = local.get("levels", [])
+    refined = [c["rise_K"] for level in levels for c in level["cases"]]
+    if any(rise > mode["rise_limit_K"] for rise in refined):
+        issues.append("refined_rise_limit_exceeded")
+    measured = (
+        local.get("complete") is True
+        and tuple(level["factor"] for level in levels) == FACTORS
+        and all(
+            tuple(tuple(c["offset_cells"]) for c in level["cases"]) == PHASES for level in levels
+        )
+    )
+    errors.extend(local.get("findings", []))
+    if not measured:
+        errors.append("local_refinement_unassessed")
     stable = raw_stable and not errors
     return dict(
         status="limits_exceeded"
@@ -177,6 +193,9 @@ def _results(design, mode, runs, requested=3):
         grid_sensitivity_passed=stable,
         raw_grid_sensitivity_passed=raw_stable,
         worst_local_phase_rise_K=max(phase_peaks, default=None),
+        worst_refined_rise_K=max(refined, default=None),
+        local_refinement_complete=measured,
+        local_sensitivity_passed=measured and not local.get("findings"),
         grid_errors=sorted(set(errors)),
         changes=deltas,
         circuits=circuits,
@@ -236,6 +255,7 @@ def run(workspace, args, out):
             tap_model="Open circuit relative to the ordered same-net banks. No resistor network, offset or control model.",
             component_heat="Only the specified fixed watts, spread over drilled lands on the mounting face.",
             phase_review="Local frozen-loss challenge with interpolated perimeter temperatures. Mixed thermal cells do not establish electrical contact or causal attribution.",
+            local_refinement="At the last requested pitch only. Frozen electrical loss by triangle overlap on nested thermal windows. Raw board peaks and limits remain binding.",
             missing_models=[
                 "package thermal network",
                 "junctions",
@@ -297,6 +317,7 @@ def run(workspace, args, out):
                 scheme=scheme,
                 top_fraction=frac,
                 phase_check=True,
+                refine=index == len(grids) - 1,
                 progress=progress,
             )
             verify()

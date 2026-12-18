@@ -75,11 +75,11 @@ def _window(model, foils, grid, center):
     return n, start, holes, local
 
 
-def _operator(model, local, holes, frame, step, start, n, rays, wall_um):
+def _operator(model, local, holes, frame, step, start, n, rays, wall_um, *, guard=GUARD):
     lo = frame + start * step
     hi = lo + step * n
     box = domain = sh.box(*lo, *hi)
-    inner = sh.box(*(lo + step * GUARD), *(hi - step * GUARD))
+    inner = sh.box(*(lo + step * guard), *(hi - step * guard))
     included = []
     for hole in holes:
         if box.contains_properly(hole.bore):
@@ -98,7 +98,7 @@ def _operator(model, local, holes, frame, step, start, n, rays, wall_um):
     return H, box, included
 
 
-def _project(H, box, sources, loads, losses):
+def _project(H, box, sources, loads, losses, *, deposit=None):
     """Re-bin physical centroids, wall losses and clipped land watts, never a heat image."""
     g = H["grid"]
     mask = H["mask"]
@@ -115,12 +115,16 @@ def _project(H, box, sources, loads, losses):
             expected += partial
     x, y, u, v = box.bounds
     for name, (mesh, joule, wall) in losses.items():
-        a, b = mesh["x"].T
-        select = (a >= x) & (a < u) & (b >= y) & (b < v)
-        idx = g.planar(mesh["x"][select]) + g.n * mesh["layer"][select].astype(int)
-        sheet[name] = np.bincount(idx, weights=joule[select], minlength=g.total)
+        if deposit is None:
+            a, b = mesh["x"].T
+            select = (a >= x) & (a < u) & (b >= y) & (b < v)
+            idx = g.planar(mesh["x"][select]) + g.n * mesh["layer"][select].astype(int)
+            sheet[name] = np.bincount(idx, weights=joule[select], minlength=g.total)
+            expected += joule[select].sum()
+        else:
+            sheet[name], clipped_watts = deposit(g, box, mesh, joule)
+            expected += clipped_watts
         watts += sheet[name]
-        expected += joule[select].sum()
         for row, w in zip(mesh["walls"], wall, strict=True):
             if row[-1] in H["rim"]:
                 cells, share = H["rim"][row[-1]]

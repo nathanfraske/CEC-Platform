@@ -1,0 +1,292 @@
+"""Nested thermal checks around a coupled board peak at fixed electrical loss.
+
+Every child mesh uses physical element intersections, new drilled rim samples
+and the enclosing temperature field. No derived temperature replaces a raw one.
+"""
+
+import math
+import numpy as np
+import shapely as sh
+
+import cec_thermal_phase as phase
+
+FACTORS = (2, 3, 4)
+GUARD = 4
+RAYS = 32
+MAX_CELLS = 150_000
+MAX_ELEMENTS = 500_000
+MAX_INTERSECTIONS = 2_000_000
+
+
+def _local_losses(losses, region, holes):
+    """Bound the work before creating GEOS polygons or allocating candidate pairs."""
+    x, y, u, v = region.bounds
+    ids = {hole.uuid for hole in holes}
+    result = {}
+    remaining = MAX_ELEMENTS
+    for net, (mesh, q, wall) in losses.items():
+        vertices = mesh["elements"]
+        # Include elements whose centroid lies outside the region.
+        take = []
+        for i in range(0, len(q), 65536):
+            a, b = vertices[i : i + 65536].transpose(2, 0, 1)
+            hits = (
+                (a.max(axis=1) > x)
+                & (b.max(axis=1) > y)
+                & (a.min(axis=1) < u)
+                & (b.min(axis=1) < v)
+            )
+            remaining -= int(hits.sum())
+            if remaining < 0:
+                raise ValueError("local_element_budget")
+            take.append(i + np.flatnonzero(hits))
+        index = np.concatenate(take) if take else np.empty(0, int)
+        keys = [i for i, w in enumerate(mesh["walls"]) if w[-1] in ids]
+        local = dict(
+            x=mesh["x"][index],
+            layer=mesh["layer"][index],
+            elements=vertices[index],
+            walls=[mesh["walls"][i] for i in keys],
+        )
+        result[net] = local, q[index], np.asarray(wall)[keys]
+    return result
+
+
+def _deposit(g, box, mesh, joule):
+    """Transfer a constant P1 element loss density by physical overlap in mm²."""
+    p = mesh["elements"]
+    layer = mesh["layer"].astype(int) * g.n
+    total = np.zeros(g.total)
+    if not len(p):
+        return total, 0.0
+    nx, ny = g.dims
+    low, high = p.min(axis=1), p.max(axis=1)
+    lo = np.floor((low - g.origin) / g.step).astype(int)
+    hi = np.floor((high - g.origin) / g.step).astype(int)
+    contained = ((lo == hi) & (lo >= 0) & (hi < g.dims)).all(axis=1)
+    if contained.any():
+        # A connected triangle inside one cell cannot span two separated
+        # pieces of drilled substrate. Use its own fragment's host.
+        dest = g.planar(mesh["x"][contained]) + layer[contained]
+        np.add.at(total, dest, joule[contained])
+    expected = float(joule[contained].sum())
+    lo = np.maximum(lo, 0)
+    hi = np.minimum(hi, [nx - 1, ny - 1])
+    dims = np.maximum(hi - lo + 1, 0)
+    count = dims[:, 0] * dims[:, 1]
+    hits = np.flatnonzero((count > 0) & ~contained)
+    if count[hits].sum() > MAX_INTERSECTIONS:
+        raise ValueError("local_intersection_budget")
+    # Explicit intersection also bounds the loss of each clipped triangle.
+    # Do not renormalize partial triangles to the power of a complete element.
+    for start in range(0, len(hits), 4096):
+        pick = hits[start : start + 4096]
+        n = count[pick]
+        if n.sum() > 250000:
+            raise ValueError("local_intersection_batch_budget")
+        triangles = sh.polygons(p[pick])
+        area = sh.area(triangles)
+        if (area <= 0).any():
+            raise ValueError("local_degenerate_element")
+        clipped = area.copy()
+        edge = ((low[pick] < box.bounds[:2]) | (high[pick] > box.bounds[2:])).any(axis=1)
+        clipped[edge] = sh.area(sh.intersection(triangles[edge], box))
+        expected += float(joule[pick] @ (clipped / area))
+        row = np.repeat(np.arange(len(pick)), n)
+        offset = np.arange(len(row)) - np.repeat(n.cumsum() - n, n)
+        j, i = np.divmod(offset, dims[pick[row], 0])
+        i += lo[pick[row], 0]
+        j += lo[pick[row], 1]
+        dest = j * nx + i
+        x, y = g.origin
+        dx, dy = g.step
+        squares = sh.box(x + i * dx, y + j * dy, x + (i + 1) * dx, y + (j + 1) * dy)
+        portions = sh.area(sh.intersection(triangles[row], squares))
+        assigned = g.cuts.assigned[dest] if g.cuts is not None else np.zeros(len(dest), bool)
+        src = pick[row]
+        direct = ~assigned & (portions > 0)
+        np.add.at(
+            total,
+            dest[direct] + layer[src[direct]],
+            joule[src[direct]] * portions[direct] / area[row[direct]],
+        )
+        for k in np.flatnonzero(assigned & (portions > 0)):
+            w = 0.0
+            for host, part in g.cuts.groups[dest[k]]:
+                shared = part.intersection(triangles[row[k]]).area
+                w += shared
+                total[host + layer[src[k]]] += joule[src[k]] * shared / area[row[k]]
+            portions[k] = w
+        received = np.bincount(row, weights=portions, minlength=len(pick))
+        if not np.allclose(received, clipped, rtol=1e-7, atol=1e-14):
+            raise ValueError("local_element_area_mismatch")
+    if not math.isclose(float(total.sum()), expected, rel_tol=1e-9, abs_tol=1e-12):
+        raise ValueError("local_element_watt_mismatch")
+    return total, expected
+
+
+def _interpolate(field, start, n, offset, factor):
+    """Bilinear guard temperatures at child centers, excluding parent voids."""
+    xy = (
+        np.asarray(start)[:, None] + np.asarray(offset)[:, None] + np.arange(n) + 0.5
+    ) / factor - 0.5
+    base = np.floor(xy).astype(int)
+    if np.any(base < 0) or np.any(base[:, -1] + 1 >= field.shape[:0:-1]):
+        raise ValueError("local_guard_outside_parent")
+    x, y = base
+    u, v = xy - base
+    num = np.zeros((len(field), n, n))
+    den = np.zeros_like(num)
+    for i, wx in enumerate((1 - u, u)):
+        for j, wy in enumerate((1 - v, v)):
+            values = field[:, y[:, None] + j, x + i]
+            weights = wy[:, None] * wx
+            valid = np.isfinite(values)
+            num += np.where(valid, values, 0.0) * weights
+            den += valid * weights
+    return np.divide(num, den, where=den > 0, out=np.full_like(num, np.nan)).ravel()
+
+
+def _windows(grid, center):
+    # Keep the physical interior approximately fixed across all three pitches.
+    radius_cells = (math.isqrt(MAX_CELLS // len(grid.layers)) - 1) // 2 - GUARD
+    radius = min(3.0, radius_cells * min(grid.step) / max(FACTORS))
+    row, col = divmod(center % grid.n, grid.dims[0])
+    for factor in FACTORS:
+        step = np.asarray(grid.step) / factor
+        half = round(radius / min(step))
+        n = 2 * (half + GUARD) + 1
+        if half < 4 or n * n * len(grid.layers) > MAX_CELLS:
+            raise ValueError("local_window_budget")
+        start = np.array([col, row]) * factor + factor // 2 - n // 2
+        yield factor, step, start, n
+
+
+def _measure(
+    model,
+    local,
+    holes,
+    sources,
+    scenario,
+    field,
+    losses,
+    fraction,
+    frame,
+    step,
+    start,
+    n,
+    offset,
+    factor,
+    layer,
+):
+    wall = scenario["t_plating_um"]
+    H, box, drilled = phase._operator(
+        model, local, holes, frame, step, start, n, RAYS, wall, guard=GUARD
+    )
+    g = H["grid"]
+    inside = np.zeros((len(field), n, n), bool)
+    inside[:, GUARD:-GUARD, GUARD:-GUARD] = True
+    free = H["mask"] & inside.ravel()
+    guard = _interpolate(field, start, n, offset, factor)
+    loads = scenario.get("component_power", {})
+    power, sheet = phase._project(H, box, sources, loads, losses, deposit=_deposit)
+    temp, energy = phase._solve(H, power, guard, free, scenario["h_eff"], fraction)
+    peak = int(np.argmax(np.where(free, temp, -np.inf)))
+    case = dict(
+        offset_cells=offset,
+        peak_mm=g.point(peak),
+        peak_layer=g.layers[peak // g.n],
+        rise_K=float(temp[peak]),
+        energy=energy,
+        thermal_cut_cells=H["cut_cells"],
+        mixed_wall_cells=phase._mixed(H, drilled, model["z"], wall, sheet, temp, free, layer),
+    )
+    # Change only the transfer rule in one paired solve.
+    if factor == FACTORS[-1] and offset == (0, 0):
+        reference, _ = phase._project(H, box, sources, loads, losses)
+        alternate, e = phase._solve(H, reference, guard, free, scenario["h_eff"], fraction)
+        centroid = float(alternate[free].max())
+        case["centroid_control"] = dict(
+            rise_K=centroid, energy=e, change_K=centroid - case["rise_K"]
+        )
+    return case
+
+
+def refine_peak(model, foils, sources, scenario, grid, field, losses, fraction, log):
+    """Resolve the hottest cell using the final coupled iteration's electrical field."""
+    center = int(np.nanargmax(field))
+    raw = float(field.ravel()[center])
+    layer = grid.layers[center // grid.n]
+    levels = []
+    findings = set()
+    result = dict(
+        method="nested_frozen_element_overlap_v1",
+        raw_rise_K=raw,
+        complete=False,
+        levels=levels,
+        rays=RAYS,
+        guard_cells=GUARD,
+    )
+    try:
+        windows = list(_windows(grid, center))
+        lo = np.min([step * start for _, step, start, n in windows], axis=0) + grid.origin
+        hi = (
+            np.max([step * (start + n + 0.5) for _, step, start, n in windows], axis=0)
+            + grid.origin
+        )
+        region = sh.box(*(lo - 0.01), *(hi + 0.01))
+        if not model["domain"].covers(region):
+            raise ValueError("local_window_at_board_edge")
+        holes = [h for h in model["holes"] if region.intersects(h.bore)]
+        local = {name: g.intersection(region) for name, g in foils.items()}
+        frozen = _local_losses(losses, region, holes)
+        previous = None
+        for factor, step, start, n in windows:
+            log("local peak", factor, "spacing mm", step.tolist())
+            level = dict(factor=factor, spacing_mm=step.tolist(), window_cells=n, cases=[])
+            levels.append(level)
+            for offset in phase.PHASES:
+                frame = grid.origin + step * offset
+                case = _measure(
+                    model,
+                    local,
+                    holes,
+                    sources,
+                    scenario,
+                    field,
+                    frozen,
+                    fraction,
+                    frame,
+                    step,
+                    start,
+                    n,
+                    offset,
+                    factor,
+                    layer,
+                )
+                level["cases"].append(case)
+                if case["peak_layer"] != layer:
+                    findings.add("local_peak_layer_changed")
+                if math.dist(case["peak_mm"], grid.point(center)) > max(1.0, 2 * max(grid.step)):
+                    findings.add("local_hotspot_moved")
+                if abs(case.get("centroid_control", {}).get("change_K", 0.0)) > 1:
+                    findings.add("local_loss_transfer_change")
+            values = np.array([c["rise_K"] for c in level["cases"]])
+            level.update(worst_rise_K=float(values.max()), spread_K=float(np.ptp(values)))
+            if level["spread_K"] > 1:
+                findings.add("local_phase_temperature_change")
+            if previous is not None:
+                level["changes_K"] = (values - previous).tolist()
+                if np.max(np.abs(values - previous)) > 1:
+                    findings.add("local_pitch_temperature_change")
+            previous = values
+        result["finest_change_from_raw_K"] = float(previous[0]) - raw
+        if np.max(np.abs(previous - raw)) > 1:
+            findings.add("local_peak_differs_from_board")
+        result["complete"] = True
+    except (ValueError, ArithmeticError, ImportError, sh.errors.GEOSException) as exc:
+        result["reason"] = f"{type(exc).__name__}: {exc}"
+        findings.add("local_refinement_unassessed")
+    result["findings"] = sorted(findings)
+    log("local peak review", result["findings"], result.get("reason", ""))
+    return result
