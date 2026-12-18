@@ -3,62 +3,63 @@
 # Copyright 2026 Nathan M. Fraske
 #
 # Static connectivity audit for generated .kicad_sch files, without kicad-cli.
-# Reconstructs every placed pin's absolute position from the library symbols and
+# Reconstructs every placed pin's absolute position from the sheet cache and
 # checks the geometry that KiCad ERC cares about and that bit us before:
 #
 #   - no_connect must sit exactly on a pin             (else: no_connect_dangling)
-#   - label must sit on a pin or a wire endpoint       (else: label_dangling)
+#   - label must sit on a pin or wire segment       (else: label_dangling)
 #   - each wire endpoint must hit a pin, a label, or    (else: unconnected_wire_endpoint)
-#     another wire endpoint
+#     another wire endpoint or a junction on a through wire
 #   - every wire end / label / no_connect is on the 1.27 mm grid (else: endpoint_off_grid)
 #
 # Exit 0 if all audited sheets are clean, 1 otherwise. This is a regression guard
 # for the generators, NOT a replacement for `kicad-cli sch erc`.
 #
 #   python3 scripts/audit-sch.py [sheet.kicad_sch ...]   # default: hubs + modules
-import re, math, sys, glob, os
+from collections import Counter
+import glob
+import math
+import os
+import re
+import sys
+
+from cec_sch_lint import first_string, iter_children, prop_value
 
 G = 1.27
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-def carve(t, i):
-    d = 0; ins = esc = False; j = i
-    while j < len(t):
-        c = t[j]
-        if ins:
-            if esc: esc = False
-            elif c == '\\': esc = True
-            elif c == '"': ins = False
-        else:
-            if c == '"': ins = True
-            elif c == '(': d += 1
-            elif c == ')':
-                d -= 1
-                if d == 0: return t[i:j+1]
-        j += 1
 
-_LIBS = {}
-def libs():
-    if not _LIBS:
-        for p in glob.glob(f"{ROOT}/lib/*.kicad_sym") + glob.glob(f"{ROOT}/lib/vendor/*.kicad_sym"):
-            _LIBS[p] = open(p).read()
-    return _LIBS
+def symbol_geometry(block, instance):
+    """Include common drawing elements and just the placed unit/body style."""
+    def selector(tag):
+        m = re.search(r'\(' + tag + r'\s+(\d+)\)', instance)
+        return int(m[1]) if m else 1
 
-def find_sym(name):
-    for t in libs().values():
-        i = t.find(f'(symbol "{name}"')
-        if i >= 0:
-            return carve(t, i)
-    return None
+    unit, style = selector('unit'), selector('(?:body_style|convert)')
+    for tag, child in iter_children(block):
+        if tag == 'symbol':
+            suffix = re.search(r'_(\d+)_(\d+)$', first_string(child) or '')
+            if not suffix:
+                raise ValueError(f"invalid embedded unit name: {first_string(child)}")
+            if int(suffix[1]) in (0, unit) and int(suffix[2]) in (0, style):
+                yield child
+        elif tag in ('pin', 'rectangle'):
+            yield child
 
-def lib_pins(block):
-    out = {}
-    for m in re.finditer(r'\(pin\s+\w+\s+\w+\s*\(at\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(\d+)\)', block):
-        seg = block[m.start():m.start()+260]
-        num = re.search(r'\(number "([^"]+)"', seg)
-        if num:
-            out[num.group(1)] = (float(m.group(1)), float(m.group(2)), int(m.group(3)))
-    return out
+
+def pins(block):
+    # A number may be repeated. Formatting and the length of a pin name
+    # must not determine whether a physical connection point exists.
+    for m in re.finditer(r'\(pin\s+\w+\s+\w+\s*\(at\s+(-?[\d.]+)\s+(-?[\d.]+)\s+\d+\)', block):
+        yield float(m[1]), float(m[2])
+
+
+def on_interior(point, seg):
+    """Strict interior in KiCad's integer coordinate space, including diagonals."""
+    x, y, ax, ay, bx, by = (round(v * 1_000_000) for v in (*point, *seg))
+    return ((x - ax) * (by - ay) == (y - ay) * (bx - ax)
+            and (x - ax) * (x - bx) + (y - ay) * (y - by) < 0)
+
 
 def sym_body_box(block):
     """Body bounding box from rectangles only (drawn outline) — wire keep-out."""
@@ -81,16 +82,18 @@ def seg_hits_box(x1, y1, x2, y2, box, pad=-0.2):
     return False
 
 def ongrid(x, y):
-    return abs((x/G)-round(x/G)) < 1e-6 and abs((y/G)-round(y/G)) < 1e-6
+    pitch = round(G * 1_000_000)
+    return all(round(v * 1_000_000) % pitch == 0 for v in (x, y))
 
 def R(v):
-    return round(v, 3)
+    return round(v, 6)
 
 def sym_extent(block):
     """Local bounding box (minx,maxx,miny,maxy) from pins + body rectangles."""
     xs, ys = [], []
-    for m in re.finditer(r'\(pin\s+\w+\s+\w+\s*\(at\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(\d+)\)', block):
-        xs.append(float(m.group(1))); ys.append(float(m.group(2)))
+    for x, y in pins(block):
+        xs.append(x)
+        ys.append(y)
     for m in re.finditer(r'\(rectangle\s*\(start\s+(-?[\d.]+)\s+(-?[\d.]+)\)\s*\(end\s+(-?[\d.]+)\s+(-?[\d.]+)\)', block):
         xs += [float(m.group(1)), float(m.group(3))]
         ys += [float(m.group(2)), float(m.group(4))]
@@ -103,13 +106,13 @@ def sheet_refs(text):
     The round-4 hierarchical projects reference leaves this way; a flat
     schematic returns []."""
     out = []
-    for m in re.finditer(r'\(sheet\s*\(at [^)]*\)', text):
-        # bounded scan of this sheet block for its uuid + Sheetfile
-        seg = text[m.start():m.start() + 4000]
-        u = re.search(r'\(uuid\s+"?([0-9a-fA-F-]{36})"?\)', seg)
-        f = re.search(r'\(property "Sheetfile" "([^"]+)"', seg)
+    for tag, sheet in iter_children(text.strip()):
+        if tag != "sheet":
+            continue
+        u = re.search(r'\(uuid\s+"?([0-9a-fA-F-]{36})"?\)', sheet)
+        f = prop_value(sheet, "Sheetfile")
         if u and f:
-            out.append((u.group(1), f.group(1)))
+            out.append((u.group(1), f))
     return out
 
 
@@ -124,7 +127,7 @@ def expected_paths_for_dir(paths):
     to its legacy flat expectation '/<own uuid>'."""
     info = {}
     for p in paths:
-        t = open(p).read()
+        t = open(p, encoding="utf-8").read()
         top = re.search(r'\(uuid\s+"?([0-9a-fA-F-]{36})"?\)', t)
         info[p] = (top.group(1) if top else "", sheet_refs(t))
     referenced = {os.path.join(os.path.dirname(p), f)
@@ -134,22 +137,24 @@ def expected_paths_for_dir(paths):
     for p, (u, _refs) in info.items():
         if p not in referenced:                    # a root (flat or hier)
             expected.setdefault(p, set()).add("/" + u)
-            frontier.append((p, "/" + u))
+            frontier.append((p, "/" + u, {p}))
     while frontier:
-        parent, ppath = frontier.pop()
+        parent, ppath, seen = frontier.pop()
         for su, f in info[parent][1]:
             child = os.path.join(os.path.dirname(parent), f)
             if child not in info:
                 continue
+            if child in seen:
+                raise ValueError(f"recursive sheet reference: {child}")
             cpath = ppath + "/" + su
             if cpath not in expected.get(child, set()):
                 expected.setdefault(child, set()).add(cpath)
-                frontier.append((child, cpath))
+                frontier.append((child, cpath, seen | {child}))
     return expected
 
 
 def audit(path, want_paths=None):
-    s = open(path).read()
+    s = open(path, encoding="utf-8").read()
     # --- KiCad structural invariants (a violation here is what crashes the GUI
     #     on save, even though ERC/connectivity look fine) ---
     top = re.search(r'\(uuid\s+"?([0-9a-fA-F-]{36})"?\)', s)
@@ -162,33 +167,30 @@ def audit(path, want_paths=None):
     # Every instantiated symbol must have its definition cached in the sheet's
     # (lib_symbols ...) block. A missing one renders as a "??" placeholder box in
     # eeschema (pins/graphics absent), even though connectivity/instances look ok.
-    _li = s.find("(lib_symbols")
-    _libsec = ""
-    if _li >= 0:
-        _d = 0
-        for _j in range(_li, len(s)):
-            if s[_j] == '(': _d += 1
-            elif s[_j] == ')':
-                _d -= 1
-                if _d == 0:
-                    _libsec = s[_li:_j+1]; break
-    _embedded = set(re.findall(r'\n\t\t\(symbol "([^"]+)"', _libsec))
-    _used = set(re.findall(r'\(lib_id "([^"]+)"\)', s))
-    missing_lib_symbol = sorted(_used - _embedded)
+    placed = list(iter_children(s.strip()))
+    embedded = {}
+    for tag, lib in placed:
+        if tag == 'lib_symbols':
+            for kind, block in iter_children(lib):
+                if kind == 'symbol':
+                    key = first_string(block)
+                    if key in embedded:
+                        return None, [f"duplicate cached symbol: {key}"]
+                    embedded[key] = block
+    missing_lib_symbol = []
     pin_pts = set()
-    boxes = []        # (ref, x0, x1, y0, y1) absolute, for overlap detection
-    body_boxes = []   # (x0, x1, y0, y1) body rectangles only, wire keep-outs
-    for m in re.finditer(r'\(symbol\n\t\t\(lib_id "([^"]+)"\)\n\t\t\(at (-?[\d.]+) (-?[\d.]+) (\d+)\)(.*?)\n\t\)', s, re.S):
-        libid, ox, oy, rot, tail = m.group(1), float(m.group(2)), float(m.group(3)), int(m.group(4)), m.group(5)
-        lib_ns, _, name = libid.partition(":")
-        # power symbols (PWR_FLAG, GND, +3V3, +5VSB ...) are 1-pin, pin at origin.
-        # Our vendored library uses the cec-power nickname; KiCad's built-in is
-        # power. Accept both.
-        if lib_ns in ("power", "cec-power"):
-            pin_pts.add((R(ox), R(oy))); continue
-        blk = find_sym(name)
-        if not blk:
-            return None, [f"library symbol not found: {name}"]
+    boxes = []
+    body_boxes = []
+    for tag, tail in placed:
+        if tag != 'symbol':
+            continue
+        fields = dict(iter_children(tail))
+        libid = first_string(fields['lib_id'])
+        if libid not in embedded:
+            missing_lib_symbol.append(libid)
+            continue
+        ox, oy, rot = map(float, fields['at'][3:-1].split())
+        blk = "\n".join(symbol_geometry(embedded[libid], tail))
         ca, sa = math.cos(math.radians(rot)), math.sin(math.radians(rot))
         # Hand layouts rotate/mirror symbols, so transform every local coord
         # (pins AND extents) by mirror-then-rotate, not just the pins.
@@ -203,39 +205,39 @@ def audit(path, want_paths=None):
             pts = [place(x0, y0), place(x1, y0), place(x0, y1), place(x1, y1)]
             xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
             return (min(xs), max(xs), min(ys), max(ys))
-        for _num, (lx, ly, _a) in lib_pins(blk).items():
+        for lx, ly in pins(blk):
             pin_pts.add(place(lx, ly))
-        ref = re.search(r'\(property "Reference" "([^"]+)"', tail)
+        if libid.partition(":")[0] in ("power", "cec-power"):
+            continue
+        ref = prop_value(tail, "Reference")
         bx = abox(sym_extent(blk))
-        boxes.append((ref.group(1) if ref else "?", bx[0], bx[1], bx[2], bx[3]))
+        boxes.append((ref or "?", bx[0], bx[1], bx[2], bx[3]))
         bb = sym_body_box(blk)
         if bb:
             body_boxes.append(abox(bb))
     wends = []
     segs = []
-    for m in re.finditer(r'\(wire \(pts \(xy (-?[\d.]+) (-?[\d.]+)\) \(xy (-?[\d.]+) (-?[\d.]+)\)\)', s):
-        x1, y1, x2, y2 = (float(m.group(k)) for k in (1, 2, 3, 4))
-        wends += [(R(x1), R(y1)), (R(x2), R(y2))]
-        segs.append((x1, y1, x2, y2))
-    labels = [(R(float(x)), R(float(y))) for x, y in
-              re.findall(r'\(label "[^"]+" \(at (-?[\d.]+) (-?[\d.]+)', s)]
-    # Hierarchy-aware wire anchors (round-4): a hierarchical/global label or a
-    # sheet-symbol pin is a legitimate wire terminus, exactly like a local
-    # label -- the composed thin parents/leaves end lanes and stubs on them.
-    hier_pts = []
-    for m in re.finditer(r'\((?:hierarchical|global)_label "(?:[^"\\]|\\.)*"', s):
-        am = re.search(r'\(at (-?[\d.]+) (-?[\d.]+)', s[m.end():m.end() + 300])
-        if am:
-            hier_pts.append((R(float(am.group(1))), R(float(am.group(2)))))
-    sheet_pin_pts = []
-    for m in re.finditer(r'\(pin "(?:[^"\\]|\\.)*" (?:input|output|bidirectional|tri_state|passive)\b', s):
-        am = re.search(r'\(at (-?[\d.]+) (-?[\d.]+)', s[m.end():m.end() + 300])
-        if am:
-            sheet_pin_pts.append((R(float(am.group(1))), R(float(am.group(2)))))
-    ncs = [(R(float(x)), R(float(y))) for x, y in
-           re.findall(r'\(no_connect \(at (-?[\d.]+) (-?[\d.]+)', s)]
-    from collections import Counter
+    labels, hier_pts, sheet_pin_pts, ncs, junctions = [], [], [], [], []
+    anchors = dict(label=labels, global_label=hier_pts, hierarchical_label=hier_pts,
+                   no_connect=ncs, junction=junctions)
+
+    def anchor(block):
+        at = dict(iter_children(block))['at']
+        return tuple(R(float(v)) for v in at[3:-1].split()[:2])
+
+    for tag, item in placed:
+        if tag == 'wire':
+            pts = dict(iter_children(item))['pts']
+            start, end = [tuple(R(float(v)) for v in xy[3:-1].split())
+                          for t, xy in iter_children(pts) if t == 'xy']
+            wends.extend((start, end))
+            segs.append((*start, *end))
+        elif tag in anchors:
+            anchors[tag].append(anchor(item))
+        elif tag == 'sheet':
+            sheet_pin_pts.extend(anchor(p) for t, p in iter_children(item) if t == 'pin')
     wc = Counter(wends); lset = set(labels) | set(hier_pts) | set(sheet_pin_pts)
+    through = {p for p in junctions if any(on_interior(p, seg) for seg in segs)}
     overlaps = []
     for i in range(len(boxes)):
         for j in range(i+1, len(boxes)):
@@ -248,9 +250,11 @@ def audit(path, want_paths=None):
                          if any(seg_hits_box(*seg, b) for b in body_boxes)]
     res = {
         "no_connect_dangling": [p for p in ncs if p not in pin_pts],
-        "label_dangling": [p for p in labels if p not in set(wends) and p not in pin_pts],
-        "unconnected_wire_endpoint": [p for p in wends if p not in pin_pts and p not in lset and wc[p] < 2],
-        "endpoint_off_grid": [p for p in (wends+labels+ncs) if not ongrid(*p)],
+        "label_dangling": [p for p in labels if p not in wc and p not in pin_pts
+                           and not any(on_interior(p, seg) for seg in segs)],
+        "unconnected_wire_endpoint": [p for p in wends if p not in pin_pts and p not in lset and wc[p] < 2
+                                       and p not in through],
+        "endpoint_off_grid": [p for p in (wends+labels+ncs+junctions) if not ongrid(*p)],
         "symbol_overlap": overlaps,
         "wire_through_body": wire_through_body,
         "instance_path_mismatch": inst_bad,   # crashes KiCad on save
@@ -287,7 +291,7 @@ def main(argv):
                     print(f"      {k} @ {p}")
             status = 1
         else:
-            print(f"ok   {name}  (pins/labels/wires/no-connects all coincident, on-grid)")
+            print(f"ok   {name}  (pins/labels/wires/no-connects connected, on-grid)")
     return status
 
 if __name__ == "__main__":

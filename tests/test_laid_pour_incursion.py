@@ -227,10 +227,12 @@ class TestRealHubAllocation(unittest.TestCase):
 
     @unittest.skipUnless(os.path.isfile(HUB), "Hub candidate required")
     def test_stale_candidate_diagnostic_reports_every_current_ask(self):
-        board = pcbnew.LoadBoard(self.HUB)
+        path = os.path.join(ROOT, "tests", "fixtures", "native-202608",
+                            os.path.relpath(self.HUB, ROOT))
+        board = pcbnew.LoadBoard(path)
         asks = WAVE.BOARD_PARAMS["hub-standard-rev2"]["pour_asks"]
         previous = os.environ.get("CEC_THERMAL_BOARD_HINT")
-        os.environ["CEC_THERMAL_BOARD_HINT"] = self.HUB
+        os.environ["CEC_THERMAL_BOARD_HINT"] = path
         try:
             pours, report = SLAB.synthesize_slab_pours(
                 board, asks, strict=False)

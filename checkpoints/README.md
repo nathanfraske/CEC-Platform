@@ -1,5 +1,8 @@
 # Native review controls
 
+See the [native design sweep](../docs/native-design-sweep.md) for the
+archived pre-route inputs and their actively checked routed companions.
+
 `current.json` pins one receipt by its exact SHA-256, never by file age. The
 November 4 snapshot contains nine saved PCB families, their actual footprint
 libraries, fresh native DRC reports, original reports and source provenance.

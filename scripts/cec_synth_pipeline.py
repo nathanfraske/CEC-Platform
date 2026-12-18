@@ -13454,7 +13454,7 @@ def synth_one(cfg_dict, W, H, strat, seed, partition=None, *, enforce_locks=True
 
 
 def _candidate_sort_key(c):
-    """The production candidate rank key (best-first): legality, then corridor-cleanliness, then the
+    """The seed rank key (best-first): legality, then corridor-cleanliness, then the
     MV4 composite proxy_score. similarity (MV3) is intentionally NOT here -- ranking toward the
     reference is the over-fit the charter forbids; it stays a reported diagnostic only."""
     return (c.residual, c.corridor_cross_aware, c.corridor_cross,
@@ -16984,7 +16984,9 @@ def place_candidates(cfg, W, H, *, strategies=STRATEGIES, seeds=(0,), max_worker
     """Generate the placement candidates (strategy x seed), in PARALLEL on a spawn pool.
     Mirrors cec_fr.generate_batch's runner-capable design: a large candidate count offloads
     onto the self-hosted runner's cores (max_workers=0/None -> min(#candidates, CPUs)).
-    Returns the candidates sorted best-first by (residual, corridor_cross, proxy_score)."""
+    Rank seeds by legality, corridor crossings and proxy score. Physical
+    preflight reranks the probed leaders by legality and route evidence
+    before comparing proxies. An enabled route oracle has the final say."""
     cfg = apply_oracle_stage1(cfg)                   # MV2: fill edge_override/mount/antenna inputs
     ref_pl, ref_proxy = _oracle_reference(cfg)       # MV3/MV4: reference placement + normalizer
     work = [(s, seed) for s in strategies for seed in seeds]

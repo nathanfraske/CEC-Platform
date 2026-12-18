@@ -1,89 +1,42 @@
 {
  "board": "atx-24pin-rev3",
  "candidate_role": "diagnostic-reference",
- "commit": "e426ccb",
- "freshness_checked": "2026-08-03T19:54:32",
+ "freshness_checked": "2026-12-18T14:23:52",
  "grade": {
   "diffpair_ok": true,
-  "drc": 31,
-  "drc_types": {
-   "copper_edge_clearance": 18,
-   "hole_clearance": 4,
-   "track_dangling": 8,
-   "via_dangling": 1
-  },
-  "foreign": {
-   "pours": 0,
-   "status": "na",
-   "tracks": 0,
-   "vias": 0
-  },
+  "drc": 0,
+  "drc_types": {},
+  "foreign": {},
   "gate": false,
   "kelvin_ok": false,
-  "rails": {
-   "board": "band-core-mid-compact-s11.kicad_pcb",
-   "laid": 4,
-   "refused": {},
-   "schema": 1,
-   "total": 4
-  },
-  "thermal_ok": false,
-  "unconn_critical": [
-   "+5VSB",
-   "+5V_MAIN",
-   "/SENSE12V_HI",
-   "/SENSE12V_LO",
-   "/SENSE5VSB_LO",
-   "/SENSE5V_HI",
-   "GND"
-  ],
-  "unconnected": 97
+  "rails": {},
+  "thermal_ok": null,
+  "unconn_critical": [],
+  "unconnected": 0
  },
- "label": "band-core-mid-compact-s11",
- "live_score_checked": "2026-08-03T19:54:33",
- "mezzanine_contract_ok": true,
- "reason": "routed beats placement-only",
+ "live_score_checked": "2026-12-18T14:24:02",
+ "mezzanine_contract_ok": false,
+ "receipt": "checkpoints/review-20261105-outline-compaction/receipt.json",
+ "receipt_sha256": "c3d2e807be8bfb55ebc7e49b8bf760fa199da9f213aa3b4a4038d58c39c8f4f6",
  "release_accepted": false,
  "route_gate_passed": false,
  "routed": true,
- "schema": 1,
  "schematic_exact": true,
  "schematic_match": 1.0,
- "schematic_parts": 126,
+ "schematic_parts": 125,
  "schematic_status": "exact",
  "sort_key": [
   1,
   1,
-  7,
   0,
-  97,
-  31,
-  37.3
+  0,
+  0,
+  0,
+  1000000.0
  ],
- "source": "../../../../tmp/cec-cross-wave1-atx/atx-24pin-rev3/20260803T1909-band-core-mid-compact-s11.kicad_pcb",
- "thermal": {
-  "ambient": 50.0,
-  "backend": "auto",
-  "cooling": "still-air (no case)",
-  "dT": 37.26,
-  "error": "INJECTION INCOMPLETE: 8/9 configured net(s) injected no current (+5VSB, +5V_MAIN, /SENSE12V_HI, /SENSE12V_LO, /SENSE3V3_HI, /SENSE3V3_LO, /SENSE5VSB_LO, /SENSE5V_HI). Requested nets that are absent or electrically open exclude their Joule heat from dT, so a pass would be vacuous. Remove a genuinely inapplicable net from the board-specific scenario, or close the rail circuit.",
-  "gate_dt": 30.0,
-  "grid_mm": 0.4,
-  "max_T": 87.26,
-  "nets_dropped": {
-   "+5VSB": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "+5V_MAIN": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/SENSE12V_HI": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/SENSE12V_LO": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/SENSE3V3_HI": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/SENSE3V3_LO": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/SENSE5VSB_LO": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/SENSE5V_HI": "src/sink on disconnected copper islands (open circuit -- no current injected)"
-  },
-  "nets_injected": 1,
-  "nets_requested": 9,
-  "ok": false
- },
- "updated": "2026-08-03T19:10:01",
- "wave_out_root": "../../../../tmp/cec-cross-wave1-atx"
+ "source": "checkpoints/review-20261105-outline-compaction/boards/atx-24pin-rev3/board.kicad_pcb",
+ "source_sha256": "6b300cd1cde67c91bf61ed3c0ddbada7a20a07a9897f1d8576b870a36769ba60",
+ "status": "Native DRC review only. Release, thermal and routing qualification remain open.",
+ "thermal": {},
+ "updated": "2026-12-18"
 }

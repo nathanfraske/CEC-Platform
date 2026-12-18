@@ -311,7 +311,7 @@ class TestCheckPack(unittest.TestCase):
         board = pcbnew.LoadBoard(HUB_BETA)
         ok, detail = K.CHECKERS["sch-pcb-sync"](board, HUB_BETA, {})[:2]
         self.assertTrue(ok, detail)
-        self.assertIn("109 refs", detail)
+        self.assertIn("112 refs", detail)
 
     def test_pcie2_candidate_matches_current_electrical_signature(self):
         board = pcbnew.LoadBoard(PCIE2_BETA)
@@ -334,12 +334,31 @@ class TestCheckPack(unittest.TestCase):
 class TestIntakeGate(unittest.TestCase):
     def test_candidate_erc_resolves_parent_project_schematic(self):
         expected = os.path.join(
-            ROOT, "beta", "pcie-8pin-3port",
-            "pcie8pin-3port-module.kicad_sch")
+            ROOT, "beta", "pcie-8pin-2port",
+            "pcie8pin-2port-module.kicad_sch")
         with mock.patch.object(K, "_erc_errors", return_value=0) as erc:
-            gate = K.intake_gate(PCIE3_BETA)
+            gate = K.intake_gate(PCIE2_BETA)
         self.assertTrue(gate["ok"], gate["reasons"])
         erc.assert_called_once_with(expected)
+
+    def test_current_three_port_erc_does_not_waive_foreign_vias(self):
+        # Keep the actual crossing case even when the working board changes.
+        import shutil
+        directory = os.path.dirname(os.path.dirname(PCIE3_BETA))
+        control = os.path.join(ROOT, "checkpoints", "review-20261105-outline-compaction",
+                               "boards", "pcie-8pin-3port")
+        with tempfile.TemporaryDirectory() as tmp:
+            project = os.path.join(tmp, "pcie-8pin-3port")
+            shutil.copytree(directory, project)
+            layout = os.path.join(project, "candidate", os.path.basename(PCIE3_BETA))
+            for ext in ("kicad_pcb", "kicad_pro", "kicad_dru"):
+                shutil.copyfile(os.path.join(control, "board." + ext), os.path.splitext(layout)[0] + "." + ext)
+            with mock.patch.object(K, "_erc_errors", return_value=0) as erc:
+                gate = K.intake_gate(layout)
+            erc.assert_called_once_with(os.path.join(project, "pcie8pin-3port-module.kicad_sch"))
+            self.assertFalse(gate["ok"])
+            self.assertEqual(gate["results"]["no-foreign-on-high-current-pour"][0], "FAIL")
+            self.assertTrue(any("7 via(s)" in reason for reason in gate["reasons"]))
 
     def test_draft_marker_does_not_waive_live_erc(self):
         with mock.patch.object(K, "_erc_errors", return_value=1):

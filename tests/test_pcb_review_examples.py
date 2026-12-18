@@ -21,15 +21,26 @@ def test_sweep_preserves_the_open_and_both_same_named_controls(tmp_path):
     pytest.importorskip("pcbnew")
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for name in ("_common.sh", "check-all.sh", "audit-sch.py", "erc.sh", "drc.sh", "kicad-cli.sh"):
+    for name in ("_common.sh", "check-all.sh", "audit-sch.py", "erc.sh", "drc.sh", "kicad-cli.sh",
+                 "cec_sch.py", "cec_sch_layout.py", "cec_sch_lint.py", "cec_layout_archive.py"):
         shutil.copy2(ROOT / "scripts" / name, scripts / name)
     shutil.copy2(ROOT / "versions.env", tmp_path)
     shutil.copytree(EXAMPLES, tmp_path / "bus examples")
+    # Archiving a byte-identical open in a retired project must never suppress
+    # the live open or either same-named control.
+    archive = tmp_path / "old-revisions"
+    archive.mkdir()
+    shutil.copytree(EXAMPLES / "open", archive / "old")
+    frozen = archive / "old/coupon.kicad_pcb"
+    (archive / "layouts.sha256").write_text(
+        f"{sha(frozen)}  old-revisions/old/coupon.kicad_pcb\n"
+    )
     result = subprocess.run(
         [scripts / "check-all.sh"], cwd=tmp_path, capture_output=True, text=True, timeout=90
     )
     assert result.returncode == 1, result
     assert result.stderr.count("DRC VIOLATIONS:") == 1, result.stderr
+    assert "verified archived layout (SHA-256): old-revisions/old/coupon.kicad_pcb" in result.stdout
     for name in ("solid", "open", "thin_link"):
         report = tmp_path / "build/check-all/bus examples" / name / "coupon/drc.json"
         native = json.loads(report.read_text())

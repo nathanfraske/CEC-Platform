@@ -1,0 +1,87 @@
+{
+  "format": "cec.pcb-intent.v1",
+  "design": "Hub power-fail detection and communications",
+  "product": "hub-standard-rev2",
+  "stack": ["F.Cu", "GND", "SIG2", "PWR", "GND2", "B.Cu"],
+  "scope": "Blackout sense, threshold and interrupt, USB service and multi-drop CAN",
+  "basis": "Critical controls follow the Hub pipeline policy. Route lengths, pair deltas, layer, via, span and return budgets are provisional layout review targets. Pair lengths count all branches.",
+  "exclusions": ["Load modes, hold-up operation and thermal qualification", "Impedance, eye quality, package temperatures and production signoff"],
+  "components": {
+    "R12": "47kΩ",
+    "R13": "27kΩ",
+    "U1": "ESP32-S3-WROOM-1",
+    "U8": "TLV7011DBVR",
+    "C12": "10nF",
+    "R26": "11.0kOhm",
+    "R27": "10.0kOhm",
+    "R28": "1MOhm",
+    "J_USB": "USB-C",
+    "D6": "USBLC6-2SC6",
+    "U2": "TJA1051T/3",
+    "J2": "PORT1",
+    "J3": "PORT2",
+    "J4": "PORT3",
+    "J5": "PORT4",
+    "J6C": "TO-24PIN-STACK-COMMS",
+    "R3": "60.4",
+    "R4": "60.4"
+  },
+  "connections": {
+    "blackout": {"net": "/BLACKOUT_SENSE", "role": "control", "source": ["R12.2", "R13.1"], "sink": ["U1.12", "U8.3", "C12.1"]},
+    "threshold": {
+      "net": "/HOLD-UP + 3V3 REGULATOR/COMP_THRESH",
+      "role": "control",
+      "source": ["R26.2", "R27.1", "R28.2"],
+      "sink": ["U8.4"],
+      "max_span_mm": 10
+    },
+    "interrupt": {"net": "/PWR_FAIL_INT", "role": "control", "source": ["U8.1"], "sink": ["U1.22", "R28.1"]},
+    "usb_P": {
+      "net": "/MCU + USB SERVICE PORT/USB_D_P",
+      "role": "differential",
+      "source": ["J_USB.A6", "J_USB.B6"],
+      "sink": ["U1.14", "D6.1", "D6.6"]
+    },
+    "usb_N": {
+      "net": "/MCU + USB SERVICE PORT/USB_D_N",
+      "role": "differential",
+      "source": ["J_USB.A7", "J_USB.B7"],
+      "sink": ["U1.13", "D6.3", "D6.4"]
+    },
+    "can_H": {
+      "net": "/CAN + FOUR MODULE PORTS + STACK/CAN_H",
+      "role": "differential",
+      "source": ["U2.7"],
+      "sink": ["J2.3", "J3.3", "J4.3", "J5.3", "J6C.3", "R3.1"]
+    },
+    "can_L": {
+      "net": "/CAN + FOUR MODULE PORTS + STACK/CAN_L",
+      "role": "differential",
+      "source": ["U2.6"],
+      "sink": ["J2.6", "J3.6", "J4.6", "J5.6", "J6C.5", "R4.2"]
+    }
+  },
+  "pairs": {
+    "usb": {"members": ["usb_P", "usb_N"], "max_total_delta_mm": 1, "max_via_delta": 0},
+    "can": {"members": ["can_H", "can_L"], "max_total_delta_mm": 5, "max_via_delta": 1}
+  },
+  "route_limits": {
+    "/BLACKOUT_SENSE": {"max_total_length_mm": 45, "max_vias": 4, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/HOLD-UP + 3V3 REGULATOR/COMP_THRESH": {"max_total_length_mm": 20, "max_vias": 4, "allowed_layers": ["F.Cu", "B.Cu"]},
+    "/PWR_FAIL_INT": {"max_total_length_mm": 55, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/MCU + USB SERVICE PORT/USB_D_P": {"max_total_length_mm": 45, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/MCU + USB SERVICE PORT/USB_D_N": {"max_total_length_mm": 45, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/CAN + FOUR MODULE PORTS + STACK/CAN_H": {"max_total_length_mm": 170, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]},
+    "/CAN + FOUR MODULE PORTS + STACK/CAN_L": {"max_total_length_mm": 170, "max_vias": 4, "allowed_layers": ["F.Cu", "SIG2", "B.Cu"]}
+  },
+  "returns": {
+    "references": {"F.Cu": ["GND"], "B.Cu": ["GND2"], "SIG2": ["GND"], "PWR": ["GND2"]},
+    "max_via_distance_mm": 1.5,
+    "max_reference_gap_mm": 0.65,
+    "groups": {
+      "usb": {"connections": ["usb_N", "usb_P"], "anchors": {"GND": ["J_USB.A1", "U1.1"]}},
+      "can": {"connections": ["can_H", "can_L"], "anchors": {"GND": ["U2.2", "J6C.1", "J2.2", "J3.2", "J4.2", "J5.2"]}},
+      "power_fail": {"connections": ["blackout", "interrupt", "threshold"], "anchors": {"GND": ["U8.2", "U1.1"]}}
+    }
+  }
+}

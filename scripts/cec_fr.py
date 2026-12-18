@@ -8443,6 +8443,22 @@ def synthesize_same_footprint_links(
             1.5, max(1.5 * class_width / MM, land_clear_mm))))
         return local_width, budget
 
+    def _connector_seat_clear(at, drill_nm, diameter_nm):
+        # The net clearance probe exempts these same-net lands. An ordinary
+        # offset barrel tangent to a solder land still clips the escape.
+        # Keep the connector's local clearance to its annulus, allowing an
+        # explicitly qualified, fully contained plated-over via instead.
+        for pad in pads:
+            if pad.GetAttribute() != pcbnew.PAD_ATTRIB_SMD:
+                continue
+            radius = (diameter_nm + 1) // 2 + local_clearance
+            if pad.GetEffectiveShape(pad.GetLayer()).Collide(at, radius):
+                ok, _ = _fab.via_pad_decision(
+                    board, pad, at, diameter_nm, drill_nm, pad.GetNetCode())
+                if not ok:
+                    return False
+        return True
+
     def _is_connector(reference, pads):
         if str(reference).upper().startswith("J"):
             return True
@@ -8665,6 +8681,7 @@ def synthesize_same_footprint_links(
                         class_width, pads[left].GetNetCode(),
                         group_bridge_lays,
                         local_clearance,
+                        via_guard=_connector_seat_clear,
                         drill=float(spec.get("via_drill") or 0.3),
                         dia=float(spec.get("via_diameter") or 0.6),
                         seat_limit=max(1, int(bridge_seat_limit)),
@@ -8713,6 +8730,7 @@ def synthesize_same_footprint_links(
                         class_width, pads[left].GetNetCode(),
                         group_bridge_lays,
                         local_clearance,
+                        via_guard=_connector_seat_clear if connector_power else None,
                         drill=float(spec.get("via_drill") or 0.3),
                         dia=float(spec.get("via_diameter") or 0.6),
                         seat_limit=max(1, int(bridge_seat_limit)),

@@ -40,7 +40,17 @@ def test_library_compatibility_cannot_launch_an_old_autonomous_job():
 def test_all_nine_policy_values_survive_without_loading_a_wave(monkeypatch):
     monkeypatch.setitem(sys.modules, "cec_fresh_wave", None)
     for board, expected in receipt()["preserved_resolved_policy_sha256"].items():
-        assert digest(backend.Config.load(board).params) == expected, board
+        params = backend.Config.load(board).params
+        if board in ("atx-24pin-rev3", "hub-standard-rev2"):
+            # The peer file changed when the matched routed pair replaced
+            # the September seeds. Check its exact new path, then reconstruct
+            # the retirement snapshot without changing the historical hashes.
+            envelope = params["assembly_envelope"]
+            assert envelope["pair"] == "beta/assembly/hub-atx-routed-pair.json"
+            params = {**params, "assembly_envelope": {
+                **envelope, "pair": "docs/hub-atx-active-placement-pair.json",
+            }}
+        assert digest(params) == expected, board
 
 
 def test_active_control_plane_cannot_import_removed_jobs():

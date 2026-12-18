@@ -6,7 +6,7 @@
     "assembly_envelope": {
       "role": "carrier",
       "contract": "beta/assembly/hub-atx-stack.json",
-      "pair": "docs/hub-atx-active-placement-pair.json"
+      "pair": "beta/assembly/hub-atx-routed-pair.json"
     },
     "outline_compaction": {
       "enabled": true,

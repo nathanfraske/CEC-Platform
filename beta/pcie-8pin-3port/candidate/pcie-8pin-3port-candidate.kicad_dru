@@ -24,3 +24,17 @@
 # /CAN_H_J1 and /CAN_L_J1 (the J1-side stub ahead of the H3a FL1 CMC provision) are the same
 # CAN netclass and route the same way -- they are a single physical run split only by the
 # (normally-bypassed, R11/R12-populated) FL1 position.
+# BEGIN CEC LOCAL POFV SIGNAL VIA
+# Filled/capped local signal dogbones under the selected profile.
+(rule "CEC local POFV signal via"
+  (condition "A.Type == 'Via' && A.memberOfGroup('CEC_LOCAL_POFV_SIGNAL_VIA')")
+  (constraint via_diameter (min 0.500mm))
+  (constraint hole_size (min 0.300mm))
+  (constraint annular_width (min 0.100mm)))
+# END CEC LOCAL POFV SIGNAL VIA
+# BEGIN CEC LOCAL ENDPOINT NECKDOWN
+# Short, guarded neckdowns at fine-pitch endpoints only.
+(rule "CEC guarded local endpoint neckdown"
+  (condition "A.Type == 'Track' && A.memberOfGroup('CEC_LOCAL_ENDPOINT_NECKDOWN')")
+  (constraint track_width (min 0.200mm)))
+# END CEC LOCAL ENDPOINT NECKDOWN

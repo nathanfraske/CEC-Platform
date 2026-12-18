@@ -59,11 +59,12 @@ jobs:
             -e PYTHONDONTWRITEBYTECODE=1 -e OPENBLAS_NUM_THREADS=1 \
             -v "$PWD:$PWD" -w "$PWD" --entrypoint bash "$KICAD_IMAGE" -ec '
               apt-get update -qq
-              apt-get install -y --no-install-recommends git nodejs python3-venv python3-pytest
+              apt-get install -y --no-install-recommends git nodejs python3-venv python3-pytest librsvg2-bin
+              rsvg-convert --version
               python3 -m venv --system-site-packages .venv
               .venv/bin/python -m pip install -e ".[board-tools,thermal-mesh]" pillow matplotlib pyyaml
               node scripts/cec-mcp-host.mjs board doctor
-              .venv/bin/python -m pytest -q --tb=short \
+              .venv/bin/python -m pytest -q -rs --tb=short \
                 tests/test_board_agent_toolkit.py tests/test_bulk_*.py tests/dense_pack \
                 tests/test_{dashboard,route_craft_consumer_completeness,wave_new_best_thermal}.py \
                 tests/test_bga_breakout.py tests/test_bus_geometry.py tests/test_bus_timing.py \
@@ -78,6 +79,7 @@ jobs:
                 tests/test_{route_quality,route_physical_junction_craft,route_contacts,trace_loops,route_reverse_diagonal_jog,junction_repair}.py \
                 tests/test_{manhattan_audit,multiconductor,pour_copper,pour_fill}.py \
                 tests/test_{routing_readability,routing_si_policy,pcb_review_repairs,pcb_review_examples,pcb_intent,signal_paths}.py \
+                tests/test_{native_design_sweep,cl25_checks,hub_in2_pours,laid_pour_incursion,mezzanine_contract}.py \
                 tests/test_kelvin_{copper_cut,branch_repair}.py \
                 tests/test_force_current.py::test_native_additive_proposal_preserves_mixed_locked_unlocked_and_pair_copper \
                 tests/test_force_current.py::test_same_net_zone_does_not_supply_unproven_current_capacity \

@@ -481,8 +481,8 @@ def compose_01():
     c.stamp("GND", 98, 45, 180)
     c.use(("U2", "6"))
     # ILIM (7) / dVdT (8) strap hangs (drawn; crossings are mid-segment)
-    c.place("R5", 102, 54)
-    c.wire((96, 50), (102, 50), (102, 52))
+    c.place("R5", 102, 46, 180)
+    c.wire((96, 50), (102, 50), (102, 48))
     c.use(("U2", "7"), ("R5", "1"))
     c.place("C1", 99, 58)
     c.wire((96, 52), (99, 52), (99, 56))
@@ -557,11 +557,11 @@ def compose_03():
     c = _Compose(L03)
     c.place("U4", 30, 30)
     # VCC (3, top): bypass C6 wired at the pin, io tap above
-    c.place("C6", 34, 24)
+    c.place("C6", 44, 24)
     c.wire((30, 22), (30, 20))
     c.wire((30, 20), (30, 17))
-    c.wire((30, 20), (34, 20))
-    c.wire((34, 20), (34, 22))
+    c.wire((30, 20), (44, 20))
+    c.wire((44, 20), (44, 22))
     c.use(("U4", "3"), ("C6", "1"))
     c.io("+5VSB_FUSED", "left", from_pt=(30, 17))
     c.place("C7", 16, 40)       # VIO bypass; +3V3/GND stamps via generic pass
@@ -584,8 +584,8 @@ def compose_04():
     c.place("C8", 98, 84)
     c.place("R11", 92, 124)
     c.place("R12", 104, 124)  # 12u apart: CHIP_PU/GPIO0 stub labels are ~10mm long
-    c.place("SW1", 110, 124)
-    c.place("SW2", 110, 130)  # stacked below SW1 (side-by-side at 8u shorted the stubs: GND/GPIO0 collinear-merge, measured)
+    c.place("SW1", 116, 124)
+    c.place("SW2", 116, 130)  # keep the GND stubs clear of R12
     # S1: all 18 off-sheet signals gather in edge columns, side chosen by the
     # anchor pin's stub direction (they all exit the P4's left pin column)
     for net, (_shape, (ref, pin)) in L04.hier_exports.items():
