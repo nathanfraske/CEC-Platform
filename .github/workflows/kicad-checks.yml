@@ -4,8 +4,8 @@
 # CI for the CEC platform. Runs on the host runner and invokes kicad-cli through
 # the repo's wrapper (scripts/kicad-cli.sh), which pulls the pinned KiCad Docker
 # image on demand (KICAD_IMAGE in versions.env, default kicad/kicad:10.0). The
-# repo-hygiene checklist needs no KiCad. The ERC/DRC sweep skips boards with no
-# placed parts, so a skeleton repo stays green until real schematics/layouts land.
+# checklist also imports native placement and thermal tools. The ERC/DRC sweep
+# skips boards with no placed parts.
 #
 # (Running on the host — rather than inside the KiCad image as a container job —
 # avoids the checkout/runtime friction of CI on an image not built for it, and
@@ -29,7 +29,19 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Repo hygiene checklist
-        run: ./scripts/checklist.sh
+        run: |
+          . ./versions.env
+          docker run --rm -u 0:0 -e HOME=/tmp -e DEBIAN_FRONTEND=noninteractive \
+            -e PYTHONDONTWRITEBYTECODE=1 -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
+            -v "$PWD:$PWD" -w "$PWD" --entrypoint bash "$KICAD_IMAGE" -ec '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends git python3-venv
+              python3 -m venv --system-site-packages /tmp/checklist
+              export PATH=/tmp/checklist/bin:$PATH
+              python3 -m pip install -e ".[board-tools]" pillow matplotlib pyyaml
+              python3 -c "import pcbnew, scipy, shapely"
+              ./scripts/checklist.sh
+            '
 
       - name: ERC + DRC sweep (kicad-cli via Docker)
         run: ./scripts/check-all.sh

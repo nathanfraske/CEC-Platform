@@ -1114,7 +1114,7 @@ def score(
 
     # ---- DRC ----
     if drc_json:
-        with open(drc_json) as fh:
+        with open(drc_json, encoding="utf-8") as fh:
             drc_data = json.load(fh)
     else:
         # mkstemp: unique per CALL, not per process -- getpid-keyed names collide under

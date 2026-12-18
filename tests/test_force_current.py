@@ -11,6 +11,7 @@ import pytest
 
 import cec_force_current as force
 import cec_fr
+from cec_native_save import save_private_board
 import cec_stage_admission
 
 
@@ -336,7 +337,7 @@ def test_exact_preservation_has_uuid_placement_width_and_sidecar_teeth(tmp_path,
     elif mutation == "pose":
         fp = next(iter(board.GetFootprints()))
         fp.SetPosition(pcbnew.VECTOR2I_MM(2, 3))
-        pcbnew.SaveBoard(str(candidate), board, True)
+        save_private_board(candidate, board)
     else:
         item = next(iter(board.GetTracks()))
         if mutation == "uuid":
@@ -344,7 +345,7 @@ def test_exact_preservation_has_uuid_placement_width_and_sidecar_teeth(tmp_path,
             candidate.write_text(candidate.read_text().replace(original_uid, str(pcbnew.KIID().AsString())))
         else:
             item.SetWidth(item.GetWidth()+1)
-            pcbnew.SaveBoard(str(candidate), board, True)
+            save_private_board(candidate, board)
     assert force.preservation(source, candidate, net=row["net"])["ok"] is False
 
 
@@ -360,7 +361,7 @@ def test_same_net_zone_does_not_supply_unproven_current_capacity(tmp_path):
     board.Add(zone)
     import cec_zone_fill
     cec_zone_fill.fill(board)
-    pcbnew.SaveBoard(str(source), board)
+    save_private_board(source, board)
     with authority(row["net"]):
         report = force.diagnose(source, [row["net"]])
     domain = report["domains"][row["net"]]
@@ -378,7 +379,7 @@ def test_no_parallel_capacity_inference_from_two_thin_branches(tmp_path):
     item.SetStart(pcbnew.VECTOR2I_MM(10, 20)); item.SetEnd(pcbnew.VECTOR2I_MM(35, 20))
     item.SetWidth(pcbnew.FromMM(.15)); item.SetLayer(pcbnew.F_Cu)
     item.SetNet(board.FindNet(row["net"])); board.Add(item)
-    pcbnew.SaveBoard(str(source), board)
+    save_private_board(source, board)
     with authority(row["net"]):
         report = force.diagnose(source, [row["net"]])
     domain = report["domains"][row["net"]]
@@ -491,7 +492,7 @@ def test_nonvacuous_kelvin_cut_rejects_exposing_a_preexisting_wrong_side_tap(tmp
     leaf = next(item for item in board.GetTracks() if item.GetNetname() == row["net"]
                 and item.GetWidth() == pcbnew.FromMM(.25))
     leaf.SetStart(pcbnew.VECTOR2I_MM(33.25, 20))
-    pcbnew.SaveBoard(str(source), board)
+    save_private_board(source, board)
     report = worker(source, tmp_path / "proposal", row)
     assert report["current_width"]["ok"] is True
     assert report["preservation"]["ok"] is True
@@ -611,7 +612,7 @@ def surface_fixture(source, *, rotated=False, renamed=False, both_ends=False):
         import cec_native_items
         cec_native_items.discard_items(board, [track for track in board.GetTracks()
                                             if track.GetNetname() == row["net"]])
-    pcbnew.SaveBoard(str(source), board)
+    save_private_board(source, board)
     # The wider declared geometry is a test rule, not a reduced current basis.
     source.with_suffix(".kicad_pro").write_text(json.dumps({"net_settings": {
         "classes": [{"name": "Default", "track_width": 2.5, "clearance": .2}]}}))
@@ -729,7 +730,7 @@ def cap_fixture(source, *, rotated=False, renamed=False):
                          else pcbnew.VECTOR2I_MM(10,18.9))
     obstacle.SetSize(pcbnew.VECTOR2I_MM(.4,4) if rotated
                      else pcbnew.VECTOR2I_MM(4,.4))
-    pcbnew.SaveBoard(str(source),board)
+    save_private_board(source, board)
     source.with_suffix(".kicad_pro").write_text(json.dumps({"net_settings": {
         "classes": [{"name":"Default","track_width":2.5,"clearance":.2}]}}))
     return row
@@ -1081,7 +1082,8 @@ def test_force_saved_contact_admission_independently_rejects_new_track_rule_coll
     item = next(t for t in board.GetTracks() if force._uid(t) == plan["created_uuids"][0])
     start = item.GetStart(); x, y = start.x/1e6, start.y/1e6
     zone = _track_rule_area(board, points=((x-.1,y-.1),(x+.1,y-.1),(x+.1,y+.1),(x-.1,y+.1)))
-    saved = tmp_path / "saved.kicad_pcb"; pcbnew.SaveBoard(str(saved), board)
+    saved = tmp_path / "saved.kicad_pcb"
+    save_private_board(saved, board)
     replay = force._surface_contact_admission(pcbnew.LoadBoard(str(saved)), plan, row["net"],
         added_uuids=plan["created_uuids"], required_by_layer_mm=plan["rated_after"]["required_by_layer_mm"])
     assert replay["ok"] is False
@@ -1234,6 +1236,8 @@ def test_component_fair_menu_preserves_history_across_renumbering_and_new_anchor
 def test_cli_report_cannot_overwrite_protected_input_or_candidate(tmp_path, monkeypatch, target):
     source = tmp_path / "native.kicad_pcb"
     row = fixture(source)
+    # Current KiCad does not create a project as a side effect of SaveBoard.
+    source.with_suffix(".kicad_pro").write_text("{}")
     hint = tmp_path / "thermal-authority.kicad_pcb"
     hint.write_bytes(source.read_bytes())
     freeze = tmp_path / "freeze.json"

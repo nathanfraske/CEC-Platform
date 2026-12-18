@@ -13,7 +13,10 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 try:
     import pcbnew
     import cec_thermal_overlay as overlay
-except ImportError:
+except ModuleNotFoundError as exc:
+    # A broken native or numerical library in the KiCad job must fail visibly.
+    if exc.name not in {"pcbnew", "numpy", "scipy", "shapely"}:
+        raise
     pcbnew = None
     overlay = None
 
@@ -52,6 +55,11 @@ class TestThermalGeometryParity(unittest.TestCase):
                 analysis = pcbnew.LoadBoard(filled)
                 analysis_manifest = overlay._declared_copper_manifest(analysis)
 
+                expected = {str(k): str(v) for k, v in source.GetProperties().asdict().items()}
+                actual = {str(k): str(v) for k, v in analysis.GetProperties().asdict().items()}
+                self.assertIn("CEC_FAB_PROFILE", expected)
+                self.assertIn("CEC_STACKUP_ROLES", expected)
+                self.assertEqual(expected, actual)
                 self.assertEqual(len(source_manifest["zones"]), expected_zones)
                 self.assertEqual(source_manifest, analysis_manifest)
                 self.assertEqual(len(list(analysis.Zones())), expected_zones)

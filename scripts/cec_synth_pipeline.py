@@ -7842,12 +7842,14 @@ def _joint_supply_layouts(nl, comps, owner, requirements, *, ground_max_mm=2.5,
                     row["return_rail"],row["return"],row["owner_returns"])))
     options = {}
     option_rejections = {}
+    return_pins = {}
     for cap, req in sorted(requirements.items()):
         rail, ret = req["rail"], req.get("return_rail") or "GND"
         cp = next((p for (r,p),n in nets.items() if r == cap and n == rail), None)
         cr = next((p for (r,p),n in nets.items() if r == cap and n == ret), None)
         ground_pins = _source_owner_return_pins(
             nl, comps, owner, ret, explicit_pin=req.get('return_pin'))
+        return_pins[cap] = list(ground_pins)
         if cp is None or cr is None or not ground_pins:
             options[cap] = []; continue
         target = point(owner, req["pin"], origin)
@@ -7899,6 +7901,7 @@ def _joint_supply_layouts(nl, comps, owner, requirements, *, ground_max_mm=2.5,
         return all(paths_legal(q,group) for q in group.values())
     groups, report = cec_supply_group.layouts(options,compatible,verify=verify,max_states=max_states)
     report["option_counts"] = {r:len(v) for r,v in options.items()}
+    report["owner_return_pins"] = return_pins
     report["option_admission_rejections"] = option_rejections
     report["ground_return_admission"] = "requires_native_board_and_plane_or_via_proof"
     return [{owner:origin, **{r:q["pose"] for r,q in group.items()}} for group in groups], report
@@ -8450,7 +8453,7 @@ class Candidate:
     P: dict                       # ref -> (x, y, rot)
     W: float
     H: float
-    residual: int                 # legalization residual overlaps
+    residual: int                 # total placement blockers, including unseated supply groups
     proxy: dict
     feasible: float = -1.0        # filled by the feasibility probe (stage: size oracle)
     corridor_cross: int = 0       # OLD (unreachable) predictor -- tiebreak diagnostic only
@@ -8467,6 +8470,8 @@ class Candidate:
     route_repair: dict = field(default_factory=dict)  # accepted local physical repair, if any
     protected_power_prefix: dict = field(default_factory=dict)  # immutable resume copper, not regenerated intent
     outline_replacement_authorized: bool = False  # explicit replacement trials only, never ordinary resume
+    courtyard_overlap_count: int | None = None
+    bypass_refused: tuple = ()
 
 
 def _dual_side_guard(back, anchors_roles, comps):
@@ -13336,12 +13341,11 @@ def synth_one(cfg_dict, W, H, strat, seed, partition=None, *, enforce_locks=True
         if _mechanical_drops:
             print("  [mount] occupied optional corner(s) omitted: %s" %
                   ", ".join(_mechanical_drops), file=sys.stderr)
-    res = _count_overlaps(P, comps, drop_antenna=drop_antenna,   # honest DRC-accurate residual
-                          back_refs=(_back or ()))               # face-aware: cross-face != overlap
+    overlaps = _count_overlaps(P, comps, drop_antenna=drop_antenna, back_refs=(_back or ()))
     # Missing or geometrically refused per-device bypass seats are physical
     # placement residue.  Omitting them from the production key let a compact
     # but electrically invalid ATX candidate win the prune phase.
-    res += len(_bypass_refused)
+    res = overlaps + len(_bypass_refused)
     obj = _placement_obj(cfg, P, W, H, halfext, nl)
     # Phase 1: the corridor model on the FINAL placement -> how many foreign signals are forced
     # through a FORMED high-current band. The rank key + a pre-route reject (proxy_reject). The
@@ -13402,6 +13406,7 @@ def synth_one(cfg_dict, W, H, strat, seed, partition=None, *, enforce_locks=True
     # internal copper on the real board (placement candidates carry no copper -- like fiducials).
     cand.blueprint_stamps = _blueprint_stamps
     cand.mechanical_drops = _mechanical_drops
+    cand.courtyard_overlap_count = overlaps
     cand.bypass_refused = tuple(_bypass_refused)
     cand.service_control_refs = tuple(_deferred_button_pair or ())
     # POUR-FIRST ANCHOR SET (v3 rung, docs/slab-pour-design-2026-07-24.md v3):
@@ -15406,6 +15411,19 @@ def repair_route_preflight(cfg, candidate, *, max_trials=24, full_evals=4,
     moves = _route_access_move_specs(
         baseline, base_evidence, cfg, groups=groups)
     drop_antenna = cfg.params.get("respect_antenna_keepout", True) is False
+    # A geometry-only move cannot certify a previously refused supply group.
+    # In particular, an unresolved bypass is never a spare overlap allowance.
+    refused = tuple(getattr(baseline, "bypass_refused", ()))
+    baseline_overlaps = getattr(baseline, "courtyard_overlap_count", None)
+    if baseline_overlaps is None:
+        baseline_overlaps = max(0, int(baseline.residual) - len(refused))
+    held = max(len(refused), int(baseline.residual) - baseline_overlaps)
+
+    def measure_trial(trial):
+        trial.courtyard_overlap_count = _count_overlaps(
+            trial.P, comps, drop_antenna=drop_antenna, back_refs=trial.back_refs)
+        trial.residual = trial.courtyard_overlap_count + held
+
     def access_key(evidence):
         # The bounded neighborhood exists to recover critical launches first.
         # A move that clears U5.GND or a declared interlock may trade against an
@@ -15818,7 +15836,7 @@ def repair_route_preflight(cfg, candidate, *, max_trials=24, full_evals=4,
                         box, baseline_box, baseline.W, baseline.H):
                     in_bounds = False
                     break
-            overlap_delta = max(0, int(residual - baseline.residual))
+            overlap_delta = max(0, int(residual - baseline_overlaps))
             copper_area = sum(float(row.get("overlap_mm2", 0.0) or 0.0)
                               for row in collisions)
             return (
@@ -15931,7 +15949,8 @@ def repair_route_preflight(cfg, candidate, *, max_trials=24, full_evals=4,
                 critical_move_screen,
                 key=lambda row: tuple(row["screen_key"]) + (
                     row["kind"], row["ref"], row["direction"]))[:32],
-            "baseline_overlap_count": int(baseline.residual),
+            "baseline_overlap_count": int(baseline_overlaps),
+            "baseline_bypass_refused": list(refused),
         }
         report["selected_moves"] = [{
             key: move.get(key) for key in (
@@ -15948,9 +15967,7 @@ def repair_route_preflight(cfg, candidate, *, max_trials=24, full_evals=4,
             trial.P.update(move.get("placements") or {
                 move["ref"]: move["position"]})
             trial.route_preflight = {}
-            trial.residual = _count_overlaps(
-                trial.P, comps, drop_antenna=drop_antenna,
-                back_refs=trial.back_refs)
+            measure_trial(trial)
             placements = dict(move.get("placements") or {
                 move["ref"]: move["position"]})
             copper_collisions = _placement_reserved_copper_collisions(
@@ -16033,9 +16050,7 @@ def repair_route_preflight(cfg, candidate, *, max_trials=24, full_evals=4,
                 move["kind"] = "route_blocker_macro_window_reseat"
                 trial.P = dict(baseline.P)
                 trial.P.update(placements)
-                trial.residual = _count_overlaps(
-                    trial.P, comps, drop_antenna=drop_antenna,
-                    back_refs=trial.back_refs)
+                measure_trial(trial)
                 if trial.residual > baseline.residual:
                     continue
                 report["macro_legalized"] = int(
@@ -45448,15 +45463,18 @@ def place_finalize_handoff(cand, cfg, *, ask=None, work_dir=None):
       'grow'    -> return unresolved 'grow' so the size oracle grows the board.
       'proceed' -> accept and let the route swarm + cascade catch it.
     Returns an Action; in 'handoff' the Action.detail carries the materialized board + render path."""
-    clean = (cand.residual == 0) and (cand.feasible != 0.0)
+    refused = list(getattr(cand, "bypass_refused", ()))
+    summary = {"residual": cand.residual, "bypass_refused": refused,
+               "courtyard_overlap_count": getattr(cand, "courtyard_overlap_count", None)}
+    clean = (cand.residual == 0) and not refused and (cand.feasible != 0.0)
     if clean:
         return Action(resolved=True, rung="placer", note="placement clean; no handoff needed")
     mode = cfg.params.get("placement_handoff_mode", "handoff")
     if mode == "grow":
-        return Action(resolved=False, rung="placer", note="grow",
-                      detail={"residual": cand.residual})
+        return Action(resolved=False, rung="placer", note="grow", detail=summary)
     if mode == "proceed":
-        return Action(resolved=True, rung="placer", note="proceed to routing despite residual")
+        return Action(resolved=True, rung="placer", note="proceed to routing despite residual",
+                      detail=summary)
     # handoff: materialize + render, then ask the human to finalize
     work_dir = work_dir or os.path.join(tempfile.gettempdir(), f"cec_synth_place_{cfg.board}")
     os.makedirs(work_dir, exist_ok=True)
@@ -45466,10 +45484,13 @@ def place_finalize_handoff(cand, cfg, *, ask=None, work_dir=None):
         _render_pcb_atomic(board, png)
     else:
         _tc.warn_once("synth_render", "kicad-cli absent -- skipping render. " + _tc.KICAD_CLI_HINT)
-    detail = {"board": board, "render": png if os.path.isfile(png) else None,
-              "residual": cand.residual, "W": cand.W, "H": cand.H, "proxy": cand.proxy}
-    reason = (f"auto-placement at {cand.W:.0f}x{cand.H:.0f} has {cand.residual} residual "
-              f"courtyard overlap(s) -- hand-finalize before continuing?")
+    detail = {**summary, "board": board, "render": png if os.path.isfile(png) else None,
+              "W": cand.W, "H": cand.H, "proxy": cand.proxy}
+    reason = (f"Auto-placement at {cand.W:.0f}x{cand.H:.0f} needs review. "
+              + (f"The placement screen reported {cand.residual} unresolved issues. "
+                 if cand.residual else "The feasibility probe failed. ")
+              + (" ".join(map(str, refused)) + " " if refused else "")
+              + "Finalize by hand before continuing?")
     if ask is not None:
         act = ask(reason, detail, cfg)
         act.detail = {**detail, **(act.detail or {})}

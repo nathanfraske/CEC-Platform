@@ -92,6 +92,68 @@ def fixture(path, *, angle=0, translated=False, renamed=False, boundary=False,
                 spine=repair._uuid(spine),zone=repair._uuid(zone),input_ref=monitor)
 
 
+def test_private_native_save_preserves_loaded_properties_and_sidecars(tmp_path):
+    source = tmp_path / "board.kicad_pcb"
+    fixture(source)
+    original = source.read_bytes()
+    candidate = repair._copy(source, tmp_path / "candidate")
+    sidecars = {p: p.read_bytes() for p in candidate.parent.iterdir() if p != candidate and p.is_file()}
+    board = pcbnew.LoadBoard(str(candidate))
+    props = board.GetProperties()
+    props["quoted property"] = 'native "µm" (board)'
+    props["empty"] = ""
+    board.SetProperties(props)
+    for _ in range(2):
+        repair.save_private_board(candidate, board)
+        board = pcbnew.LoadBoard(str(candidate))
+        actual = {str(k): str(v) for k, v in board.GetProperties().asdict().items()}
+        assert actual["CEC_FAB_PROFILE"] == "jlcpcb_6l_pofv_signal"
+        assert actual["quoted property"] == 'native "µm" (board)'
+        assert actual["empty"] == ""
+    assert source.read_bytes() == original
+    assert sidecars and all(path.read_bytes() == data for path, data in sidecars.items())
+
+
+def test_private_native_save_rejects_missing_properties_on_disk(tmp_path):
+    source = tmp_path / "board.kicad_pcb"
+    fixture(source)
+    board = pcbnew.LoadBoard(str(source))
+    with patch.object(pcbnew, "LoadBoard", return_value=pcbnew.BOARD()):
+        with pytest.raises(ValueError, match="board properties changed"):
+            repair.save_private_board(tmp_path / "candidate.kicad_pcb", board)
+
+
+@pytest.mark.parametrize("change", [None, ".kicad_pcb", ".kicad_pro", ".kicad_dru"])
+def test_private_drc_isolates_ui_writes_and_refuses_input_drift(tmp_path, change):
+    source = tmp_path / "board.kicad_pcb"
+    fixture(source)
+    source.with_suffix(".kicad_dru").write_text("(version 1)\n")
+    source.with_suffix(".kicad_prl").unlink()
+    before = force._family(source)
+
+    def native_drc(board_path, json_path):
+        shadow = Path(board_path)
+        assert shadow.name == source.name and shadow.parent != source.parent
+        for ext in (".kicad_pcb", ".kicad_pro", ".kicad_dru"):
+            assert shadow.with_suffix(ext).read_bytes() == source.with_suffix(ext).read_bytes()
+        shadow.with_suffix(".kicad_prl").write_text("{}")
+        if change:
+            shadow.with_suffix(change).write_text("unexpected drift")
+        Path(json_path).write_text('{"violations":[]}')
+
+    with patch("cec_score._run_drc", side_effect=native_drc), patch("cec_score.score") as score:
+        if change:
+            with pytest.raises(ValueError, match="private DRC input changed"):
+                force._score_private_drc(source)
+            score.assert_not_called()
+        else:
+            force._score_private_drc(source)
+            assert score.call_args.args == (str(source),)
+            assert "drc_json" in score.call_args.kwargs
+    assert before == force._family(source)
+    assert not source.with_suffix(".kicad_prl").exists()
+
+
 def select(path,row):
     with patch("cec_current_topology.board_current_domains",return_value=row["domains"]):
         report=evidence.replay(path,board_hint="explicit-fixture")
@@ -118,10 +180,11 @@ def test_native_selection_and_obstacle_derived_construction_generalize(tmp_path,
     assert all(r["width_nm"]==250000 and r["locked"] for r in plan["added"])
     assert source.read_bytes()==original
     candidate=repair._copy(source,tmp_path/"candidate")
-    pcbnew.SaveBoard(str(candidate),board,True)
+    repair.save_private_board(candidate, board)
     replacement=dict(selection,added=plan["added"],retained_legs=plan["retained_legs"],
         path_nm=plan["path_nm"],source_family=repair._family(source,"explicit-fixture"),source_sha256=force._hash(source))
-    assert repair.preservation(source,candidate,replacement,board_hint="explicit-fixture")["ok"]
+    result = repair.preservation(source,candidate,replacement,board_hint="explicit-fixture")
+    assert result["ok"], result
     with patch("cec_current_topology.board_current_domains",return_value=row["domains"]):
         after=evidence.replay(candidate,board_hint="explicit-fixture")
     assert evidence.admit_changed_net(before,after,row["net"])["ok"], after["clipped_isolation"]
@@ -132,7 +195,8 @@ def test_unsupported_boundary_uncertainty_is_improvement_not_accepted_isolation(
     row=fixture(source,boundary=True,source_shape=pcbnew.PAD_SHAPE_OVAL)
     board,before,selection,plan=construct(source,row)
     assert plan["constructed"],plan
-    candidate=repair._copy(source,tmp_path/"candidate"); pcbnew.SaveBoard(str(candidate),board,True)
+    candidate=repair._copy(source,tmp_path/"candidate")
+    repair.save_private_board(candidate, board)
     with patch("cec_current_topology.board_current_domains",return_value=row["domains"]):
         after=evidence.replay(candidate,board_hint="explicit-fixture")
     old=next(r for r in before["clipped_isolation"]["details"] if r["net"]==row["net"])
@@ -151,7 +215,7 @@ def test_certified_linear_boundary_repair_has_absolute_postchange_isolation(
     board,before,selection,plan=construct(source,row)
     assert plan["constructed"],plan
     candidate=repair._copy(source,tmp_path/"candidate")
-    pcbnew.SaveBoard(str(candidate),board,True)
+    repair.save_private_board(candidate, board)
     with patch("cec_current_topology.board_current_domains",return_value=row["domains"]):
         after=evidence.replay(candidate,board_hint="explicit-fixture")
     old=next(r for r in before["clipped_isolation"]["details"] if r["net"]==row["net"])
@@ -217,7 +281,7 @@ def test_saved_delta_receipt_rejects_any_unowned_change(tmp_path,mutation):
         props=board.GetProperties(); props["unexpected"]="changed"; board.SetProperties(props)
     if mutation=="sidecar": candidate.with_suffix(".kicad_prl").write_text("{}")
     if mutation=="ledger": receipt["added"]=receipt["added"][:-1]
-    pcbnew.SaveBoard(str(candidate),board,True)
+    repair.save_private_board(candidate, board)
     result=repair.preservation(source,candidate,receipt,board_hint="explicit-fixture")
     assert not result["ok"],result
 
@@ -307,7 +371,8 @@ def test_lifecycle_drift_revokes_proposal(tmp_path,monkeypatch,drift):
 def test_receipt_path_cannot_omit_a_serialized_new_leg(tmp_path):
     source=tmp_path/"board.kicad_pcb"; row=fixture(source)
     board,_,selection,plan=construct(source,row)
-    candidate=repair._copy(source,tmp_path/"candidate"); pcbnew.SaveBoard(str(candidate),board,True)
+    candidate=repair._copy(source,tmp_path/"candidate")
+    repair.save_private_board(candidate, board)
     receipt=dict(selection,added=plan["added"],retained_legs=plan["retained_legs"],
                  path_nm=[plan["path_nm"][0],plan["path_nm"][-1]],
                  source_family=repair._family(source,"explicit-fixture"),source_sha256=force._hash(source))
@@ -343,7 +408,8 @@ def test_supervisor_timeout_is_not_success_or_a_retry(tmp_path):
 def test_source_and_retained_spine_receipt_fields_are_mandatory(tmp_path,fault):
     source=tmp_path/"board.kicad_pcb"; row=fixture(source)
     board,_,selection,plan=construct(source,row)
-    candidate=repair._copy(source,tmp_path/"candidate"); pcbnew.SaveBoard(str(candidate),board,True)
+    candidate=repair._copy(source,tmp_path/"candidate")
+    repair.save_private_board(candidate, board)
     receipt=dict(selection,added=plan["added"],retained_legs=plan["retained_legs"],path_nm=plan["path_nm"],
                  source_family=repair._family(source,"explicit-fixture"),source_sha256=force._hash(source))
     if fault=="missing_source_sha": del receipt["source_sha256"]

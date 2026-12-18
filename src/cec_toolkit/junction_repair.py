@@ -500,6 +500,7 @@ def repair_board(k, board, selected, options):
 def run(workspace, args, out):
     import cec_swig_guard
     import pcbnew as k
+    from cec_native_save import save_private_board
     from cec_stage_admission import _canonical_identity
 
     cec_swig_guard.pin()
@@ -542,8 +543,7 @@ def run(workspace, args, out):
                 target = out / setting.relative_to(board_path.parent)
                 target.parent.mkdir(exist_ok=True, parents=True)
                 shutil.copy2(setting, target)
-        if not k.SaveBoard(str(candidate), board):
-            raise ValueError("KiCad could not save the proposed tangent routes.")
+        save_private_board(candidate, board)
         for setting in family:
             target = baseline / setting.relative_to(board_path.parent)
             target.parent.mkdir(exist_ok=True, parents=True)
