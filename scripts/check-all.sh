@@ -35,9 +35,17 @@ export CEC_SWEEP_REPORTS=1
 # Static connectivity audit (no kicad-cli): catches dangling wires/labels/
 # no-connects and off-grid points in the generated schematics. Runs even for
 # DRAFT boards, since it is a generator regression guard, not an ERC pass.
-if command -v python3 >/dev/null 2>&1; then
-  printf '==> schematic connectivity audit\n'
-  python3 "$CEC_SCRIPTS_DIR/audit-sch.py" || status=1
+printf '==> schematic connectivity audit\n'
+python3 "$CEC_SCRIPTS_DIR/audit-sch.py" || status=1
+
+# Archive by exact path and digest, never by basename, DRC result or directory.
+# An invalid inventory fails the sweep and leaves every layout eligible for DRC.
+archived=""
+if [ -f "$CEC_REPO_ROOT/old-revisions/layouts.sha256" ]; then
+  if ! archived="$(python3 "$CEC_SCRIPTS_DIR/cec_layout_archive.py" "$CEC_REPO_ROOT")"; then
+    archived=""
+    status=1
+  fi
 fi
 
 # tests/ is pruned from both sweeps: it holds FIXTURES (e.g. the frozen, deliberately
@@ -87,6 +95,10 @@ done < <(find "$CEC_REPO_ROOT" \( -path '*/build' -o -path '*/.git' -o -path "$C
 while IFS= read -r -d '' f; do
   found=1
   rel="${f#"$CEC_REPO_ROOT"/}"
+  if [[ "$rel" != *$'\n'* ]] && grep -Fxq -- "$rel" <<< "$archived"; then
+    printf 'verified archived layout (SHA-256): %s\n' "$rel"
+    continue
+  fi
   if [ -e "$(dirname "$f")/DRAFT" ]; then
     if fabbed "$f"; then
       printf 'DRC despite DRAFT (fab snapshot exists): %s\n' "$rel"
