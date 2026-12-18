@@ -377,7 +377,7 @@ def test_native_source_and_routed_candidate_have_separate_contracts(tmp_path, pr
 
 def test_batch_reviews_survive_one_bad_input(tmp_path, project):
     board, profile = project
-    disconnected = ROOT / "docs/examples/pcb-review/open/coupon.kicad_pcb"
+    disconnected = ROOT / "tests/fixtures/pcb-review/open/coupon.kicad_pcb"
     result = invoke(
         "board_review", {"boards": [str(board), "absent.kicad_pcb", str(disconnected)]}, tmp_path
     )

@@ -239,7 +239,7 @@ def test_sheet_loss_matches_resistivity_times_squares(pitch):
 def _coupon():
     from pathlib import Path
 
-    src = Path(__file__).resolve().parents[1] / "docs/examples/pcb-review/solid/coupon.kicad_pcb"
+    src = Path(__file__).resolve().parents[1] / "tests/fixtures/pcb-review/solid/coupon.kicad_pcb"
     board = k.LoadBoard(str(src))
     zone = next(iter(board.Zones()))
     return board, zone
@@ -252,7 +252,7 @@ def test_summary_keeps_power_and_rise_bound_to_their_grid(tmp_path, monkeypatch,
 
     from cec_toolkit.thermal import screen
 
-    folder = Path(__file__).resolve().parents[1] / "docs/examples/pcb-review/solid"
+    folder = Path(__file__).resolve().parents[1] / "tests/fixtures/pcb-review/solid"
     modes = json.loads((folder / "pcb-review-profile.json").read_bytes())["thermal_modes"]
     solve = th.solve_board_thermal
 

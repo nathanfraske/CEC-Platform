@@ -1,15 +1,59 @@
 """Run the documented sample projects through the ordinary receiving entry point."""
 
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 
 import pytest
 
 from cec_toolkit.paths import sha
 from cec_toolkit.runtime import invoke
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "docs/examples/pcb-review"
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ROOT / "tests/fixtures/pcb-review"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The repository sweep uses Bash and POSIX paths")
+def test_sweep_preserves_the_open_and_both_same_named_controls(tmp_path):
+    """Run the real design gate on a scratch project containing the three coupons."""
+    pytest.importorskip("pcbnew")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("_common.sh", "check-all.sh", "audit-sch.py", "erc.sh", "drc.sh", "kicad-cli.sh"):
+        shutil.copy2(ROOT / "scripts" / name, scripts / name)
+    shutil.copy2(ROOT / "versions.env", tmp_path)
+    shutil.copytree(EXAMPLES, tmp_path / "bus examples")
+    result = subprocess.run(
+        [scripts / "check-all.sh"], cwd=tmp_path, capture_output=True, text=True, timeout=90
+    )
+    assert result.returncode == 1, result
+    assert result.stderr.count("DRC VIOLATIONS:") == 1, result.stderr
+    for name in ("solid", "open", "thin_link"):
+        report = tmp_path / "build/check-all/bus examples" / name / "coupon/drc.json"
+        native = json.loads(report.read_text())
+        assert native["violations"] == []
+        if name == "open":
+            assert str(report) in result.stderr
+            (gap,) = native["unconnected_items"]
+            assert gap["severity"] == "error"
+            assert sorted(item["uuid"] for item in gap["items"]) == [
+                "34625447-ae6c-436b-bf88-677ce9eeb2ea",
+                "3e92d69b-b9a6-4bb0-a4f9-27442d027b0d",
+            ]
+        else:
+            assert native["unconnected_items"] == []
+
+    # A single-board command still writes the documented short path.
+    subprocess.run(
+        [scripts / "drc.sh", "bus examples/solid/coupon.kicad_pcb"],
+        cwd=tmp_path,
+        env={**os.environ, "CEC_SEVERITY_FLAGS": "--severity-error"},
+        check=True,
+        timeout=30,
+    )
+    assert (tmp_path / "build/coupon/drc.json").is_file()
 
 
 @pytest.mark.parametrize(
