@@ -23,9 +23,10 @@ import cec_synth_pipeline as SP  # noqa: E402
 from cec_fresh_wave import MEZZ_HUB_24PIN  # noqa: E402
 
 
-ATX = os.path.join(ROOT, "beta", "atx-24pin-rev3", "candidate",
+FROZEN = os.path.join(ROOT, "tests", "fixtures", "native-202608")
+ATX = os.path.join(FROZEN, "beta", "atx-24pin-rev3", "candidate",
                    "atx-24pin-rev3-candidate.kicad_pcb")
-HUB = os.path.join(ROOT, "beta", "hub-standard-rev2", "candidate",
+HUB = os.path.join(FROZEN, "beta", "hub-standard-rev2", "candidate",
                    "hub-standard-rev2-candidate.kicad_pcb")
 HUB_SCHEMATIC = os.path.join(ROOT, "beta", "hub-standard-rev2",
                              "hub-standard-rev2.kicad_sch")

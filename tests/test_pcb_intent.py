@@ -121,12 +121,15 @@ def test_terminal_span_budget_and_same_net_open(tmp_path, project):
         assert mode["circuits"]["J2"]["worst_drop_mV"] is None
 
 
-@pytest.mark.parametrize("product", PRODUCTS)
-def test_registered_native_product_and_physical_terminals(tmp_path, product):
-    path = next((ROOT / "beta" / product / "candidate").glob("*.kicad_pcb"))
+@pytest.mark.parametrize("product,legacy", [(p, False) for p in PRODUCTS] + [("eps-8pin-rev3", True)])
+def test_registered_native_product_and_physical_terminals(tmp_path, product, legacy):
+    # Retain the old EPS duplicate local pad UUID case alongside the routed
+    # board, which uses two positive and two return blades per cable.
+    base = ROOT / "tests/fixtures/native-202608" if legacy else ROOT
+    path = next((base / "beta" / product / "candidate").glob("*.kicad_pcb"))
     project = tmp_path / product
     project.mkdir()
-    for src in [path, path.parent / "pcb-intent.json", path.parent.parent / "pipeline-policy.json"]:
+    for src in [path, path.parent / "pcb-intent.json", ROOT / "beta" / product / "pipeline-policy.json"]:
         shutil.copyfile(src, project / src.name)
     report = compile_design(project / path.name, tmp_path)
     assert report["product"]["board"] == product and not report["release_authority"]
@@ -141,24 +144,31 @@ def test_registered_native_product_and_physical_terminals(tmp_path, product):
         assert sum(amps["source_draw_A"].values()) == pytest.approx(amps["nets_A"]["GND"])
     if product.startswith("eps"):
         assert amps["series_W"] == pytest.approx({"RS1": 14.6**2 * 0.0005, "RS2": 14.6**2 * 0.0005})
-        assert amps["nets_A"]["GND"] == 29.2 and len(report["pours"]) == 48
+        assert amps["nets_A"]["GND"] == 29.2
+        assert len(report["pours"]) == (48 if legacy else 88)
         assert report["product"]["matched_ratings_A"]["/SENSEC2_LO"] == 52
         groups = report["returns"]["groups"]
         assert groups["can"]["signals"] == ["/CAN_H", "/CAN_L"]
         assert groups["usb"]["signals"] == ["/USB_D_N", "/USB_D_P"]
         assert not set(groups["can"]["anchors"]["GND"]) & set(groups["usb"]["anchors"]["GND"])
-        one, two = [
-            report["connections"][key]["source"][0]["uuid"] for key in ("return1", "return2")
-        ]
-        assert one != two and one.split("/")[-1] == two.split("/")[-1]
-        assert (
-            len(
-                report["thermal_modes"][0]["scenario"]["src_sink_override"]["GND"][
-                    "source_pad_uuids"
-                ]
-            )
-            == 8
-        )
+        pads = report["thermal_modes"][0]["scenario"]["src_sink_override"]["GND"]["source_pad_uuids"]
+        if legacy:
+            one, two = [
+                report["connections"][key]["source"][0]["uuid"] for key in ("return1", "return2")
+            ]
+            assert one != two and one.split("/")[-1] == two.split("/")[-1]
+            assert len(pads) == 8
+        else:
+            assert len(pads) == len(set(pads)) == 16
+            for cable in (1, 2):
+                for blade in (1, 2):
+                    key = f"cable{cable}_{blade}"
+                    lo = report["connections"][key + "_LO"]["sink"]
+                    back = report["connections"][key + "_return"]["source"]
+                    assert len(lo) == len(back) == 4
+                    assert {p["ref"] for p in lo} == {f"TB{cable}{blade}"}
+                    assert {p["ref"] for p in back} == {f"TB{cable}{blade + 2}"}
+                    assert {p["uuid"] for p in back} <= set(pads)
         assert all(
             r["isolation"]["cut"]["complete"]
             for r in report["connections"].values()

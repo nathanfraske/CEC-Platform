@@ -347,7 +347,53 @@
       "version": 5
     },
     "net_colors": null,
-    "netclass_assignments": null,
+    "netclass_assignments": {
+      "+5VSB": [
+        "Power"
+      ],
+      "+5V_SYS": [
+        "Power"
+      ],
+      "/CAN + FOUR MODULE PORTS + STACK/CAN_H": [
+        "CAN"
+      ],
+      "/CAN + FOUR MODULE PORTS + STACK/CAN_L": [
+        "CAN"
+      ],
+      "/CAN + FOUR MODULE PORTS + STACK/VCC_P1": [
+        "Power"
+      ],
+      "/CAN + FOUR MODULE PORTS + STACK/VCC_P2": [
+        "Power"
+      ],
+      "/CAN + FOUR MODULE PORTS + STACK/VCC_P3": [
+        "Power"
+      ],
+      "/CAN + FOUR MODULE PORTS + STACK/VCC_P4": [
+        "Power"
+      ],
+      "/HOLD-UP + 3V3 REGULATOR/+5V_HOLD": [
+        "Power"
+      ],
+      "/HOLD-UP + 3V3 REGULATOR/LOGIC_REG_IN": [
+        "Power"
+      ],
+      "/KVM_5V_IN": [
+        "Power"
+      ],
+      "/MCU + USB SERVICE PORT/USB_D_N": [
+        "USB"
+      ],
+      "/MCU + USB SERVICE PORT/USB_D_P": [
+        "USB"
+      ],
+      "/POWER INPUT + SOURCE SELECTION/PSU_5V_KVM": [
+        "Power"
+      ],
+      "/USB_VBUS": [
+        "Power"
+      ]
+    },
     "netclass_patterns": [
       {
         "netclass": "Power",

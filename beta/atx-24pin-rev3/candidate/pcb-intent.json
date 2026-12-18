@@ -18,12 +18,11 @@
     "RS1": "2mΩ",
     "U10": "INA238",
     "U612V1": "INA181A2IDBVR",
-    "TB1": "TE 63969-1",
+    "TB1": "XFCN T34069",
     "RS2": "2mΩ",
     "U11": "INA238",
     "U65V1": "INA181A2IDBVR",
-    "TB2": "TE 63969-1",
-    "TB3": "TE 63969-1",
+    "TB2": "XFCN T34069",
     "U5": "TPS2121RUXR",
     "C19": "10uF",
     "C18": "100nF",
@@ -32,12 +31,11 @@
     "RS3": "2mΩ",
     "U12": "INA238",
     "U63V31": "INA181A2IDBVR",
-    "TB10": "TE 63969-1",
-    "TB4": "TE 63969-1",
+    "TB4": "XFCN T34069",
     "RS4": "R025",
     "U13": "INA238",
     "U65VSB1": "INA181A2IDBVR",
-    "TB5": "TE 63969-1"
+    "TB5": "XFCN T34069"
   },
   "connections": {
     "usb_P": {
@@ -89,7 +87,7 @@
       "role": "kelvin",
       "source": ["RS1.2"],
       "sink": ["U10.9"],
-      "force": [{"bank": "TB1.1", "count": 2}],
+      "force": [{"bank": "TB1.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -98,7 +96,7 @@
       "role": "kelvin",
       "source": ["RS1.2"],
       "sink": ["U612V1.4"],
-      "force": [{"bank": "TB1.1", "count": 2}],
+      "force": [{"bank": "TB1.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -125,7 +123,7 @@
       "role": "kelvin",
       "source": ["RS2.2"],
       "sink": ["U11.9"],
-      "force": ["U5.7", "C19.1", "C18.1", "R52.1", "R59.1", {"bank": "TB2.1", "count": 2}, {"bank": "TB3.1", "count": 2}],
+      "force": ["U5.7", "C19.1", "C18.1", "R52.1", "R59.1", {"bank": "TB2.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -134,7 +132,7 @@
       "role": "kelvin",
       "source": ["RS2.2"],
       "sink": ["U65V1.4"],
-      "force": ["U5.7", "C19.1", "C18.1", "R52.1", "R59.1", {"bank": "TB2.1", "count": 2}, {"bank": "TB3.1", "count": 2}],
+      "force": ["U5.7", "C19.1", "C18.1", "R52.1", "R59.1", {"bank": "TB2.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -161,7 +159,7 @@
       "role": "kelvin",
       "source": ["RS3.2"],
       "sink": ["U12.9"],
-      "force": [{"bank": "TB10.1", "count": 2}, {"bank": "TB4.1", "count": 2}],
+      "force": [{"bank": "TB4.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -170,7 +168,7 @@
       "role": "kelvin",
       "source": ["RS3.2"],
       "sink": ["U63V31.4"],
-      "force": [{"bank": "TB10.1", "count": 2}, {"bank": "TB4.1", "count": 2}],
+      "force": [{"bank": "TB4.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -197,7 +195,7 @@
       "role": "kelvin",
       "source": ["RS4.2"],
       "sink": ["U13.9"],
-      "force": [{"bank": "TB5.1", "count": 2}],
+      "force": [{"bank": "TB5.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -206,7 +204,7 @@
       "role": "kelvin",
       "source": ["RS4.2"],
       "sink": ["U65VSB1.4"],
-      "force": [{"bank": "TB5.1", "count": 2}],
+      "force": [{"bank": "TB5.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     }

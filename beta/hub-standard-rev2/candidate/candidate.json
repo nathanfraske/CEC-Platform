@@ -1,73 +1,42 @@
 {
  "board": "hub-standard-rev2",
  "candidate_role": "diagnostic-reference",
- "commit": "0baf560",
- "freshness_checked": "2026-08-05T20:00:45",
+ "freshness_checked": "2026-12-18T14:24:25",
  "grade": {
-  "diffpair_ok": true,
-  "drc": 3,
-  "drc_types": {
-   "copper_edge_clearance": 2,
-   "via_dangling": 1
-  },
-  "foreign": {
-   "pours": 0,
-   "status": "na",
-   "tracks": 0,
-   "vias": 0
-  },
+  "diffpair_ok": false,
+  "drc": 0,
+  "drc_types": {},
+  "foreign": {},
   "gate": false,
   "kelvin_ok": true,
-  "rails": null,
-  "thermal_ok": false,
+  "rails": {},
+  "thermal_ok": null,
   "unconn_critical": [],
-  "unconnected": 12
+  "unconnected": 0
  },
- "label": "plain-dataflow-s4004",
- "mezzanine_contract_ok": true,
- "reason": "sort_key [1, 0, 0, 0, 12, 3, 1000000.0] < [1, 0, 0, 0, 27, 8, 1000000.0]",
+ "live_score_checked": "2026-12-18T14:24:32",
+ "mezzanine_contract_ok": false,
+ "receipt": "checkpoints/review-20261105-outline-compaction/receipt.json",
+ "receipt_sha256": "c3d2e807be8bfb55ebc7e49b8bf760fa199da9f213aa3b4a4038d58c39c8f4f6",
  "release_accepted": false,
  "route_gate_passed": false,
  "routed": true,
- "schema": 1,
  "schematic_exact": true,
  "schematic_match": 1.0,
- "schematic_parts": 109,
+ "schematic_parts": 112,
  "schematic_status": "exact",
  "sort_key": [
+  1,
   1,
   0,
   0,
   0,
-  12,
-  3,
+  0,
   1000000.0
  ],
- "source": "build/fresh-wave-hub-current/hub-standard-rev2/20260805T2000-plain-dataflow-s4004.kicad_pcb",
- "thermal": {
-  "ambient": 50.0,
-  "analysis_geometry_sha256": "fb21d1b62fe6c9564ab5b0f20bfc6401d2c575f6d29cb53f5049ebc1f32b8d5e",
-  "backend": "cpu",
-  "cooling": "still-air (no case)",
-  "dT": 10.0,
-  "error": "INJECTION INCOMPLETE: 6/11 configured net(s) injected no current (+5V_SYS, /CAN + FOUR MODULE PORTS + STACK/VCC_P1, /HOLD-UP + 3V3 REGULATOR/+5V_HOLD, /KVM_5V_IN, /POWER INPUT + SOURCE SELECTION/PSU_5V_KVM, /USB_VBUS). Requested nets that are absent or electrically open exclude their Joule heat from dT, so a pass would be vacuous. Remove a genuinely inapplicable net from the board-specific scenario, or close the rail circuit.",
-  "gate_dt": 30.0,
-  "geometry_source": "source-declared-copper-only:v1",
-  "grid_mm": 0.4,
-  "max_T": 60.0,
-  "nets_dropped": {
-   "+5V_SYS": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/CAN + FOUR MODULE PORTS + STACK/VCC_P1": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/HOLD-UP + 3V3 REGULATOR/+5V_HOLD": "no src/sink terminals on copper",
-   "/KVM_5V_IN": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/POWER INPUT + SOURCE SELECTION/PSU_5V_KVM": "src/sink on disconnected copper islands (open circuit -- no current injected)",
-   "/USB_VBUS": "src/sink on disconnected copper islands (open circuit -- no current injected)"
-  },
-  "nets_injected": 5,
-  "nets_requested": 11,
-  "ok": false,
-  "source_geometry_sha256": "fb21d1b62fe6c9564ab5b0f20bfc6401d2c575f6d29cb53f5049ebc1f32b8d5e"
- },
- "updated": "2026-08-05T20:00:45",
- "wave_out_root": "build/fresh-wave-hub-current"
+ "source": "checkpoints/review-20261105-outline-compaction/boards/hub-standard-rev2/board.kicad_pcb",
+ "source_sha256": "ffeed1bd662243181d2af2b57ce07e9e9a8c16ea019ec8234cd9bb943f96e168",
+ "status": "Native DRC review only. Release, thermal and routing qualification remain open.",
+ "thermal": {},
+ "updated": "2026-12-18"
 }

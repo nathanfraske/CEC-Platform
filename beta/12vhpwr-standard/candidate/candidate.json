@@ -1,71 +1,42 @@
 {
  "board": "12vhpwr-standard",
  "candidate_role": "diagnostic-reference",
- "commit": "1d9e84f",
- "freshness_checked": "2026-08-12T13:44:51",
+ "freshness_checked": "2026-12-18T14:23:26",
  "grade": {
-  "diffpair_ok": true,
-  "drc": 30,
-  "drc_types": {
-   "clearance": 14,
-   "copper_edge_clearance": 1,
-   "hole_clearance": 4,
-   "track_dangling": 11
-  },
-  "foreign": {
-   "pours": 0,
-   "status": "na",
-   "tracks": 0,
-   "vias": 0
-  },
+  "diffpair_ok": false,
+  "drc": 0,
+  "drc_types": {},
+  "foreign": {},
   "gate": false,
   "kelvin_ok": false,
   "rails": {},
-  "thermal_ok": false,
-  "unconn_critical": [
-   "/FAN_12V",
-   "GND"
-  ],
-  "unconnected": 102
+  "thermal_ok": null,
+  "unconn_critical": [],
+  "unconnected": 0
  },
- "label": "plain-compact-s0",
- "live_score_checked": "2026-08-12T13:44:52",
+ "live_score_checked": "2026-12-18T14:23:35",
  "mezzanine_contract_ok": null,
- "reason": "matches more of the current schematic (100% vs 80% of 106 parts)",
+ "receipt": "checkpoints/review-20261105-outline-compaction/receipt.json",
+ "receipt_sha256": "c3d2e807be8bfb55ebc7e49b8bf760fa199da9f213aa3b4a4038d58c39c8f4f6",
  "release_accepted": false,
  "route_gate_passed": false,
  "routed": true,
- "schema": 1,
- "schematic_exact": false,
- "schematic_match": 0.9208,
- "schematic_parts": 101,
- "schematic_status": "stale",
+ "schematic_exact": true,
+ "schematic_match": 1.0,
+ "schematic_parts": 103,
+ "schematic_status": "exact",
  "sort_key": [
-  1,
   1,
   2,
   0,
-  102,
-  30,
-  36.3
+  0,
+  0,
+  0,
+  1000000.0
  ],
- "source": "build/final-review/fresh/12vhpwr-standard/20260802T2350-plain-compact-s0.kicad_pcb",
- "thermal": {
-  "ambient": 50.0,
-  "backend": "auto",
-  "cooling": "production: metal case (TIM on RS shunts + M3 mounts)",
-  "dT": 36.33,
-  "error": "INJECTION INCOMPLETE: 1/14 configured net(s) injected no current (/SENSEP6_HI). Requested nets that are absent or electrically open exclude their Joule heat from dT, so a pass would be vacuous. Remove a genuinely inapplicable net from the board-specific scenario, or close the rail circuit.",
-  "gate_dt": 30.0,
-  "grid_mm": 0.4,
-  "max_T": 86.33,
-  "nets_absent": [
-   "/SENSEP6_HI"
-  ],
-  "nets_injected": 13,
-  "nets_requested": 14,
-  "ok": false
- },
- "updated": "2026-08-03T00:11:51",
- "wave_out_root": "build/final-review/fresh"
+ "source": "checkpoints/review-20261105-outline-compaction/boards/12vhpwr-standard/board.kicad_pcb",
+ "source_sha256": "92c6924b69b93b1280128d3e551e9a244f9c13a75bae73fc61221abc680cf631",
+ "status": "Native DRC review only. Release, thermal and routing qualification remain open.",
+ "thermal": {},
+ "updated": "2026-12-18"
 }

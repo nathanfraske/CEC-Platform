@@ -25,13 +25,19 @@ except ModuleNotFoundError as exc:
                  "pcbnew and thermal dependencies are required")
 class TestThermalGeometryParity(unittest.TestCase):
     BOARDS = (
-        ("atx-24pin-rev3", 31, os.path.join(
+        ("atx-24pin-rev3", 43, os.path.join(
             ROOT, "beta", "atx-24pin-rev3", "candidate",
+            "atx-24pin-rev3-candidate.kicad_pcb")),
+        ("12vhpwr-standard", 11, os.path.join(
+            ROOT, "beta", "12vhpwr-standard", "candidate",
+            "12vhpwr-standard-candidate.kicad_pcb")),
+        ("legacy-atx", 31, os.path.join(
+            ROOT, "tests/fixtures/native-202608/beta", "atx-24pin-rev3", "candidate",
             "atx-24pin-rev3-candidate.kicad_pcb")),
         # This is the firing regression: the old verifier added thirteen lane
         # slabs to this one-zone board before solving and drawing it.
-        ("12vhpwr-standard", 1, os.path.join(
-            ROOT, "beta", "12vhpwr-standard", "candidate",
+        ("legacy-12vhpwr", 1, os.path.join(
+            ROOT, "tests/fixtures/native-202608/beta", "12vhpwr-standard", "candidate",
             "12vhpwr-standard-candidate.kicad_pcb")),
     )
     generated = set()

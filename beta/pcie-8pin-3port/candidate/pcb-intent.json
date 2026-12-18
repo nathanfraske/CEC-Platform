@@ -2,7 +2,7 @@
   "format": "cec.pcb-intent.v1",
   "design": "pcie-8pin-3port service buses and current monitoring",
   "product": "pcie-8pin-3port",
-  "stack": ["F.Cu", "GND", "12V", "B.Cu"],
+  "stack": ["F.Cu", "GND", "SIG2", "PWR", "GND2", "B.Cu"],
   "scope": "USB, both CAN segments and force isolation at the shunts. Balanced steady transport through the cable interfaces.",
   "basis": "Captured candidate pinout and product limits. Ground-truth section 6 sizing table. 150 W at 12 V per cable, separate positive and return blades paired at each external load. Trace, via, return and placement budgets are layout screening assumptions. Temperature rise, plating, ambient, voltage budgets, even bank sharing and aggregate return limit are provisional screening inputs.",
   "exclusions": ["Standby, control rail loads, transients, connector loss and enclosure heating", "Impedance, system timing, downstream equipment and production qualification"],
@@ -190,7 +190,7 @@
     "/CAN_L_J1": {"max_total_length_mm": 40, "max_vias": 4, "allowed_layers": ["F.Cu", "B.Cu"]}
   },
   "returns": {
-    "references": {"F.Cu": ["GND"], "B.Cu": ["12V"]},
+    "references": {"F.Cu": ["GND"], "B.Cu": ["GND2"]},
     "max_via_distance_mm": 1.5,
     "max_reference_gap_mm": 0.65,
     "groups": {

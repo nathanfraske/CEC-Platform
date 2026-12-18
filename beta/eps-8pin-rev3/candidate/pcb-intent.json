@@ -4,32 +4,36 @@
   "product": "eps-8pin-rev3",
   "stack": ["F.Cu", "GND", "SIG2", "PWR", "GND2", "B.Cu"],
   "scope": "Two 12 V cable circuits, common return, shunt pickups and service buses",
-  "basis": "Pipeline policy sets the 52 A cable ceiling. Balanced load follows cec_thermal_overlay.default_currents, nominal 0.5 mΩ shunts from the candidate. The 50 °C ambient, 30 K rise, 25 µm plating, 25 mV per positive leg and 50 mV common return are screening assumptions. Route lengths, pair deltas, layer, via, span and return budgets are provisional layout review targets. Pair lengths count all branches.",
+  "basis": "Pipeline policy sets the 52 A cable ceiling. Balanced load follows cec_thermal_overlay.default_currents, nominal 0.5 mΩ shunts from the candidate. The 50 °C ambient, 30 K rise, 25 µm plating, 25 mV per positive leg and 50 mV common return are screening assumptions. Route lengths, pair deltas, layer, via, span and return budgets are provisional layout review targets. Pair lengths count all branches. Screen each cable at 14.6 A with an assumed 50/50 split over its two positive blades and corresponding return blades.",
   "exclusions": ["Auxiliary rails, device and contact dissipation, backfeed, imbalance and enclosure cooling", "Impedance, eye quality, package temperatures and production signoff"],
   "components": {
+    "J5": "USB-C 2.0",
+    "D3": "USBLC6-2SC6",
+    "U1": "ESP32-C6-MINI-1-N4",
+    "U2": "TJA1051T/3",
+    "J1": "TO-HUB",
     "J_IN1": "C1 PSU",
     "RS1": "0.5mΩ",
     "U10": "INA238",
     "U20": "INA181A2IDBVR",
-    "J_OUT1": "C1 LOAD",
+    "TB11": "XFCN T34069",
+    "TB12": "XFCN T34069",
+    "TB13": "XFCN T34069",
+    "TB14": "XFCN T34069",
     "J_IN2": "C2 PSU",
     "RS2": "0.5mΩ",
     "U11": "INA238",
     "U21": "INA181A2IDBVR",
-    "J_OUT2": "C2 LOAD",
-    "J5": "USB-C 2.0",
-    "U1": "ESP32-C6-MINI-1-N4",
-    "U2": "TJA1051T/3",
-    "J1": "TO-HUB"
+    "TB21": "XFCN T34069",
+    "TB22": "XFCN T34069",
+    "TB23": "XFCN T34069",
+    "TB24": "XFCN T34069"
   },
   "connections": {
-    "cable1_HI": {
-      "net": "/SENSEC1_HI",
-      "role": "power",
-      "source": ["J_IN1.5", "J_IN1.6", "J_IN1.7", "J_IN1.8"],
-      "sink": ["RS1.1"],
-      "pour": {"layer": "F.Cu"}
-    },
+    "usb_P": {"net": "/USB_D_P", "role": "differential", "source": ["J5.A6", "J5.B6"], "sink": ["D3.1", "D3.6", "U1.18"]},
+    "usb_N": {"net": "/USB_D_N", "role": "differential", "source": ["J5.A7", "J5.B7"], "sink": ["D3.3", "D3.4", "U1.17"]},
+    "can_H": {"net": "/CAN_H", "role": "differential", "source": ["U2.7"], "sink": ["J1.3"]},
+    "can_L": {"net": "/CAN_L", "role": "differential", "source": ["U2.6"], "sink": ["J1.6"]},
     "monitor1_HI": {
       "net": "/SENSEC1_HI",
       "role": "kelvin",
@@ -48,11 +52,11 @@
       "layer": "F.Cu",
       "max_span_mm": 15
     },
-    "cable1_LO": {
-      "net": "/SENSEC1_LO",
+    "cable1_HI": {
+      "net": "/SENSEC1_HI",
       "role": "power",
-      "source": ["RS1.2"],
-      "sink": ["J_OUT1.5", "J_OUT1.6", "J_OUT1.7", "J_OUT1.8"],
+      "source": ["J_IN1.5", "J_IN1.6", "J_IN1.7", "J_IN1.8"],
+      "sink": ["RS1.1"],
       "pour": {"layer": "F.Cu"}
     },
     "monitor1_LO": {
@@ -60,7 +64,7 @@
       "role": "kelvin",
       "source": ["RS1.2"],
       "sink": ["U10.9"],
-      "force": ["J_OUT1.5", "J_OUT1.6", "J_OUT1.7", "J_OUT1.8"],
+      "force": [{"bank": "TB11.1", "count": 4}, {"bank": "TB12.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -69,24 +73,27 @@
       "role": "kelvin",
       "source": ["RS1.2"],
       "sink": ["U20.4"],
-      "force": ["J_OUT1.5", "J_OUT1.6", "J_OUT1.7", "J_OUT1.8"],
+      "force": [{"bank": "TB11.1", "count": 4}, {"bank": "TB12.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
-    "return1": {
+    "cable1_1_LO": {"net": "/SENSEC1_LO", "role": "power", "source": ["RS1.2"], "sink": [{"bank": "TB11.1", "count": 4}], "pour": {"layer": "F.Cu"}},
+    "cable1_1_return": {
       "net": "GND",
       "role": "return",
-      "source": ["J_OUT1.1", "J_OUT1.2", "J_OUT1.3", "J_OUT1.4"],
+      "source": [{"bank": "TB13.1", "count": 4}],
       "sink": ["J_IN1.1", "J_IN1.2", "J_IN1.3", "J_IN1.4"],
       "pour": {"layer": "GND"},
       "protect": true
     },
-    "cable2_HI": {
-      "net": "/SENSEC2_HI",
-      "role": "power",
-      "source": ["J_IN2.5", "J_IN2.6", "J_IN2.7", "J_IN2.8"],
-      "sink": ["RS2.1"],
-      "pour": {"layer": "F.Cu"}
+    "cable1_2_LO": {"net": "/SENSEC1_LO", "role": "power", "source": ["RS1.2"], "sink": [{"bank": "TB12.1", "count": 4}], "pour": {"layer": "F.Cu"}},
+    "cable1_2_return": {
+      "net": "GND",
+      "role": "return",
+      "source": [{"bank": "TB14.1", "count": 4}],
+      "sink": ["J_IN1.1", "J_IN1.2", "J_IN1.3", "J_IN1.4"],
+      "pour": {"layer": "GND"},
+      "protect": true
     },
     "monitor2_HI": {
       "net": "/SENSEC2_HI",
@@ -106,11 +113,11 @@
       "layer": "F.Cu",
       "max_span_mm": 15
     },
-    "cable2_LO": {
-      "net": "/SENSEC2_LO",
+    "cable2_HI": {
+      "net": "/SENSEC2_HI",
       "role": "power",
-      "source": ["RS2.2"],
-      "sink": ["J_OUT2.5", "J_OUT2.6", "J_OUT2.7", "J_OUT2.8"],
+      "source": ["J_IN2.5", "J_IN2.6", "J_IN2.7", "J_IN2.8"],
+      "sink": ["RS2.1"],
       "pour": {"layer": "F.Cu"}
     },
     "monitor2_LO": {
@@ -118,7 +125,7 @@
       "role": "kelvin",
       "source": ["RS2.2"],
       "sink": ["U11.9"],
-      "force": ["J_OUT2.5", "J_OUT2.6", "J_OUT2.7", "J_OUT2.8"],
+      "force": [{"bank": "TB21.1", "count": 4}, {"bank": "TB22.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
@@ -127,22 +134,28 @@
       "role": "kelvin",
       "source": ["RS2.2"],
       "sink": ["U21.4"],
-      "force": ["J_OUT2.5", "J_OUT2.6", "J_OUT2.7", "J_OUT2.8"],
+      "force": [{"bank": "TB21.1", "count": 4}, {"bank": "TB22.1", "count": 4}],
       "layer": "F.Cu",
       "max_span_mm": 15
     },
-    "return2": {
+    "cable2_1_LO": {"net": "/SENSEC2_LO", "role": "power", "source": ["RS2.2"], "sink": [{"bank": "TB21.1", "count": 4}], "pour": {"layer": "F.Cu"}},
+    "cable2_1_return": {
       "net": "GND",
       "role": "return",
-      "source": ["J_OUT2.1", "J_OUT2.2", "J_OUT2.3", "J_OUT2.4"],
+      "source": [{"bank": "TB23.1", "count": 4}],
       "sink": ["J_IN2.1", "J_IN2.2", "J_IN2.3", "J_IN2.4"],
       "pour": {"layer": "GND"},
       "protect": true
     },
-    "usb_P": {"net": "/USB_D_P", "role": "differential", "source": ["J5.A6", "J5.B6"], "sink": ["U1.18"]},
-    "usb_N": {"net": "/USB_D_N", "role": "differential", "source": ["J5.A7", "J5.B7"], "sink": ["U1.17"]},
-    "can_H": {"net": "/CAN_H", "role": "differential", "source": ["U2.7"], "sink": ["J1.3"]},
-    "can_L": {"net": "/CAN_L", "role": "differential", "source": ["U2.6"], "sink": ["J1.6"]}
+    "cable2_2_LO": {"net": "/SENSEC2_LO", "role": "power", "source": ["RS2.2"], "sink": [{"bank": "TB22.1", "count": 4}], "pour": {"layer": "F.Cu"}},
+    "cable2_2_return": {
+      "net": "GND",
+      "role": "return",
+      "source": [{"bank": "TB24.1", "count": 4}],
+      "sink": ["J_IN2.1", "J_IN2.2", "J_IN2.3", "J_IN2.4"],
+      "pour": {"layer": "GND"},
+      "protect": true
+    }
   },
   "pairs": {
     "usb": {"members": ["usb_P", "usb_N"], "max_total_delta_mm": 1, "max_via_delta": 0},
@@ -164,8 +177,30 @@
     }
   },
   "circuits": {
-    "cable1": {"out": ["cable1_HI", "cable1_LO"], "back": ["return1"], "max_A": 52},
-    "cable2": {"out": ["cable2_HI", "cable2_LO"], "back": ["return2"], "max_A": 52}
+    "cable1_1": {
+      "out": ["cable1_HI", "cable1_1_LO"],
+      "back": ["cable1_1_return"],
+      "max_A": 52,
+      "external_load": ["TB11", "TB13"]
+    },
+    "cable1_2": {
+      "out": ["cable1_HI", "cable1_2_LO"],
+      "back": ["cable1_2_return"],
+      "max_A": 52,
+      "external_load": ["TB12", "TB14"]
+    },
+    "cable2_1": {
+      "out": ["cable2_HI", "cable2_1_LO"],
+      "back": ["cable2_1_return"],
+      "max_A": 52,
+      "external_load": ["TB21", "TB23"]
+    },
+    "cable2_2": {
+      "out": ["cable2_HI", "cable2_2_LO"],
+      "back": ["cable2_2_return"],
+      "max_A": 52,
+      "external_load": ["TB22", "TB24"]
+    }
   },
   "source_limits_A": {"J_IN1": 52, "J_IN2": 52},
   "series_ohm": {"RS1": 0.0005, "RS2": 0.0005},
@@ -178,7 +213,7 @@
   },
   "modes": {
     "balanced": {
-      "currents_A": {"cable1": 14.6, "cable2": 14.6},
+      "currents_A": {"cable1_1": 7.3, "cable1_2": 7.3, "cable2_1": 7.3, "cable2_2": 7.3},
       "grid_mm": 0.8,
       "rise_limit_K": 30,
       "boundary": {"ambient": 50, "t_plating_um": 25}

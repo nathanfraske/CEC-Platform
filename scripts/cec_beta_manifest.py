@@ -16,9 +16,8 @@ PROJECTS = (
         "directory": "12vhpwr-standard",
         "project": "12vhpwr-standard-module",
         "schematic": "12vhpwr-standard-module.kicad_sch",
-        # Staging geometry only. Board-local schematic_first_normalization
-        # refreshes a working copy from the hierarchy before replacement;
-        # candidate/ is also stale and must not become a source fallback.
+        # The routed project and diagnostic copy have separate intent profiles.
+        # Always open the source project here, never fall back to a candidate.
         "pcb": "12vhpwr-standard-module.kicad_pcb",
         "wave": True,
     },
