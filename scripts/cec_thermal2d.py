@@ -634,6 +634,22 @@ def _deadline_check(_xk=None):
         raise TimeBudgetExceeded()
 
 
+def _preconditioned_cg(matrix, rhs, precond, maxiter):
+    """Use SciPy's public CG interface for both fresh and reused V-cycles."""
+    opts = dict(M=precond, maxiter=maxiter, atol=0.0, callback=_deadline_check)
+    _deadline_check()
+    try:
+        x, info = spla.cg(matrix, rhs, rtol=1e-10, **opts)
+    except TypeError as exc:
+        if "rtol" not in str(exc):
+            raise
+        x, info = spla.cg(matrix, rhs, tol=1e-10, **opts)
+    _deadline_check()
+    if info == 0 and _resid_ok(matrix, rhs, x, tol=1e-8):
+        return np.asarray(x)
+    return None
+
+
 def _spd_solve(Aspmat, rhs, backend="auto", precond=None, precond_out=None):
     """Solve a symmetric positive-(semi)definite sparse system. Small -> spsolve;
     large -> CG with a Jacobi preconditioner (GPU via cupy if backend allows +
@@ -664,13 +680,8 @@ def _spd_solve(Aspmat, rhs, backend="auto", precond=None, precond_out=None):
             # GPU precond stalled (matrix drifted) -> fall through to a fresh AMG/CPU build below
         else:                                                # scipy aspreconditioner (CPU AMG reuse)
             try:
-                try:
-                    x, info = spla.cg(Aspmat, rhs, M=precond, maxiter=400, rtol=1e-10,
-                                      atol=0.0, callback=_deadline_check)
-                except TypeError:                            # older scipy: tol= kw
-                    x, info = spla.cg(Aspmat, rhs, M=precond, maxiter=400, tol=1e-10,
-                                      callback=_deadline_check)
-                if info == 0 and np.all(np.isfinite(x)):
+                x = _preconditioned_cg(Aspmat, rhs, precond, 400)
+                if x is not None:
                     return x
                 _reuse_stalled = True
             except TimeBudgetExceeded:                       # budget beats the broad catch
@@ -703,24 +714,23 @@ def _spd_solve(Aspmat, rhs, backend="auto", precond=None, precond_out=None):
         try:
             import pyamg
             ml = pyamg.smoothed_aggregation_solver(Aspmat.tocsr())
-            # CONVERGENCE GUARD (solver-roadmap 2026-07-10 FEM audit #1): pyamg's ml.solve
-            # returns the LAST ITERATE flagless even when unconverged (measured: dT swung
-            # 21<->174 on one artifact). Capture the residual history and REJECT an
-            # unconverged solve (fall through to the GPU/CG paths) instead of returning it.
-            _res = []
-            x = ml.solve(rhs, tol=1e-10, accel="cg", maxiter=300, residuals=_res)
-            _bnorm = float(np.linalg.norm(rhs)) or 1.0
-            if _res and _res[-1] <= 1e-8 * _bnorm and np.all(np.isfinite(x)):
+            # PyAMG 5.2.1's internal CG unpacks an obsolete private SciPy
+            # make_system tuple. Its V-cycle works with public SciPy CG.
+            fresh = ml.aspreconditioner(cycle="V")
+            x = _preconditioned_cg(Aspmat, rhs, fresh, 300)
+            if x is not None:
                 if _reuse_stalled and precond_out is not None:
-                    # hand the fresh hierarchy back so the caller retires its stale copy
-                    precond_out["precond"] = ml.aspreconditioner(cycle="V")
+                    precond_out["precond"] = fresh
                     print("[cec_thermal2d] stale reused precond REPLACED with the fresh "
                           "AMG hierarchy", file=sys.stderr)
-                return np.asarray(x)
-            print("[cec_thermal2d] AMG solve UNCONVERGED (rel resid %.2e); falling through"
-                  % ((_res[-1] / _bnorm) if _res else float("nan")), file=sys.stderr)
-        except Exception:                                    # noqa: BLE001 -- no pyamg / AMG failure -> GPU/CG below
+                return x
+            print("[cec_thermal2d] AMG failed convergence checks, trying fallback", file=sys.stderr)
+        except TimeBudgetExceeded:
+            raise
+        except ImportError:
             pass
+        except Exception as exc:
+            print(f"[cec_thermal2d] AMG failed ({exc}), trying fallback", file=sys.stderr)
     use_gpu = False
     # GPU only earns out above ~120k unknowns: below that the host<->device transfer + kernel-launch overhead
     # loses to scipy CG (measured crossover on the RTX 5090 ~120-150k; 90k was 0.6x, 250k 2.4x, 640k 3.7x).

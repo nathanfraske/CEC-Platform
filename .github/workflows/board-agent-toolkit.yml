@@ -79,6 +79,10 @@ jobs:
                 tests/test_{manhattan_audit,multiconductor,pour_copper,pour_fill}.py \
                 tests/test_{routing_readability,routing_si_policy,pcb_review_repairs,pcb_review_examples,pcb_intent,signal_paths}.py \
                 tests/test_kelvin_{copper_cut,branch_repair}.py \
+                tests/test_force_current.py::test_native_additive_proposal_preserves_mixed_locked_unlocked_and_pair_copper \
+                tests/test_force_current.py::test_same_net_zone_does_not_supply_unproven_current_capacity \
+                tests/test_force_current.py::test_no_parallel_capacity_inference_from_two_thin_branches \
+                tests/test_force_current.py::test_nonvacuous_kelvin_cut_rejects_exposing_a_preexisting_wrong_side_tap \
                 tests/test_thermal*.py tests/test_{power_solve_status,spice_runners,spice_sanity,agentic_spice_identity}.py \
                 tests/test_via_{fill_guard,graph,planner,sites,trial_gate}.py
               .venv/bin/python scripts/cec_thermal2d.py --self-test

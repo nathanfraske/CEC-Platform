@@ -9,6 +9,7 @@ def apply(workspace, args, out):
     import pcbnew
     from cec_campaign import edit_ops
     from cec_campaign.identity import digest
+    from cec_native_save import save_private_board
 
     store = sessions.store_for(workspace, args["session"])
     key = sessions.revision(store, args["expected_revision"])
@@ -38,8 +39,7 @@ def apply(workspace, args, out):
     )
     for operation in report["operations"]:
         via_intents.extend(operation.get("local_pofv_vias", []))
-    if not pcbnew.SaveBoard(str(board), native):
-        raise ValueError("KiCad could not write the edited native board")
+    save_private_board(board, native)
     details = out / "operations.json"
     details.write_text(json.dumps(report, indent=2) + "\n")
     result = sessions.snapshot(

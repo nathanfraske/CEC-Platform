@@ -110,6 +110,18 @@ class TestUnconvergedHonesty(unittest.TestCase):
 
 
 class TestPrecondWriteback(unittest.TestCase):
+    def test_preconditioned_cg_requires_status_residual_and_budget(self):
+        from unittest.mock import patch
+        A, b = _poisson2d(5)
+        exact = T2.spla.spsolve(A, b)
+        with patch.object(T2.spla, "cg", return_value=(np.zeros_like(b), 0)):
+            self.assertIsNone(T2._preconditioned_cg(A, b, None, 300))
+        with patch.object(T2.spla, "cg", return_value=(exact, 1)):
+            self.assertIsNone(T2._preconditioned_cg(A, b, None, 300))
+        with patch.object(T2, "_SOLVE_DEADLINE", 0):
+            with self.assertRaises(T2.TimeBudgetExceeded):
+                T2._preconditioned_cg(A, b, None, 300)
+
     def test_stale_precond_replaced_via_out_channel(self):
         """Staleness-rebuild half: a reused preconditioner that stalls (its CG leg
         reports info!=0) must trigger the fresh-AMG write-back so the Picard caller

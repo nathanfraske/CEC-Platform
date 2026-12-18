@@ -18,6 +18,7 @@ import sys
 import time
 
 import cec_force_current as force
+from cec_native_save import save_private_board
 
 MAX_BRANCH_ITEMS = 16
 MAX_PATHS = 128
@@ -515,7 +516,6 @@ def _worker(source, directory, net, *, board_hint, immutable_nets, timeout_s=60,
     import cec_force_sense_evidence as evidence
     import cec_fr
     import cec_operation_budget as budget
-    import cec_score
     import cec_stage_admission
     import cec_zone_fill
     source, directory = Path(source).resolve(), Path(directory).resolve()
@@ -569,14 +569,14 @@ def _worker(source, directory, net, *, board_hint, immutable_nets, timeout_s=60,
                 source_sha256=force._hash(source), **selection, added=plan["added"],
                 retained_legs=plan["retained_legs"], path_nm=plan["path_nm"])
             report["replacement"] = receipt
-            pcbnew.SaveBoard(str(candidate), board, True)
+            save_private_board(candidate, board)
             report["prefill_preservation"] = preservation(source, candidate, receipt, board_hint=hint)
             if not report["prefill_preservation"]["ok"]:
                 raise Refusal("prefill_exact_replacement_preservation_refused")
             report["prefill_candidate_sha256"] = force._hash(candidate)
             _tick(deadline)
             report["exact_refill"] = cec_zone_fill.fill_with_report(board)
-            pcbnew.SaveBoard(str(candidate), board, True)
+            save_private_board(candidate, board)
             epoch = _family(candidate, hint)
             report["candidate_family_verified"] = epoch
             report["preservation"] = preservation(source, candidate, receipt, board_hint=hint)
@@ -588,9 +588,9 @@ def _worker(source, directory, net, *, board_hint, immutable_nets, timeout_s=60,
             report["saved_path_screen"] = _screen(exact, selection,
                 [tuple(p) for p in plan["path_nm"]], retained, clearance_nm, deadline, {})
             _tick(deadline)
-            metrics_before = cec_score.score(str(source))
+            metrics_before = force._score_private_drc(source)
             _tick(deadline)
-            metrics_after = cec_score.score(str(candidate))
+            metrics_after = force._score_private_drc(candidate)
             report["whole_board_admission"] = cec_stage_admission.evaluate(metrics_before, metrics_after)
             after = replay(candidate)
             report["sense_after"] = after

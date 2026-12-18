@@ -593,18 +593,16 @@ def _prepare_filled(board_path, *, return_provenance=False):
             prefix=".%s." % os.path.basename(out), suffix=".kicad_pcb",
             dir=tempfile.gettempdir())
         os.close(fd)
-        pcbnew.SaveBoard(stage, board)
+        from cec_native_save import save_private_board
+        saved = save_private_board(stage, board)
         if not os.path.isfile(stage) or os.path.getsize(stage) == 0:
             raise ThermalGeometryError("KiCad did not save the filled FEM analysis board")
-        saved = pcbnew.LoadBoard(stage)
-        if saved is None:
-            raise ThermalGeometryError("KiCad could not reload the filled FEM analysis board")
         saved_manifest = _declared_copper_manifest(saved)
         _assert_geometry_parity(source_manifest, saved_manifest)
         analysis_sha = _manifest_sha256(saved_manifest)
         os.replace(stage, out)
         _register_temp_analysis_path(out)
-        _remove_temp_board_artifacts(stage)  # PCB was moved; removes SaveBoard's .pro/.prl sidecars
+        _remove_temp_board_artifacts(stage)
         stage = None
 
         provenance = {

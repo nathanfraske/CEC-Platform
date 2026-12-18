@@ -801,6 +801,25 @@ def _copy_family(source, directory):
     return destination
 
 
+def _score_private_drc(path):
+    """Keep scoring bound to the original while isolating KiCad's UI writes."""
+    import tempfile
+    import cec_score
+
+    source = Path(path).resolve()
+    with tempfile.TemporaryDirectory(prefix="cec-private-drc-") as tmp:
+        # kicad-cli can create or update .kicad_prl even for a read-only DRC.
+        # The family copier also refuses ambiguous project authority.
+        shadow = _copy_family(source, Path(tmp) / "project")
+        report = Path(tmp) / "drc.json"
+        cec_score._run_drc(str(shadow), str(report))
+        for suffix in (".kicad_pcb", ".kicad_pro", ".kicad_dru"):
+            if _hash(shadow.with_suffix(suffix)) != _hash(source.with_suffix(suffix)):
+                raise ValueError("private DRC input changed: " + suffix)
+        # Resolve board policies, identities and measurements at the real path.
+        return cec_score.score(str(source), drc_json=str(report))
+
+
 def _leaf_obstacles(board, net, domain, graph):
     """Protect measurement/local pads and their thin branches as same-net obstacles.
 
@@ -1643,7 +1662,8 @@ def _propose_worker(source, directory, net, *, board_hint, immutable_nets,
             report["physical_feasibility"] = "bounded_portfolio_assessed_not_global"
             # Retain the exact child even when its partial plan is refused.
             if plan["created_uuids"]:
-                pcbnew.SaveBoard(str(candidate), board, True)
+                from cec_native_save import save_private_board
+                save_private_board(candidate, board)
             report["preservation"] = preservation(source, candidate, net=net)
             report["surface_contacts"] = _surface_contact_admission(
                 pcbnew.LoadBoard(str(candidate)), plan, net,
@@ -1685,8 +1705,8 @@ def _propose_worker(source, directory, net, *, board_hint, immutable_nets,
                 required_by_layer_mm=domain_result["required_by_layer_mm"])
             report["existing_copper_unchanged"] = report["preservation"]["ok"]
             report["placement_unchanged"] = report["preservation"]["ok"]
-            before = cec_score.score(source)
-            after = cec_score.score(str(candidate))
+            before = _score_private_drc(source)
+            after = _score_private_drc(candidate)
             report["whole_board_admission"] = cec_stage_admission.evaluate(before, after)
             # Bind native Kelvin inventory, including renamed force/sense nets.
             pairs = cec_fr._board_kelvin_pairs(exact)

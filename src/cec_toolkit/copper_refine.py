@@ -339,8 +339,9 @@ def run(workspace, args, out):
         raise ValueError("Input changed during planning")
     native = k.LoadBoard(str(candidate))
     edits = modify(native, k, report, plan, roles_for(candidate))
-    if not k.SaveBoard(str(candidate), native):
-        raise ValueError("Failed to save private copper candidate")
+    from cec_native_save import save_private_board
+
+    save_private_board(candidate, native)
     check = examine(candidate, out, refill=True)
     checks = support(candidate, k, edits)
     after = audit(candidate, layers=report["layers"], policy=policy)

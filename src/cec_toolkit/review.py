@@ -703,8 +703,9 @@ def _trim(board, before, selected, frozen):
         track.SetStart(k.VECTOR2I(*join))
     else:
         track.SetEnd(k.VECTOR2I(*join))
-    if not k.SaveBoard(str(frozen), native):
-        raise ValueError("Could not save trial trim")
+    from cec_native_save import save_private_board
+
+    save_private_board(frozen, native)
 
 
 def _preserved_contacts(board):
