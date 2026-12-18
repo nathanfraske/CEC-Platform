@@ -1324,7 +1324,16 @@ class TestSortKey(unittest.TestCase):
                                                                -0.5, 0.5})
 
     def test_bounded_repair_accepts_only_full_key_improvement(self):
+        self._check_bounded_repair(())
+
+    def test_bounded_repair_preserves_unresolved_supply_group(self):
+        self._check_bounded_repair(("U77: no complete multi-supply group",))
+
+    def _check_bounded_repair(self, refused):
         candidate = self._cand(0, 0, 3.0, 0.0)
+        candidate.residual = len(refused)
+        candidate.courtyard_overlap_count = 0
+        candidate.bypass_refused = refused
         candidate.P = {"R37": (5, 5, 0)}
         candidate.route_preflight = {
             "fanout_blocked_count": 0,
@@ -1378,8 +1387,9 @@ class TestSortKey(unittest.TestCase):
                            return_value=incremental_report), \
                 mock.patch("cec_route_preflight.analyze",
                            side_effect=fake_analyze):
-            repaired, report = sp.repair_route_preflight(
-                cfg, candidate, max_trials=1, full_evals=1)
+            with mock.patch.dict(sp._ROUTE_AUTHORITY_CACHE, {}, clear=True):
+                repaired, report = sp.repair_route_preflight(
+                    cfg, candidate, max_trials=1, full_evals=1)
             # An optimistic screen followed by a worse full check must leave
             # the incumbent intact AND retain the actual losing key.
             with mock.patch.dict(sp._ROUTE_AUTHORITY_CACHE, {}, clear=True), \
@@ -1390,6 +1400,15 @@ class TestSortKey(unittest.TestCase):
                 rejected, refusal = sp.repair_route_preflight(
                     cfg, candidate, max_trials=1, full_evals=1)
         self.assertTrue(report["accepted"])
+        self.assertEqual(report["move_space"]["baseline_overlap_count"], 0)
+        self.assertEqual(repaired.courtyard_overlap_count, 0)
+        self.assertEqual(repaired.bypass_refused, candidate.bypass_refused)
+        self.assertEqual(repaired.residual, len(refused))
+        hold = sp.place_finalize_handoff(repaired, SimpleNamespace(
+            params={"placement_handoff_mode": "grow"}))
+        self.assertEqual(hold.resolved, not refused)
+        if refused:
+            self.assertEqual(hold.detail["bypass_refused"], list(candidate.bypass_refused))
         self.assertEqual(report['best_finalist_comparison']['relation'], 'improved')
         self.assertIs(rejected, candidate)
         self.assertFalse(refusal['accepted'])

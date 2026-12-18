@@ -403,14 +403,24 @@ class TestPlacerCorridorEps(unittest.TestCase):
                             "%s band must be a tight column (pad-centroid aligned)" % cab.base)
             self.assertEqual(cand.P[cab.shunt][2], 270.0, "shunt %s must be seated rot270" % cab.shunt)
 
-    def test_phase2_default_placement_is_legal(self):
-        # the overhang default (power_able) frees the mid-board -> a DRC-legal (residual 0) placement
-        # exists; assert residual==0 alongside 'formed' so a geometrically illegal corridor can't pass.
+    def test_phase2_default_clears_courtyards_but_keeps_unseated_bypass_blocking(self):
+        # The overhang frees the middle. U4's grounded control pins 3 and 4
+        # cannot stand in for pin 12 in a physical return. Check both facts.
         cands = sp.place_candidates(self.cfg, 96.0, 37.0,
                                     strategies=("thermal_separated", "dataflow", "compact"),
                                     seeds=(0, 3), max_workers=1)
-        self.assertEqual(cands[0].residual, 0,
-                         "best candidate must be DRC-legal (residual 0) with overhang default")
+        best = cands[0]
+        self.assertEqual(best.courtyard_overlap_count, 0)
+        self.assertEqual(best.residual, 1)
+        self.assertEqual(len(best.bypass_refused), 1)
+        self.assertTrue(best.bypass_refused[0].startswith("U4: no complete multi-supply group"))
+        groups = [row for row in best.joint_supply_groups if row["owner"] == "U4"]
+        self.assertTrue(groups)
+        for row in groups:
+            self.assertFalse(row["admitted"])
+            self.assertEqual(row["owner_return_pins"]["C45"], ["12"])
+            self.assertEqual(row["option_counts"]["C45"], 0)
+            self.assertGreater(row["option_admission_rejections"]["C45"], 0)
         self.assertEqual(set(cands[0].mechanical_drops), {"H2", "H4"})
         self.assertTrue({"H1", "H3"}.issubset(cands[0].P))
 
