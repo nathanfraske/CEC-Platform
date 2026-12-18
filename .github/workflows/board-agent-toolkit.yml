@@ -59,11 +59,12 @@ jobs:
             -e PYTHONDONTWRITEBYTECODE=1 -e OPENBLAS_NUM_THREADS=1 \
             -v "$PWD:$PWD" -w "$PWD" --entrypoint bash "$KICAD_IMAGE" -ec '
               apt-get update -qq
-              apt-get install -y --no-install-recommends git nodejs python3-venv python3-pytest
+              apt-get install -y --no-install-recommends git nodejs python3-venv python3-pytest librsvg2-bin
+              rsvg-convert --version
               python3 -m venv --system-site-packages .venv
               .venv/bin/python -m pip install -e ".[board-tools,thermal-mesh]" pillow matplotlib pyyaml
               node scripts/cec-mcp-host.mjs board doctor
-              .venv/bin/python -m pytest -q --tb=short \
+              .venv/bin/python -m pytest -q -rs --tb=short \
                 tests/test_board_agent_toolkit.py tests/test_bulk_*.py tests/dense_pack \
                 tests/test_{dashboard,route_craft_consumer_completeness,wave_new_best_thermal}.py \
                 tests/test_bga_breakout.py tests/test_bus_geometry.py tests/test_bus_timing.py \
