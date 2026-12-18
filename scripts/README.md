@@ -28,8 +28,11 @@ the gitignored `build/<board>/` directory.
 | `vendor-libs.sh` | Vendor official/3rd-party parts + 3D models for clone parity | `scripts/vendor-libs.sh fetch` (then `add-symbol`/`add-footprint`/`add-3dmodel`/`verify`) |
 
 `erc.sh` / `drc.sh` follow `kicad-cli` conventions: **exit 0 = clean, 5 =
-violations**, other = tool error. `check-all.sh` aggregates those and is a clean
-no-op until boards exist.
+violations**, other = tool error. `check-all.sh` fails on any failing design.
+It mirrors each input's relative path without its extension under
+`build/check-all/`. For example, `beta/x/board.kicad_pcb` writes
+`build/check-all/beta/x/board/drc.json`. A second `board.kicad_pcb` in another
+directory keeps its own report. Single-board commands still use `build/<board>/`.
 
 ## Examples
 

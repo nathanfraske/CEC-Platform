@@ -30,6 +30,7 @@ fabbed() {  # $1 = board file -> 0 if a fab snapshot exists for its board dir
 # the JSON reports under build/ for review; run erc.sh/drc.sh directly (no env) for the
 # all-severities interactive check.
 export CEC_SEVERITY_FLAGS="--severity-error"
+export CEC_SWEEP_REPORTS=1
 
 # Static connectivity audit (no kicad-cli): catches dangling wires/labels/
 # no-connects and off-grid points in the generated schematics. Runs even for
@@ -77,6 +78,7 @@ while IFS= read -r -d '' f; do
     printf 'skip ERC (no placed symbols): %s\n' "$rel"
     continue
   fi
+  printf '==> ERC %s\n' "$rel"
   "$CEC_SCRIPTS_DIR/erc.sh" "$f" || status=1
 done < <(find "$CEC_REPO_ROOT" \( -path '*/build' -o -path '*/.git' -o -path "$CEC_REPO_ROOT/tests" \) -prune -o \
          -type f -name '*.kicad_sch' -print0)
@@ -97,6 +99,7 @@ while IFS= read -r -d '' f; do
     printf 'skip DRC (no placed footprints): %s\n' "$rel"
     continue
   fi
+  printf '==> DRC %s\n' "$rel"
   "$CEC_SCRIPTS_DIR/drc.sh" "$f" || status=1
 done < <(find "$CEC_REPO_ROOT" \( -path '*/build' -o -path '*/.git' -o -path "$CEC_REPO_ROOT/tests" \) -prune -o \
          -type f -name '*.kicad_pcb' -print0)

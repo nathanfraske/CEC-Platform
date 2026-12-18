@@ -1619,8 +1619,8 @@
  "counts": {
   "corpus_only": 323,
   "matched": 24,
-  "registry": 48,
-  "registry_orphan": 24,
+  "registry": 50,
+  "registry_orphan": 26,
   "tombstones": 0
  },
  "matched": [
@@ -1820,6 +1820,12 @@
  "registry_orphan": [
   {
    "action": "draft a corpus entry, then promote + tombstone",
+   "registry": "aggressor-victim-field-coupling",
+   "section_candidates": [],
+   "status": "ratified"
+  },
+  {
+   "action": "draft a corpus entry, then promote + tombstone",
    "registry": "board-routing-complete",
    "section_candidates": [],
    "status": "ratified"
@@ -1953,6 +1959,12 @@
     "esp32-away-from-shunt-heat"
    ],
    "status": "proposed"
+  },
+  {
+   "action": "draft a corpus entry, then promote + tombstone",
+   "registry": "paired-assembly-envelope",
+   "section_candidates": [],
+   "status": "ratified"
   },
   {
    "action": "draft a corpus entry, then promote + tombstone",

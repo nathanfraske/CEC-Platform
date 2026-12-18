@@ -40,9 +40,16 @@ need_file() {
   fi
 }
 
-# out_dir_for <design-path> : ensure and print build/<board_name>
+# Single-board commands keep build/<board_name>. A sweep may see the same
+# filename in several product, revision or checkpoint directories.
 out_dir_for() {
-  local d="$CEC_BUILD/$(board_name "$1")"
+  local d rel
+  if [[ "${CEC_SWEEP_REPORTS:-}" == 1 && "$1" == "$CEC_REPO_ROOT/"* ]]; then
+    rel="${1#"$CEC_REPO_ROOT"/}"
+    d="$CEC_BUILD/check-all/${rel%.*}"
+  else
+    d="$CEC_BUILD/$(board_name "$1")"
+  fi
   mkdir -p "$d"
   printf '%s' "$d"
 }

@@ -228,8 +228,12 @@ class T6ParityGolden(unittest.TestCase):
         self.assertEqual(got["counts"], want["counts"],
                          "parity counts drifted -- an enforcement-source change; "
                          "re-freeze rides an owner-approved PR")
-        self.assertEqual({m["registry"] for m in got["matched"]},
-                         {m["registry"] for m in want["matched"]})
+        # A same-count edit can silently exchange two bindings or replace a
+        # rule still waiting for a corpus entry.
+        self.assertCountEqual([(m["registry"], m["entry"]) for m in got["matched"]],
+                              [(m["registry"], m["entry"]) for m in want["matched"]])
+        self.assertCountEqual([m["registry"] for m in got["registry_orphan"]],
+                              [m["registry"] for m in want["registry_orphan"]])
 
 
 class T7AdvSidecar(unittest.TestCase):

@@ -241,7 +241,7 @@ def test_real_board_thermal_automatically_observes_complete_signed_links(tmp_pat
     pytest.importorskip("pcbnew")
     from cec_toolkit.thermal import screen
 
-    folder = Path(__file__).resolve().parents[1] / "docs/examples/pcb-review/solid"
+    folder = Path(__file__).resolve().parents[1] / "tests/fixtures/pcb-review/solid"
     modes = json.loads((folder / "pcb-review-profile.json").read_bytes())["thermal_modes"]
     receipt = screen(folder / "coupon.kicad_pcb", modes, tmp_path)
     result = json.loads(Path(receipt["report"]).read_bytes())["modes"][0]
@@ -260,7 +260,7 @@ def test_receive_automatically_finds_saved_neck_and_queues_signed_observations(t
     pytest.importorskip("pcbnew")
     from cec_toolkit.runtime import invoke
 
-    source = Path(__file__).resolve().parents[1] / "docs/examples/pcb-review/solid"
+    source = Path(__file__).resolve().parents[1] / "tests/fixtures/pcb-review/solid"
     project = tmp_path / "coupon"
     shutil.copytree(source, project)
     path = project / "coupon.kicad_pcb"
