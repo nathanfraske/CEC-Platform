@@ -672,13 +672,13 @@ def compose_efuse(lf, J, Rt, Rm, Rb, Uef, Ril, Cdv, Rpg, Rflt, Cin, Cout,
         # band's copper (measured 2026-07-03: KiCad CONNECTS a pin sitting
         # under a wire INTERIOR; ERC multiple_net_names GND<->EXT_5V). Seat
         # the jack one row lower and jog up into the band instead.
-        c.place_pin(J, "1", 24, 66)
-        c.wire((24, 66), (26, 66), (26, 64))
-        splits = [(26, 64), (28, 64), (36, 64), (40, 64)]
+        c.place_pin(J, "1", 12, 66)
+        c.wire((12, 66), (14, 66), (14, 64))
+        splits = [(14, 64), (28, 64), (36, 64), (40, 64)]
         c.place(tvs, 36, 67, 90)          # rail pin (2) lands at (36,64)
         c.use((tvs, "2"))
     else:
-        c.place_pin(J, "1", 24, 64)
+        c.place_pin(J, "1", 24, 64, 180)
         splits = [(24, 64), (28, 64)]
     splits += [(48, 64), (56, 64), (65, 64)]
     for a, b in zip(splits, splits[1:]):
@@ -1116,7 +1116,7 @@ def compose_port(n):
     c.wire(p7, (9, 59))
     c.wire((9, 59), (9, 90))
     c.use((J, "7"))
-    c.place(RSYNC, 14, 90, 90)
+    c.place(RSYNC, 18, 90, 90)  # clear pin 8's vertical run at x=13
     a7, b7 = c.pin(RSYNC, "1"), c.pin(RSYNC, "2")
     c.wire((9, 90), a7)
     c.use((RSYNC, "1"), (RSYNC, "2"))
@@ -1211,15 +1211,11 @@ def compose_can_frontend():
     c.place("U_CAN1", 40, 50)
     c.io("CAN_TX", "left")
     c.io("CAN_RX", "left")
-    # NOTE: TXD/RXD/VIO/S are ALL on U_CAN's left edge (native pin geometry),
-    # and TXD/RXD's S1 column routes further left of the whole leaf's content
-    # -- VIO/S must jog RIGHT first (toward the body) before doing anything
-    # else, or their wires land in the io column's own routing corridor and
-    # the router refuses (a real crash caught empirically while building this).
+    # Both pins face left. Drop S inside VIO's jog, below the TX/RX exits.
     s_pin = c.pin("U_CAN1", "8")
-    c.wire(s_pin, (s_pin[0] + 4, s_pin[1]))
-    c.wire((s_pin[0] + 4, s_pin[1]), (s_pin[0] + 4, s_pin[1] + 4))
-    c.stamp("GND", s_pin[0] + 4, s_pin[1] + 4, 0)
+    c.wire(s_pin, (s_pin[0] - 4, s_pin[1]))
+    c.wire((s_pin[0] - 4, s_pin[1]), (s_pin[0] - 4, s_pin[1] + 4))
+    c.stamp("GND", s_pin[0] - 4, s_pin[1] + 4, 0)
     c.use(("U_CAN1", "8"))
     # DECOUPLING CAP TOPOLOGY BUG, caught empirically via the netlist (not
     # just ERC) in THREE successive layers while building this leaf:
@@ -1242,9 +1238,9 @@ def compose_can_frontend():
     #      point (a 3-way meet: IC pin + cap pin + stamp, exactly like every
     #      other stamp in this codebase).
     vio = c.pin("U_CAN1", "5")
-    c.wire(vio, (vio[0] + 4, vio[1]))
-    c.place_pin("C_CANVIO1", "1", vio[0] + 4, vio[1], 0)
-    c.stamp("+3V3", vio[0] + 4, vio[1], 180)
+    c.wire(vio, (vio[0] - 10, vio[1]))
+    c.place_pin("C_CANVIO1", "1", vio[0] - 10, vio[1], 0)
+    c.stamp("+3V3", vio[0] - 10, vio[1], 180)
     c.use(("U_CAN1", "5"), ("C_CANVIO1", "1"))
     cvio2 = c.pin("C_CANVIO1", "2")
     c.wire(cvio2, (cvio2[0], cvio2[1] + 4))
@@ -1280,7 +1276,7 @@ def compose_can_frontend():
     r1a, r1b = c.pin("R_CANT1", "1"), c.pin("R_CANT1", "2")
     c.wire(canh, r1a)
     c.use(("R_CANT1", "1"), ("R_CANT1", "2"))
-    c.place("R_CANT2", canl[0] + 8, canl[1], 90)
+    c.place("R_CANT2", canl[0] + 8, canl[1], 270)  # pin 2 faces CAN_L
     r2a, r2b = c.pin("R_CANT2", "1"), c.pin("R_CANT2", "2")
     c.wire(canl, r2b)
     c.use(("R_CANT2", "1"), ("R_CANT2", "2"))
