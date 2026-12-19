@@ -2178,7 +2178,7 @@ def refresh_candidate_metadata(board):
             grade.update({k: probe.get(k) for k in
                           ("gate", "kelvin_ok", "diffpair_ok", "drc", "drc_types",
                            "unconnected", "unconn_critical", "foreign", "thermal_ok",
-                           "rails")})
+                           "rails", "netclass_geometry_ok", "foreign_ok", "incursion_ok")})
             meta["grade"] = grade
             meta["sort_key"] = list(
                 probe.get("sort_key") or meta.get("sort_key") or [])
@@ -2335,6 +2335,26 @@ def _candidate_update(board, published_pcb, best, *, out_root=None):
         return None
 
 
+def _published_incursions(path):
+    """Use the release oracle's saved-zone authority after publish-time edits."""
+    try:
+        import cec_pour_clearance
+        report = cec_pour_clearance.inspect_laid_file(str(path))
+        keys = ("n_parts", "n_tracks", "n_vias")
+        counts = [report[k] for k in keys]
+        if not all(type(n) is int and n >= 0 for n in counts):
+            raise ValueError("invalid saved-zone counts")
+        applicable = report["applicable"]
+        status = report["status"]
+        measured = ((applicable is True and status == "ok")
+                    or (applicable is False and status == "na" and not any(counts)))
+        if not measured:
+            raise ValueError(report.get("error") or "unverified saved-zone inspection")
+        return dict(status=status, parts=counts[0], tracks=counts[1], vias=counts[2])
+    except Exception as exc:  # An incomplete inspection cannot qualify the saved copper.
+        return dict(status="error", error=f"{type(exc).__name__}: {exc}")
+
+
 def _rescore_published(best, published_pcb):
     """Re-score the exact saved artifact after every publish-time copper repair.
 
@@ -2344,7 +2364,7 @@ def _rescore_published(best, published_pcb):
     evidence allowed candidate.json to disagree with the board a reviewer opened.
     This pass makes the saved PCB authoritative: DRC, ratlines, pair gates, and
     the failure-tier sort key are rebuilt from one fresh score.  Non-copper oracle
-    terms (placement, pours, thermal, etc.) remain the values already adjudicated;
+    terms (placement, thermal, etc.) remain the values already adjudicated;
     if their complete gate-term record is absent the aggregate gate fails closed.
     """
     if not (published_pcb and os.path.isfile(str(published_pcb))):
@@ -2378,6 +2398,12 @@ def _rescore_published(best, published_pcb):
     geometry = csp._oracle_netclass_geometry(str(published_pcb))
     best['netclass_geometry'] = geometry
     best['netclass_geometry_ok'] = geometry.get('ok') is True
+    foreign = _published_incursions(published_pcb)
+    clear = (foreign["status"] in ("ok", "na")
+             and not any(foreign[k] for k in ("parts", "tracks", "vias")))
+    best.update(foreign=foreign, foreign_ok=clear, incursion_ok=clear,
+                incursion=dict(status=foreign["status"], n_parts=foreign.get("parts"),
+                               n_tracks=foreign.get("tracks"), n_vias=foreign.get("vias")))
     # Publish-time copper edits invalidate the work-board's craft verdict,
     # even when connectivity and protected-net scoring still pass. Use the
     # complete unscoped saved-board audit returned by this fresh score.
@@ -2389,6 +2415,7 @@ def _rescore_published(best, published_pcb):
         gate_terms["gates_pass"] = bool(metrics.gates_pass)
         gate_terms["routing_complete"] = metrics.unconnected == 0
         gate_terms['netclass_geometry_ok'] = best['netclass_geometry_ok']
+        gate_terms.update(foreign_ok=clear, incursion_ok=clear)
         gate_terms.update(craft_terms)
         best["gate_terms"] = gate_terms
         try:
@@ -2403,7 +2430,6 @@ def _rescore_published(best, published_pcb):
     rails_refused = max(0, int(rails.get("total", 0)) - int(rails.get("laid", 0)))
     safety_fails = ((0 if metrics.kelvin_ok else 1)
                     + (0 if metrics.diffpair_ok else 1) + rails_refused)
-    foreign = best.get("foreign") or {}
     foreign_total = int(foreign.get("tracks", 0)) + int(foreign.get("vias", 0))
     thermal = best.get("thermal") or {}
     dT = thermal.get("dT")

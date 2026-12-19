@@ -135,6 +135,9 @@ def measure(board, nodes, selected, review_angle, k, landing_nodes=None):
                 layer=board.GetLayerName(layer),
                 kind=kind,
                 contact=label,
+                # A centered via and its pad can have identical position and
+                # departure tracks. The repair queue keys on the native UUID.
+                uuid=uid if item else None,
                 at_nm=[pos.x, pos.y],
             )
             for t, direction, sense in arms:

@@ -13,6 +13,7 @@ unrelated board proxies.
 """
 
 import argparse
+from collections import Counter
 import json
 import os
 import shutil
@@ -27,6 +28,7 @@ import pcbnew
 
 import cec_constraints
 import cec_fr
+from cec_native_save import save_private_board
 
 
 def _summary_counts(summary):
@@ -44,10 +46,13 @@ def _merge_records(derived_tracks=(), derived_vias=(), laid_items=()):
             ("laid", None, laid_items or ())):
         for original in rows:
             if source == "laid" and original.get("kind") not in (
-                    "track", "via"):
+                    "track", "arc", "via"):
                 continue
             row = dict(original)
             row_kind = kind or row.get("kind")
+            if row.get("kind") == "arc":
+                row_kind = "track"
+                row["shape"] = "arc"
             uuid = row.get("uuid")
             if not uuid:
                 continue
@@ -71,7 +76,7 @@ def _merge_records(derived_tracks=(), derived_vias=(), laid_items=()):
 
 
 def _combined_summary(board_path):
-    derived = cec_constraints.foreign_on_pour_summary(board_path)
+    derived = cec_constraints.foreign_on_pour_summary(board_path, item_limit=None)
     try:
         laid = cec_constraints.laid_pour_incursion_summary(
             board_path, item_limit=None)
@@ -112,7 +117,7 @@ def _combined_summary(board_path):
 
 def _laid_summary(board_or_path):
     """Normalize the actual zone-outline authority for release admission."""
-    report = dict(cec_constraints.laid_pour_incursion_summary(board_or_path))
+    report = dict(cec_constraints.laid_pour_incursion_summary(board_or_path, item_limit=None))
     report.setdefault("schema", 1)
     report.setdefault("n_parts", 0)
     report.setdefault("n_tracks", 0)
@@ -167,6 +172,13 @@ def evacuate_board(board, board_path, *, protected_nets=(),
         }
 
     doomed = {row.get("uuid") for row in conflicts if row.get("uuid")}
+    # Two physical legs can share a corrupt UUID. Never remove both on the
+    # strength of a finding for one of them or edit before checking ownership.
+    ids = Counter(t.m_Uuid.AsString() for t in board.GetTracks())
+    ambiguous = sorted(key for key in doomed if ids[key] > 1)
+    if ambiguous:
+        return dict(schema=1, ok=False, status="error", reason="duplicate_route_uuid",
+                    ambiguous_uuids=ambiguous, removed_count=0, removed_nets=[], removed_items=[])
     removed = []
     for item in list(board.GetTracks()):
         uuid = item.m_Uuid.AsString()
@@ -204,7 +216,7 @@ def _worker(board_path, report_path, protected_nets, authority):
         board, board_path, protected_nets=protected_nets,
         authority=authority)
     if report.get("ok"):
-        pcbnew.SaveBoard(board_path, board)
+        save_private_board(board_path, board)
     with open(report_path, "w", encoding="utf-8") as sink:
         json.dump(report, sink, indent=2, sort_keys=True)
         sink.write("\n")

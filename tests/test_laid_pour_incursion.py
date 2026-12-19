@@ -3,8 +3,11 @@
 """Teeth for the actual laid-pour incursion checker."""
 
 import os
+from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -15,6 +18,7 @@ import cec_fab_profile as FAB  # noqa: E402
 import cec_fr as FR  # noqa: E402
 import cec_slab_pour as SLAB  # noqa: E402
 import cec_fresh_wave as WAVE  # noqa: E402
+import cec_pour_clearance as CLEAR  # noqa: E402
 
 
 def _board():
@@ -84,6 +88,72 @@ class TestLaidPourIncursion(unittest.TestCase):
         board.Add(via)
         report = C.laid_pour_incursion_summary(board)
         self.assertEqual(report["n_vias"], 1)
+
+    def test_swept_arc_enters_reservation_with_both_ends_and_chord_outside(self):
+        board, _power, signal = _board()
+        arc = pcbnew.PCB_ARC(board)
+        arc.SetNet(signal)
+        arc.SetLayer(pcbnew.F_Cu)
+        arc.SetWidth(pcbnew.FromMM(0.4))
+        arc.SetStart(pcbnew.VECTOR2I_MM(-2, 1))
+        arc.SetMid(pcbnew.VECTOR2I_MM(-0.1, 5))
+        arc.SetEnd(pcbnew.VECTOR2I_MM(-2, 9))
+        board.Add(arc)
+        report = C.laid_pour_incursion_summary(board)
+        self.assertEqual(report["n_tracks"], 1)
+        hit, = report["items"]
+        self.assertEqual(hit["kind"], "arc")
+        self.assertEqual(hit["uuid"], arc.m_Uuid.AsString())
+        self.assertEqual(hit["zone_uuid"], next(iter(board.Zones())).m_Uuid.AsString())
+        blocked = CLEAR.evacuate_board(board, "arc", authority="laid", protected_nets=["SIG"])
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["blocked_items"][0]["shape"], "arc")
+        boxes = [("power", pcbnew.F_Cu, 0, 10, 0, 10)]
+        with patch.object(C, "_derive_pour_boxes", return_value=(boxes, set())):
+            tracks, vias = C._foreign_pour_records(board, "arc")
+            self.assertFalse(vias)
+            self.assertEqual([r["uuid"] for r in tracks], [hit["uuid"]])
+            self.assertEqual(tracks[0]["kind"], "arc")
+            arc.SetWidth(pcbnew.FromMM(0.1))
+            self.assertEqual(C._foreign_pour_records(board, "arc"), ([], []))
+        with (patch.object(C, "_netclass_rules",
+                           return_value=({"Default": {"track_width": 0.2}}, lambda net: "Default")),
+              patch.object(C, "_legal_neckdown_uuids", return_value=set())):
+            ok, detail, rows = C._chk_netclass_geom(board, "arc", {})
+            self.assertFalse(ok, detail)
+            self.assertEqual(rows[0]["uuids"], [hit["uuid"]])
+        arc.SetWidth(pcbnew.FromMM(0.4))
+        arc.SetLayer(pcbnew.B_Cu)
+        self.assertEqual(C.laid_pour_incursion_summary(board)["n_tracks"], 0)
+
+    def test_every_route_is_checked_before_removal_including_duplicate_ids(self):
+        board, _, signal = _board()
+        for i in range(61):
+            track = pcbnew.PCB_TRACK(board)
+            track.SetNet(signal)
+            track.SetLayer(pcbnew.F_Cu)
+            track.SetStart(pcbnew.VECTOR2I_MM(1, 1 + i / 10))
+            track.SetEnd(pcbnew.VECTOR2I_MM(2, 1 + i / 10))
+            track.SetWidth(pcbnew.FromMM(0.05))
+            board.Add(track)
+        self.assertEqual(len(CLEAR._laid_summary(board)["items"]), 61)
+        duplicate = pcbnew.PCB_TRACK(board)
+        duplicate.SetNet(signal)
+        duplicate.SetLayer(pcbnew.B_Cu)
+        duplicate.SetStart(pcbnew.VECTOR2I_MM(3, 3))
+        duplicate.SetEnd(pcbnew.VECTOR2I_MM(4, 3))
+        duplicate.SetWidth(pcbnew.FromMM(0.05))
+        board.Add(duplicate)
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "duplicate.kicad_pcb"
+            pcbnew.PCB_IO_KICAD_SEXPR().SaveBoard(str(path), board)
+            shared = track.m_Uuid.AsString()
+            path.write_text(path.read_text().replace(duplicate.m_Uuid.AsString(), shared))
+            bad = pcbnew.LoadBoard(str(path))
+            result = CLEAR.evacuate_board(bad, str(path), authority="laid")
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["ambiguous_uuids"], [shared])
+            self.assertEqual(len(bad.GetTracks()), 62)
 
     def test_own_net_copper_is_not_an_incursion(self):
         board, power, _signal = _board()
