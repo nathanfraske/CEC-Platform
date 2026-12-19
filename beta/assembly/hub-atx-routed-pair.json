@@ -2,11 +2,11 @@
   "schema": 1,
   "carrier": {
     "path": "beta/atx-24pin-rev3/candidate/atx-24pin-rev3-candidate.kicad_pcb",
-    "sha256": "6b300cd1cde67c91bf61ed3c0ddbada7a20a07a9897f1d8576b870a36769ba60"
+    "sha256": "2c8da91667e4f0a09b1cfe938be361fbfdf9e259d6039415c0faaa024118d97f"
   },
   "cover": {
     "path": "beta/hub-standard-rev2/candidate/hub-standard-rev2-candidate.kicad_pcb",
-    "sha256": "ffeed1bd662243181d2af2b57ce07e9e9a8c16ea019ec8234cd9bb943f96e168"
+    "sha256": "6063d5feccc23bf312587b0ee864b0bac6b9b193a0f3737c72d515fe51b4afa0"
   },
   "qualification": "routed diagnostic assembly under the existing envelope contract",
   "release_accepted": false

@@ -1,0 +1,654 @@
+{
+  "format": "cec-diagnostic-copper-review-v1",
+  "release_accepted": false,
+  "route_gate_passed": false,
+  "kicad": "10.0.9",
+  "parent_commit": "80f4897b91cefe8573b95d79a8670cf006f68543",
+  "boards": [
+    {
+      "board": "atx-24pin-rev3",
+      "path": "boards/atx-24pin-rev3/board.kicad_pcb",
+      "sha256": "2c8da91667e4f0a09b1cfe938be361fbfdf9e259d6039415c0faaa024118d97f",
+      "input_family": {
+        "board.kicad_pcb": {
+          "sha256": "2c8da91667e4f0a09b1cfe938be361fbfdf9e259d6039415c0faaa024118d97f"
+        },
+        "board.kicad_pro": {
+          "sha256": "f7f867745db5c2ef8c6a79f9694386c49e2bcd114ad93a506eb0111a166d4fdd"
+        },
+        "board.kicad_dru": {
+          "sha256": "54c48539595395ac888f49d1dfe6ca7e0c594031503c8e77de9f8e20ddee5e12"
+        }
+      },
+      "previous_source": "checkpoints/review-20261105-outline-compaction/boards/atx-24pin-rev3/board.kicad_pcb",
+      "previous_sha256": "6b300cd1cde67c91bf61ed3c0ddbada7a20a07a9897f1d8576b870a36769ba60",
+      "route_changes_sha256": "e6ed46d57b37a833c9338be157c6ee97160dea1ab58f5d60b25aae34f223638a",
+      "changed_route_ids": 87,
+      "before": {
+        "duplicate_route_ids": 0,
+        "netclass": 48,
+        "corridor_tracks": null,
+        "corridor_vias": null,
+        "zone_pads": 0,
+        "zone_tracks": 0,
+        "zone_vias": 0,
+        "unqualified_via_pad": 7
+      },
+      "after": {
+        "duplicate_route_ids": 0,
+        "netclass": 0,
+        "corridor_tracks": null,
+        "corridor_vias": null,
+        "zone_pads": 0,
+        "zone_tracks": 0,
+        "zone_vias": 0,
+        "unqualified_via_pad": 0
+      },
+      "screen_clear": true,
+      "bulk_trial": {
+        "accepted": false,
+        "reasons": [
+          "outside_declared_edit_scope",
+          "design_requirements_unresolved",
+          "terminals_outline_stack_or_locks_changed",
+          "new_engineering_findings"
+        ],
+        "baseline": {
+          "checked_sha256": "cebaaeaa66c1ee84ad2045b8bb24b58e367f6f0c867a6ff994e38b17545cdc9b",
+          "state": "native_checks_passed",
+          "repair_queue": 1934,
+          "by_rule": {
+            "product_modes_undeclared": 1,
+            "empty_or_fragmented_field": 6,
+            "launch_evidence_missing": 12,
+            "projected_reference_gap": 44,
+            "no_local_copper_path": 2,
+            "allowed_layers": 62,
+            "max_total_length_mm": 4,
+            "max_vias": 2,
+            "silk_over_other_mask": 28,
+            "via_land_near": 37,
+            "via_land_touch": 2,
+            "via_bore_crosses_land": 4,
+            "mask_openings_touch": 4,
+            "abrupt_bend": 1397,
+            "acute_departure": 99,
+            "copper_shortcut": 79,
+            "offset_covered_contact": 5,
+            "acute_backtrack": 5,
+            "cross_layer_loop": 40,
+            "acute_branch_junction": 13,
+            "covered_backtrack": 18,
+            "reverse_diagonal_jog": 12,
+            "offset_acute_contact": 6,
+            "planar_loop": 25,
+            "loop_via_recontact": 3,
+            "trace_overshoot_stub": 2,
+            "pour_lane_interruption": 6,
+            "cross_part_silk_overlap": 13,
+            "narrow_mask_web": 1,
+            "via_land_overlap": 2
+          },
+          "thermal_status": "unassessed"
+        },
+        "trial": {
+          "checked_sha256": "d201c5ffe47732ff3381ac1372625080eb7a8356feabbc205d57581d75001a68",
+          "state": "native_checks_passed",
+          "repair_queue": 1927,
+          "by_rule": {
+            "product_modes_undeclared": 1,
+            "empty_or_fragmented_field": 6,
+            "launch_evidence_missing": 12,
+            "projected_reference_gap": 44,
+            "no_local_copper_path": 2,
+            "allowed_layers": 62,
+            "max_total_length_mm": 4,
+            "max_vias": 2,
+            "silk_over_other_mask": 28,
+            "via_land_near": 41,
+            "via_land_touch": 2,
+            "mask_openings_touch": 4,
+            "abrupt_bend": 1396,
+            "acute_departure": 95,
+            "copper_shortcut": 79,
+            "offset_covered_contact": 5,
+            "acute_backtrack": 5,
+            "cross_layer_loop": 40,
+            "acute_branch_junction": 12,
+            "covered_backtrack": 17,
+            "reverse_diagonal_jog": 14,
+            "offset_acute_contact": 6,
+            "planar_loop": 25,
+            "loop_via_recontact": 3,
+            "trace_overshoot_stub": 2,
+            "pour_lane_interruption": 6,
+            "cross_part_silk_overlap": 13,
+            "narrow_mask_web": 1
+          },
+          "thermal_status": "unassessed"
+        }
+      }
+    },
+    {
+      "board": "eps-8pin-rev3",
+      "path": "boards/eps-8pin-rev3/board.kicad_pcb",
+      "sha256": "d84d612efd4bc668b09df82a101afad8d4b981ce086c0834978e353615885160",
+      "input_family": {
+        "board.kicad_pcb": {
+          "sha256": "d84d612efd4bc668b09df82a101afad8d4b981ce086c0834978e353615885160"
+        },
+        "board.kicad_pro": {
+          "sha256": "02b2dc4fd4c48792d05861db5ffa3ec4545f0e11567848b381b33a312b400498"
+        },
+        "board.kicad_dru": {
+          "sha256": "e8308795da1432ce62ddedab04005311d382ea6a558cd99475afb01a9fe0c645"
+        }
+      },
+      "previous_source": "checkpoints/review-20261105-outline-compaction/boards/eps-8pin-rev3/board.kicad_pcb",
+      "previous_sha256": "949f6204126b25902553d5558702292f345ed68a6135a65ab61e63e2a315de30",
+      "route_changes_sha256": "07ffdba3a8d16668c5f958220df477440188166a9a2e8e24f02e46124b8f7d06",
+      "changed_route_ids": 193,
+      "before": {
+        "duplicate_route_ids": 0,
+        "netclass": 23,
+        "corridor_tracks": 56,
+        "corridor_vias": 21,
+        "zone_pads": 6,
+        "zone_tracks": 16,
+        "zone_vias": 10,
+        "unqualified_via_pad": 0
+      },
+      "after": {
+        "duplicate_route_ids": 0,
+        "netclass": 0,
+        "corridor_tracks": 41,
+        "corridor_vias": 18,
+        "zone_pads": 6,
+        "zone_tracks": 1,
+        "zone_vias": 4,
+        "unqualified_via_pad": 0
+      },
+      "screen_clear": false,
+      "bulk_trial": {
+        "accepted": false,
+        "reasons": [
+          "outside_declared_edit_scope",
+          "design_requirements_unresolved",
+          "terminals_outline_stack_or_locks_changed",
+          "new_engineering_findings",
+          "review_incomplete"
+        ],
+        "baseline": {
+          "checked_sha256": "dec043f684b46e52bb84e79b28ba98acf7ed2b16f7e4215a8458952b598fd0ab",
+          "state": "native_checks_passed",
+          "repair_queue": 891,
+          "by_rule": {
+            "placement_span": 4,
+            "connection_or_width_failed": 12,
+            "empty_or_fragmented_field": 1,
+            "thermal_fail": 1,
+            "reference_mapping_missing": 29,
+            "projected_reference_gap": 8,
+            "launch_evidence_missing": 5,
+            "allowed_layers": 19,
+            "max_vias": 2,
+            "max_total_length_mm": 2,
+            "silk_over_other_mask": 19,
+            "via_land_near": 20,
+            "mask_openings_touch": 4,
+            "drill_web_below_floor": 2,
+            "abrupt_bend": 476,
+            "acute_departure": 45,
+            "copper_shortcut": 12,
+            "covered_backtrack": 6,
+            "cross_layer_loop": 21,
+            "acute_branch_junction": 17,
+            "offset_covered_contact": 2,
+            "offset_acute_contact": 2,
+            "planar_loop": 2,
+            "reverse_diagonal_jog": 19,
+            "acute_backtrack": 6,
+            "loop_via_recontact": 1,
+            "sheet_current_concentration": 40,
+            "pour_throat": 3,
+            "low_branch_utilization": 1,
+            "pour_lane_interruption": 6,
+            "cross_part_silk_overlap": 5,
+            "drill_to_copper_below_floor": 96,
+            "narrow_mask_web": 1,
+            "interlayer_series_foldback": 2
+          },
+          "thermal_status": {
+            "balanced": "mesh_sensitive"
+          }
+        },
+        "trial": {
+          "checked_sha256": "e99003f144a12020c5d6a25177975c1734303ef6ade249df48b6699ce4843b69",
+          "state": "native_checks_passed",
+          "repair_queue": 874,
+          "by_rule": {
+            "placement_span": 4,
+            "connection_or_width_failed": 12,
+            "empty_or_fragmented_field": 1,
+            "thermal_fail": 1,
+            "reference_mapping_missing": 29,
+            "projected_reference_gap": 8,
+            "launch_evidence_missing": 5,
+            "allowed_layers": 19,
+            "max_vias": 2,
+            "max_total_length_mm": 2,
+            "silk_over_other_mask": 19,
+            "via_land_near": 20,
+            "mask_openings_touch": 4,
+            "drill_web_below_floor": 2,
+            "abrupt_bend": 479,
+            "acute_departure": 42,
+            "copper_shortcut": 9,
+            "covered_backtrack": 7,
+            "cross_layer_loop": 13,
+            "acute_branch_junction": 18,
+            "offset_covered_contact": 2,
+            "planar_loop": 1,
+            "reverse_diagonal_jog": 14,
+            "acute_backtrack": 4,
+            "sheet_current_concentration": 45,
+            "pour_lane_interruption": 6,
+            "low_branch_utilization": 2,
+            "cross_part_silk_overlap": 5,
+            "drill_to_copper_below_floor": 96,
+            "narrow_mask_web": 1,
+            "interlayer_series_foldback": 2
+          },
+          "thermal_status": {
+            "balanced": "mesh_sensitive"
+          }
+        }
+      }
+    },
+    {
+      "board": "pcie-8pin-3port",
+      "path": "boards/pcie-8pin-3port/board.kicad_pcb",
+      "sha256": "125ef776c7efe8d8121c2023da47de7c3ec3824619f96d650b3beb0df46b319c",
+      "input_family": {
+        "board.kicad_pcb": {
+          "sha256": "125ef776c7efe8d8121c2023da47de7c3ec3824619f96d650b3beb0df46b319c"
+        },
+        "board.kicad_pro": {
+          "sha256": "d7b9506c0c20f035ef981df5fb22f12ba713953efff01420b479139bbd681c96"
+        },
+        "board.kicad_dru": {
+          "sha256": "c883a094d991a529f7cbe446bfa9527052a1656236ef21567eeb6b22991b36ae"
+        }
+      },
+      "previous_source": "checkpoints/review-20261105-outline-compaction/boards/pcie-8pin-3port/board.kicad_pcb",
+      "previous_sha256": "7b237c22df8f4e5f43c53061447a2d804d7d4bf911b6ab11c5b67c78b51c5767",
+      "route_changes_sha256": "a83ac3f03a15c5983a24ac25b87fafb5868bedbf62d78938b79e4c31eaccdc8d",
+      "changed_route_ids": 100,
+      "before": {
+        "duplicate_route_ids": 0,
+        "netclass": 24,
+        "corridor_tracks": 0,
+        "corridor_vias": 7,
+        "zone_pads": 0,
+        "zone_tracks": 0,
+        "zone_vias": 8,
+        "unqualified_via_pad": 2
+      },
+      "after": {
+        "duplicate_route_ids": 0,
+        "netclass": 0,
+        "corridor_tracks": 0,
+        "corridor_vias": 0,
+        "zone_pads": 0,
+        "zone_tracks": 0,
+        "zone_vias": 0,
+        "unqualified_via_pad": 0
+      },
+      "screen_clear": true,
+      "bulk_trial": {
+        "accepted": false,
+        "reasons": [
+          "outside_declared_edit_scope",
+          "design_requirements_unresolved",
+          "terminals_outline_stack_or_locks_changed",
+          "new_engineering_findings",
+          "review_incomplete"
+        ],
+        "baseline": {
+          "checked_sha256": "4d97582594fe11b1ab74f7eba5705034d825f0ef144625ffaa17c20f5dee609c",
+          "state": "native_checks_passed",
+          "repair_queue": 822,
+          "by_rule": {
+            "placement_span": 3,
+            "pair_geometry": 1,
+            "thermal_fail": 1,
+            "projected_reference_gap": 12,
+            "reference_mapping_missing": 29,
+            "allowed_layers": 23,
+            "max_total_length_mm": 2,
+            "mask_openings_touch": 4,
+            "via_land_near": 32,
+            "silk_over_other_mask": 1,
+            "via_land_overlap": 1,
+            "via_bore_crosses_land": 1,
+            "abrupt_bend": 571,
+            "acute_departure": 40,
+            "open_pour_notch": 1,
+            "reverse_diagonal_jog": 33,
+            "interlayer_series_foldback": 3,
+            "acute_branch_junction": 9,
+            "copper_shortcut": 14,
+            "covered_backtrack": 3,
+            "acute_backtrack": 2,
+            "offset_acute_contact": 2,
+            "cross_layer_loop": 9,
+            "planar_loop": 4,
+            "sheet_current_concentration": 11,
+            "pour_lane_interruption": 6,
+            "cross_part_silk_overlap": 3,
+            "loop_via_recontact": 1
+          },
+          "thermal_status": {
+            "balanced": "mesh_sensitive"
+          }
+        },
+        "trial": {
+          "checked_sha256": "7f701680350a85816b764f1902002d885babdedef7111573633602bc32bff33f",
+          "state": "native_checks_passed",
+          "repair_queue": 826,
+          "by_rule": {
+            "placement_span": 3,
+            "pair_geometry": 1,
+            "thermal_fail": 1,
+            "reference_mapping_missing": 29,
+            "launch_evidence_missing": 2,
+            "projected_reference_gap": 8,
+            "allowed_layers": 23,
+            "max_total_length_mm": 2,
+            "mask_openings_touch": 4,
+            "via_land_near": 33,
+            "silk_over_other_mask": 1,
+            "abrupt_bend": 580,
+            "acute_departure": 36,
+            "open_pour_notch": 1,
+            "reverse_diagonal_jog": 33,
+            "interlayer_series_foldback": 3,
+            "acute_branch_junction": 8,
+            "copper_shortcut": 14,
+            "covered_backtrack": 3,
+            "acute_backtrack": 2,
+            "offset_acute_contact": 2,
+            "cross_layer_loop": 10,
+            "planar_loop": 4,
+            "sheet_current_concentration": 13,
+            "pour_lane_interruption": 6,
+            "cross_part_silk_overlap": 3,
+            "loop_via_recontact": 1
+          },
+          "thermal_status": {
+            "balanced": "mesh_sensitive"
+          }
+        }
+      }
+    },
+    {
+      "board": "hub-standard-rev2",
+      "path": "boards/hub-standard-rev2/board.kicad_pcb",
+      "sha256": "6063d5feccc23bf312587b0ee864b0bac6b9b193a0f3737c72d515fe51b4afa0",
+      "input_family": {
+        "board.kicad_pcb": {
+          "sha256": "6063d5feccc23bf312587b0ee864b0bac6b9b193a0f3737c72d515fe51b4afa0"
+        },
+        "board.kicad_pro": {
+          "sha256": "2b6fc9c20ad008e975531fd9fbde7421c7f4df532ae14392748d97fc18abb40d"
+        },
+        "board.kicad_dru": {
+          "sha256": "fc0c1b050c2695482639e6e1dc7fcde2b132db54a1e7340f2108dbdc92df48eb"
+        }
+      },
+      "previous_source": "checkpoints/review-20261105-outline-compaction/boards/hub-standard-rev2/board.kicad_pcb",
+      "previous_sha256": "ffeed1bd662243181d2af2b57ce07e9e9a8c16ea019ec8234cd9bb943f96e168",
+      "route_changes_sha256": "b81604619625c07306e4542ffc1b029e919a4c7dea8946459cb1a6c57eedb189",
+      "changed_route_ids": 89,
+      "before": {
+        "duplicate_route_ids": 0,
+        "netclass": 38,
+        "corridor_tracks": null,
+        "corridor_vias": null,
+        "zone_pads": 1,
+        "zone_tracks": 0,
+        "zone_vias": 0,
+        "unqualified_via_pad": 0
+      },
+      "after": {
+        "duplicate_route_ids": 0,
+        "netclass": 0,
+        "corridor_tracks": null,
+        "corridor_vias": null,
+        "zone_pads": 1,
+        "zone_tracks": 0,
+        "zone_vias": 0,
+        "unqualified_via_pad": 0
+      },
+      "screen_clear": false,
+      "bulk_trial": {
+        "accepted": false,
+        "reasons": [
+          "outside_declared_edit_scope",
+          "design_requirements_unresolved",
+          "terminals_outline_stack_or_locks_changed",
+          "new_engineering_findings"
+        ],
+        "baseline": {
+          "checked_sha256": "8bd2318cca3d0531bd35ba5769640d86b661fa489b61cfd784d3f84c4fe77abc",
+          "state": "native_checks_passed",
+          "repair_queue": 899,
+          "by_rule": {
+            "pair_geometry": 1,
+            "product_modes_undeclared": 1,
+            "empty_or_fragmented_field": 8,
+            "projected_reference_gap": 80,
+            "no_local_copper_path": 2,
+            "launch_evidence_missing": 6,
+            "allowed_layers": 2,
+            "max_vias": 2,
+            "max_total_length_mm": 2,
+            "via_land_near": 30,
+            "mask_openings_touch": 4,
+            "via_land_touch": 4,
+            "smd_pth_bore_contained": 12,
+            "silk_over_other_mask": 5,
+            "cross_part_mask_opening": 6,
+            "wide_round_elbow": 5,
+            "short_wide_capsule": 3,
+            "abrupt_bend": 632,
+            "acute_departure": 34,
+            "covered_backtrack": 2,
+            "copper_shortcut": 8,
+            "planar_loop": 6,
+            "acute_branch_junction": 5,
+            "loop_via_recontact": 1,
+            "offset_covered_contact": 6,
+            "offset_acute_contact": 9,
+            "cross_layer_loop": 4,
+            "reverse_diagonal_jog": 6,
+            "acute_backtrack": 3,
+            "pour_lane_interruption": 6,
+            "cross_part_silk_overlap": 3,
+            "interlayer_series_foldback": 1
+          },
+          "thermal_status": "unassessed"
+        },
+        "trial": {
+          "checked_sha256": "6c752fd4ea42b7f7ed16151458814d0d30b8c8409d4e975eb183f60864167566",
+          "state": "native_checks_passed",
+          "repair_queue": 879,
+          "by_rule": {
+            "pair_geometry": 1,
+            "product_modes_undeclared": 1,
+            "empty_or_fragmented_field": 8,
+            "projected_reference_gap": 65,
+            "no_local_copper_path": 2,
+            "launch_evidence_missing": 6,
+            "allowed_layers": 2,
+            "max_vias": 2,
+            "max_total_length_mm": 2,
+            "via_land_near": 30,
+            "mask_openings_touch": 4,
+            "via_land_touch": 4,
+            "smd_pth_bore_contained": 12,
+            "silk_over_other_mask": 5,
+            "cross_part_mask_opening": 6,
+            "wide_round_elbow": 12,
+            "short_wide_capsule": 5,
+            "abrupt_bend": 620,
+            "acute_departure": 34,
+            "covered_backtrack": 2,
+            "copper_shortcut": 8,
+            "planar_loop": 6,
+            "acute_branch_junction": 5,
+            "loop_via_recontact": 1,
+            "offset_covered_contact": 6,
+            "offset_acute_contact": 9,
+            "cross_layer_loop": 4,
+            "reverse_diagonal_jog": 6,
+            "acute_backtrack": 3,
+            "pour_lane_interruption": 4,
+            "cross_part_silk_overlap": 3,
+            "interlayer_series_foldback": 1
+          },
+          "thermal_status": "unassessed"
+        }
+      }
+    },
+    {
+      "board": "12vhpwr-standard",
+      "path": "boards/12vhpwr-standard/board.kicad_pcb",
+      "sha256": "50965de0dca0efb3116a35669c391f5892379c2df4fbec33bf054db3bcca1724",
+      "input_family": {
+        "board.kicad_pcb": {
+          "sha256": "50965de0dca0efb3116a35669c391f5892379c2df4fbec33bf054db3bcca1724"
+        },
+        "board.kicad_pro": {
+          "sha256": "3ea50833638df29a4bf5665b7d50ce8cdba21c52cb9a59162dfec4cd66561bae"
+        },
+        "board.kicad_dru": {
+          "sha256": "f558852c1eb82727a310f0a5bb38e326fff8e55b9bab26d5149518f7ba8d50cf"
+        }
+      },
+      "previous_source": "checkpoints/review-20261105-outline-compaction/boards/12vhpwr-standard/board.kicad_pcb",
+      "previous_sha256": "92c6924b69b93b1280128d3e551e9a244f9c13a75bae73fc61221abc680cf631",
+      "route_changes_sha256": "11bbb320a67d680c452b7a8cd9b679b1c2f3a446ec67ff9edb7cbc0c10532652",
+      "changed_route_ids": 33,
+      "before": {
+        "duplicate_route_ids": 0,
+        "netclass": 127,
+        "corridor_tracks": null,
+        "corridor_vias": null,
+        "zone_pads": 0,
+        "zone_tracks": 0,
+        "zone_vias": 0,
+        "unqualified_via_pad": 0
+      },
+      "after": {
+        "duplicate_route_ids": 0,
+        "netclass": 100,
+        "corridor_tracks": null,
+        "corridor_vias": null,
+        "zone_pads": 0,
+        "zone_tracks": 0,
+        "zone_vias": 0,
+        "unqualified_via_pad": 0
+      },
+      "screen_clear": false,
+      "bulk_trial": {
+        "accepted": false,
+        "reasons": [
+          "outside_declared_edit_scope",
+          "design_requirements_unresolved",
+          "terminals_outline_stack_or_locks_changed",
+          "new_engineering_findings",
+          "review_incomplete"
+        ],
+        "baseline": {
+          "checked_sha256": "97ed2323e1aa6276dddefb70fb6fc8a4c9eee0958a94c881f10394286be03c8a",
+          "state": "native_checks_passed",
+          "repair_queue": 1452,
+          "by_rule": {
+            "pair_geometry": 1,
+            "thermal_fail": 1,
+            "projected_reference_gap": 34,
+            "launch_evidence_missing": 6,
+            "dnp_paste": 4,
+            "silk_over_other_mask": 53,
+            "via_land_touch": 7,
+            "via_land_near": 30,
+            "cross_part_paste_overlap": 1,
+            "mask_openings_touch": 4,
+            "cross_part_mask_opening": 1,
+            "wide_round_elbow": 44,
+            "short_wide_capsule": 15,
+            "unequal_width_round_join": 6,
+            "abrupt_bend": 1012,
+            "cross_layer_loop": 32,
+            "copper_shortcut": 20,
+            "acute_backtrack": 3,
+            "acute_departure": 59,
+            "acute_branch_junction": 12,
+            "planar_loop": 3,
+            "covered_backtrack": 10,
+            "reverse_diagonal_jog": 37,
+            "offset_acute_contact": 4,
+            "offset_covered_contact": 3,
+            "pour_lane_interruption": 6,
+            "sheet_current_concentration": 17,
+            "pour_throat": 6,
+            "cross_part_silk_overlap": 21
+          },
+          "thermal_status": {
+            "balanced": "mesh_sensitive"
+          }
+        },
+        "trial": {
+          "checked_sha256": "e1a1d4c43c77087968702f905ef9b32402444375f8bd5cb9aff756cf9fa5d6ce",
+          "state": "native_checks_passed",
+          "repair_queue": 1453,
+          "by_rule": {
+            "pair_geometry": 1,
+            "thermal_fail": 1,
+            "projected_reference_gap": 34,
+            "launch_evidence_missing": 6,
+            "dnp_paste": 4,
+            "silk_over_other_mask": 53,
+            "via_land_touch": 6,
+            "via_land_near": 30,
+            "cross_part_paste_overlap": 1,
+            "mask_openings_touch": 4,
+            "cross_part_mask_opening": 1,
+            "wide_round_elbow": 44,
+            "short_wide_capsule": 15,
+            "unequal_width_round_join": 6,
+            "abrupt_bend": 1014,
+            "cross_layer_loop": 32,
+            "copper_shortcut": 20,
+            "acute_backtrack": 3,
+            "acute_departure": 59,
+            "acute_branch_junction": 13,
+            "planar_loop": 3,
+            "covered_backtrack": 10,
+            "reverse_diagonal_jog": 37,
+            "offset_acute_contact": 4,
+            "offset_covered_contact": 3,
+            "pour_lane_interruption": 6,
+            "sheet_current_concentration": 16,
+            "pour_throat": 6,
+            "cross_part_silk_overlap": 21
+          },
+          "thermal_status": {
+            "balanced": "mesh_sensitive"
+          }
+        }
+      }
+    }
+  ]
+}
