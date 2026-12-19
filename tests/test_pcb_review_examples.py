@@ -122,6 +122,39 @@ def test_same_objects_can_have_different_native_measurements():
     )
 
 
+def test_batch_distinguishes_coincident_pad_and_via_departures(tmp_path):
+    k = pytest.importorskip("pcbnew")
+    board_path = tmp_path / "launch.kicad_pcb"
+    board = k.LoadBoard(str(EXAMPLES / "solid" / "coupon.kicad_pcb"))
+    pad = min(board.GetPads(), key=lambda p: p.GetPosition().x)
+    via = k.PCB_VIA(board)
+    via.SetPosition(pad.GetPosition())
+    via.SetWidth(k.FromMM(0.6))
+    via.SetDrill(k.FromMM(0.3))
+    via.SetLayerPair(k.F_Cu, k.B_Cu)
+    via.SetNet(pad.GetNet())
+    board.Add(via)
+    for y in (6, 8):
+        arm = k.PCB_TRACK(board)
+        arm.SetStart(pad.GetPosition())
+        arm.SetEnd(k.VECTOR2I(k.FromMM(9), k.FromMM(y)))
+        arm.SetLayer(k.F_Cu)
+        arm.SetNet(pad.GetNet())
+        arm.SetWidth(k.FromMM(0.2))
+        board.Add(arm)
+    assert k.SaveBoard(str(board_path), board)
+    result = invoke("board_review", dict(boards=[str(board_path)]), tmp_path)
+    assert result["ok"], result
+    project, = json.loads(Path(result["report"]).read_text())["projects"]
+    assert project["complete"]
+    queue = json.loads((Path(project["directory"]) / "repair-queue.json").read_text())
+    exits = [row for row in queue["rows"] if row["rule"] == "acute_departure"]
+    assert len(exits) == len({row["id"] for row in exits}) == 2
+    assert {row["evidence"]["uuid"] for row in exits} == {
+        pad.m_Uuid.AsString(), via.m_Uuid.AsString()
+    }
+
+
 def test_repair_plan_combines_connected_bends_and_keeps_every_witness():
     from cec_toolkit.repair_plan import group_actions
 

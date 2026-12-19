@@ -1,23 +1,31 @@
 {
  "board": "atx-24pin-rev3",
  "candidate_role": "diagnostic-reference",
- "freshness_checked": "2026-12-18T14:23:52",
+ "freshness_checked": "2026-12-18T18:24:26",
  "grade": {
   "diffpair_ok": true,
   "drc": 0,
   "drc_types": {},
-  "foreign": {},
+  "foreign": {
+   "parts": 0,
+   "status": "ok",
+   "tracks": 0,
+   "vias": 0
+  },
+  "foreign_ok": true,
   "gate": false,
+  "incursion_ok": true,
   "kelvin_ok": false,
+  "netclass_geometry_ok": true,
   "rails": {},
   "thermal_ok": null,
   "unconn_critical": [],
   "unconnected": 0
  },
- "live_score_checked": "2026-12-18T14:24:02",
+ "live_score_checked": "2026-12-18T18:24:34",
  "mezzanine_contract_ok": false,
- "receipt": "checkpoints/review-20261105-outline-compaction/receipt.json",
- "receipt_sha256": "c3d2e807be8bfb55ebc7e49b8bf760fa199da9f213aa3b4a4038d58c39c8f4f6",
+ "receipt": "checkpoints/review-20261218-copper-repairs/receipt.json",
+ "receipt_sha256": "a5adad85b762376077a3b59441603fe5c14ca6d5f483962ab343e4244eb4f6b5",
  "release_accepted": false,
  "route_gate_passed": false,
  "routed": true,
@@ -34,9 +42,9 @@
   0,
   1000000.0
  ],
- "source": "checkpoints/review-20261105-outline-compaction/boards/atx-24pin-rev3/board.kicad_pcb",
- "source_sha256": "6b300cd1cde67c91bf61ed3c0ddbada7a20a07a9897f1d8576b870a36769ba60",
- "status": "Native DRC review only. Release, thermal and routing qualification remain open.",
+ "source": "checkpoints/review-20261218-copper-repairs/boards/atx-24pin-rev3/board.kicad_pcb",
+ "source_sha256": "2c8da91667e4f0a09b1cfe938be361fbfdf9e259d6039415c0faaa024118d97f",
+ "status": "Manual copper repair for diagnostic review. Automatic trial rejected. See the linked receipt for unresolved checks.",
  "thermal": {},
  "updated": "2026-12-18"
 }

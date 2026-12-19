@@ -1,23 +1,31 @@
 {
  "board": "pcie-8pin-3port",
  "candidate_role": "diagnostic-reference",
- "freshness_checked": "2026-12-18T14:24:53",
+ "freshness_checked": "2026-12-18T18:24:43",
  "grade": {
   "diffpair_ok": false,
   "drc": 0,
   "drc_types": {},
-  "foreign": {},
+  "foreign": {
+   "parts": 0,
+   "status": "ok",
+   "tracks": 0,
+   "vias": 0
+  },
+  "foreign_ok": true,
   "gate": false,
+  "incursion_ok": true,
   "kelvin_ok": false,
+  "netclass_geometry_ok": true,
   "rails": {},
   "thermal_ok": null,
   "unconn_critical": [],
   "unconnected": 0
  },
- "live_score_checked": "2026-12-18T14:24:57",
+ "live_score_checked": "2026-12-18T18:24:49",
  "mezzanine_contract_ok": null,
- "receipt": "checkpoints/review-20261105-outline-compaction/receipt.json",
- "receipt_sha256": "c3d2e807be8bfb55ebc7e49b8bf760fa199da9f213aa3b4a4038d58c39c8f4f6",
+ "receipt": "checkpoints/review-20261218-copper-repairs/receipt.json",
+ "receipt_sha256": "a5adad85b762376077a3b59441603fe5c14ca6d5f483962ab343e4244eb4f6b5",
  "release_accepted": false,
  "route_gate_passed": false,
  "routed": true,
@@ -34,9 +42,9 @@
   0,
   1000000.0
  ],
- "source": "checkpoints/review-20261105-outline-compaction/boards/pcie-8pin-3port/board.kicad_pcb",
- "source_sha256": "7b237c22df8f4e5f43c53061447a2d804d7d4bf911b6ab11c5b67c78b51c5767",
- "status": "Native DRC review only. Release, thermal and routing qualification remain open.",
+ "source": "checkpoints/review-20261218-copper-repairs/boards/pcie-8pin-3port/board.kicad_pcb",
+ "source_sha256": "125ef776c7efe8d8121c2023da47de7c3ec3824619f96d650b3beb0df46b319c",
+ "status": "Manual copper repair for diagnostic review. Automatic trial rejected. See the linked receipt for unresolved checks.",
  "thermal": {},
  "updated": "2026-12-18"
 }

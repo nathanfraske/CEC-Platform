@@ -191,6 +191,127 @@ def test_unqualified_atx_ground_vias_still_fail_geometry_conformance():
               for uid in row["uuids"]}
     assert witnesses <= drills and len(drills) == 12
 
+    # The repair retains the original twelve native identities. A stitch has
+    # to reach both planes. The one small barrel needs a real land as well.
+    import cec_fab_profile as fab
+
+    (live,) = (ROOT / "beta/atx-24pin-rev3/candidate").glob("*.kicad_pcb")
+    updated = pcbnew.LoadBoard(str(live))
+    conn = updated.GetConnectivity()
+    vias = {v.m_Uuid.AsString(): v for v in updated.GetTracks() if isinstance(v, pcbnew.PCB_VIA)}
+    (pad,) = (p for p in updated.GetPads()
+              if p.GetParentFootprint().GetReference() == "C21" and p.GetNumber() == "2")
+    for uid in drills:
+        via = vias[uid]
+        assert via.IsLocked() and via.GetNetname() == "GND"
+        planes = {updated.GetLayerName(lid) for lid in via.GetLayerSet().CuStack()
+                  if conn.IsConnectedOnLayer(via, lid)}
+        assert {"GND", "GND2"} <= planes
+        if uid.startswith("37c7b200-"):
+            assert "F.Cu" in planes
+            assert via.GetPrimaryDrillFilledFlag() and via.GetPrimaryDrillCappedFlag()
+            ok, why = fab.via_pad_decision(updated, pad, via.GetPosition(),
+                                            via.GetWidth(pcbnew.F_Cu) + 20_000,
+                                            via.GetDrillValue(), via.GetNetCode())
+            assert ok, why
+        else:
+            assert via.GetDrillValue() >= 300_000
+            assert min(via.GetWidth(lid) for lid in via.GetLayerSet().CuStack()) >= 600_000
+            assert not via.GetParentGroup()
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+def test_refill_preserves_fab_and_assembly_properties(tmp_path, isolated):
+    import pcbnew
+    import cec_fr
+
+    (source,) = (ROOT / "beta/atx-24pin-rev3/candidate").glob("*.kicad_pcb")
+    layout = tmp_path / source.name
+    for suffix in (".kicad_pcb", ".kicad_pro", ".kicad_dru"):
+        shutil.copy2(source.with_suffix(suffix), tmp_path)
+    def properties(board):
+        return {str(k): str(v) for k, v in board.GetProperties().asdict().items()}
+
+    before = properties(pcbnew.LoadBoard(str(layout)))
+    assert {"CEC_FAB_PROFILE", "CEC_ASSEMBLY_POLICY", "CEC_VIA_PROTECTION"} <= set(before)
+    refill = cec_fr.refill_zones_isolated if isolated else cec_fr.refill_zones
+    assert refill(str(layout))
+    updated = pcbnew.LoadBoard(str(layout))
+    assert properties(updated) == before
+    assert any(z.IsFilled() for z in updated.Zones())
+    for suffix in (".kicad_pro", ".kicad_dru"):
+        assert source.with_suffix(suffix).read_bytes() == layout.with_suffix(suffix).read_bytes()
+
+
+def test_refill_checks_original_fill_and_never_installs_a_failed_save(tmp_path, monkeypatch):
+    import cec_fr
+    import cec_native_save
+    import cec_zone_fill
+
+    (source,) = (ROOT / "beta/eps-8pin-rev3/candidate").glob("*.kicad_pcb")
+    layout = tmp_path / source.name
+    original = source.read_bytes()
+    layout.write_bytes(original)
+    observed = []
+
+    def refuse(board):
+        observed.append(any(z.IsFilled() for z in board.Zones()))
+        raise RuntimeError("unsupported source fill")
+
+    def broken_writer(path, board):
+        Path(path).write_bytes(b"incomplete native save")
+        observed.append(True)
+        raise OSError("failed verification")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(cec_zone_fill, "_assert_unowned_refill_safe", refuse)
+        assert not cec_fr.refill_zones(str(layout))
+    assert observed == [True] and layout.read_bytes() == original
+    monkeypatch.setattr(cec_native_save, "save_private_board", broken_writer)
+    assert not cec_fr.refill_zones(str(layout))
+    assert observed == [True, True] and layout.read_bytes() == original
+
+
+def test_saved_copper_replay_keeps_unresolved_items_visible():
+    import cec_copper_review as review
+
+    folder = ROOT / "checkpoints/review-20261218-copper-repairs"
+    receipt = json.loads((folder / "receipt.json").read_text())
+    assert not receipt["release_accepted"] and not receipt["route_gate_passed"]
+    assert {r["board"] for r in receipt["boards"]} == set(STANDARD_MAIN_BOARDS) - {"pcie-8pin-2port"}
+    for row in receipt["boards"]:
+        pcb = folder / row["path"]
+        ledger = pcb.with_name("route-changes.csv")
+        assert hashlib.sha256(ledger.read_bytes()).hexdigest() == row["route_changes_sha256"]
+        assert hashlib.sha256((ROOT / row["previous_source"]).read_bytes()).hexdigest() == row["previous_sha256"]
+        assert not row["bulk_trial"]["accepted"] and row["bulk_trial"]["reasons"]
+        assert row["bulk_trial"]["trial"]["state"] == "native_checks_passed"
+        for name, entry in row["input_family"].items():
+            assert hashlib.sha256((pcb.parent / name).read_bytes()).hexdigest() == entry["sha256"]
+        candidate = ROOT / "beta" / row["board"] / "candidate"
+        (live,) = candidate.glob("*.kicad_pcb")
+        evidence = review.review(live)
+        counts = evidence["counts"]
+        assert counts["duplicate_route_ids"] == counts["unqualified_via_pad"] == 0
+        assert counts["netclass"] <= row["after"]["netclass"] < row["before"]["netclass"]
+        for metric in ("corridor_tracks", "corridor_vias", "zone_pads", "zone_tracks", "zone_vias"):
+            if row["after"][metric] is not None:
+                assert counts[metric] is not None and counts[metric] <= row["after"][metric]
+        if evidence["sha256"] == row["sha256"]:
+            assert counts == row["after"]
+            assert evidence["screen_clear"] == row["screen_clear"]
+            grade = json.loads((candidate / "candidate.json").read_text())["grade"]
+            assert grade["netclass_geometry_ok"] == (counts["netclass"] == 0)
+            for field in ("tracks", "vias", "parts"):
+                assert grade["foreign"][field] == evidence["zone_outlines"]["n_" + field]
+        if row["board"] == "pcie-8pin-3port":
+            assert evidence["screen_clear"] and evidence["corridor"]["applicable"]
+        if row["board"] == "eps-8pin-rev3" and counts["zone_pads"]:
+            assert not evidence["screen_clear"]
+            pads = [i for i in evidence["zone_outlines"]["items"] if i["kind"] == "pad"]
+            assert len(pads) == len({i["uuid"] for i in pads}) == counts["zone_pads"]
+            assert all(i["ref"] in {"TB13", "TB14"} and i["layer"] == "B.Cu" for i in pads)
+
 
 @pytest.mark.parametrize("product,source", [(p, False) for p in STANDARD_MAIN_BOARDS]
                          + [("12vhpwr-standard", True)])
@@ -201,7 +322,10 @@ def test_routed_product_matches_live_schematic_and_survives_refill(tmp_path, pro
     directory = ROOT / "beta" / product
     (layout,) = (directory if source else directory / "candidate").glob("*.kicad_pcb")
     meta = json.loads((directory / "candidate/candidate.json").read_text())
-    if not source:
+    if source:
+        (reference,) = (directory / "candidate").glob("*.kicad_pcb")
+        assert layout.read_bytes() == reference.read_bytes()
+    else:
         receipt = ROOT / meta["receipt"]
         assert hashlib.sha256(receipt.read_bytes()).hexdigest() == meta["receipt_sha256"]
         (row,) = (r for r in json.loads(receipt.read_text())["boards"] if r["board"] == product)
@@ -212,6 +336,21 @@ def test_routed_product_matches_live_schematic_and_survives_refill(tmp_path, pro
             assert hashlib.sha256(data).hexdigest() == row["input_family"]["board" + suffix]["sha256"]
         assert meta["release_accepted"] is False
     native = pcbnew.LoadBoard(str(layout))
+    if product == "eps-8pin-rev3":
+        import cec_fab_profile as fab
+
+        (clock,) = (v for v in native.GetTracks()
+                    if v.m_Uuid.AsString() == "5d9ce1c5-d905-4bf0-9e99-42cccc8df96f")
+        (land,) = (p for p in native.GetPads()
+                   if p.GetParentFootprint().GetReference() == "U1" and p.GetNumber() == "25")
+        assert clock.GetPrimaryDrillFilledFlag() and clock.GetPrimaryDrillCappedFlag()
+        assert clock.GetPosition() == land.GetPosition()
+        ok, why = fab.local_pofv_via_decision(native, clock)
+        assert ok, why
+        ok, why = fab.via_pad_decision(native, land, clock.GetPosition(),
+                                        clock.GetWidth(pcbnew.F_Cu) + 20_000,
+                                        clock.GetDrillValue(), clock.GetNetCode())
+        assert ok, why
     ok, detail = checks._chk_sch_pcb_sync(native, str(layout), {})
     assert ok, detail
     if product in ("hub-standard-rev2", "atx-24pin-rev3"):

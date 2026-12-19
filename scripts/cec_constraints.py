@@ -1646,6 +1646,16 @@ def _circle_hits_box(x, y, radius, box):
     return math.hypot(x - nearest_x, y - nearest_y) <= radius + 1e-12
 
 
+def _arc_hits_box(arc, layer, box):
+    """Use the swept copper, since neither a chord nor the arc ends bound a bend."""
+    x0, x1, y0, y1 = box
+    region = pcbnew.SHAPE_POLY_SET()
+    region.NewOutline()
+    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        region.Append(round(x * 1e6), round(y * 1e6))
+    return region.Collide(arc.GetEffectiveShape(layer), 0)
+
+
 def _foreign_pour_records(board, path):
     """Return exact foreign copper primitives intruding authoritative pours.
 
@@ -1688,15 +1698,19 @@ def _foreign_pour_records(board, path):
                     "layers": [board.GetLayerName(lid) for lid in vstack],
                     "locked": bool(t.IsLocked()),
                 })
-        elif t.Type() == pcbnew.PCB_TRACE_T:
+        elif isinstance(t, pcbnew.PCB_ARC) or t.Type() == pcbnew.PCB_TRACE_T:
             lid = t.GetLayer()
             s, e = t.GetStart(), t.GetEnd()
             start = (_mm(s.x), _mm(s.y))
             end = (_mm(e.x), _mm(e.y))
             radius = _mm(t.GetWidth()) / 2.0
+            def touches(box):
+                if isinstance(t, pcbnew.PCB_ARC):
+                    return _arc_hits_box(t, lid, box)
+                return _track_capsule_hits_box(start, end, radius, box)
+
             hit_pours = [net for net, blid, x0, x1, y0, y1 in boxes
-                         if lid == blid and _track_capsule_hits_box(
-                             start, end, radius, (x0, x1, y0, y1))]
+                         if lid == blid and touches((x0, x1, y0, y1))]
             if hit_pours:
                 tracks.append({
                     "uuid": t.m_Uuid.AsString(), "net": n,
@@ -1707,6 +1721,9 @@ def _foreign_pour_records(board, path):
                     "width_mm": round(radius * 2.0, 4),
                     "locked": bool(t.IsLocked()),
                 })
+                if isinstance(t, pcbnew.PCB_ARC):
+                    mid = t.GetMid()
+                    tracks[-1].update(kind="arc", mid=[_mm(mid.x), _mm(mid.y)])
     return tracks, vias
 
 
@@ -1744,7 +1761,7 @@ def high_current_pour_regions(board_path):
     ]
 
 
-def foreign_on_pour_summary(board_path):
+def foreign_on_pour_summary(board_path, *, item_limit=60):
     """Public summary (mirrors via_on_pad_summary): {applicable, status, n_tracks, n_vias, by_pour,
     tracks, vias, n_pours}. cec_router.route()'s INDEPENDENT verdict folds status=='error' AND
     n_tracks+n_vias into gates_pass so a foreign-on-pour board can never pass silently.
@@ -1767,7 +1784,7 @@ def foreign_on_pour_summary(board_path):
     boxes, _ = _derive_pour_boxes(board, board_path)
     return {"applicable": True, "status": "ok", "n_tracks": len(tracks), "n_vias": len(vias),
             "by_pour": _foreign_by_pour(tracks, vias),
-            "tracks": tracks[:60], "vias": vias[:60], "n_pours": len(boxes or [])}
+            "tracks": tracks[:item_limit], "vias": vias[:item_limit], "n_pours": len(boxes or [])}
 
 
 @checker("no-foreign-on-high-current-pour")
@@ -4648,7 +4665,7 @@ def _chk_netclass_geom(board, path, ctx):
     classes, resolve = nc
     import cec_route_dimensions as dimensions
     dimension_limits = dimensions.board_limits(board)
-    if not any(t.Type() == pcbnew.PCB_TRACE_T or isinstance(t, pcbnew.PCB_VIA)
+    if not any(t.Type() == pcbnew.PCB_TRACE_T or isinstance(t, (pcbnew.PCB_VIA, pcbnew.PCB_ARC))
                for t in board.GetTracks()):
         return None, "unrouted floorplan (no tracks/vias to conform)"
     tol = _param("netclass-geometry-conformance", "tol_mm", 0.001)
@@ -4699,7 +4716,7 @@ def _chk_netclass_geom(board, path, ctx):
             if dr and _mm(t.GetDrillValue()) < dr - tol:
                 bad[(net, cls)]["via_drill"] += 1
                 bad_uuids[(net, cls, "via_drill")].add(t.m_Uuid.AsString())
-        elif t.Type() == pcbnew.PCB_TRACE_T:
+        elif t.Type() == pcbnew.PCB_TRACE_T or isinstance(t, pcbnew.PCB_ARC):
             w = (minima.get("diff_pair_width") if net in pair_nets else None) \
                 or minima.get("track_width")
             if net in sense:
@@ -5632,49 +5649,40 @@ def laid_pour_incursion_summary(board_path, *, exclude_plane=True,
     Returns {"applicable", "status", "n_parts", "n_tracks", "n_vias", "items"}.
     """
     board = pcbnew.LoadBoard(board_path) if isinstance(board_path, str) else board_path
-    zones = [(zone.GetNetname() or "", layer, zone.GetZoneName() or "",
-              zone.Outline()) for zone, layer in
-             laid_pour_regions(board, exclude_plane=exclude_plane)]
+    zones = laid_pour_regions(board, exclude_plane=exclude_plane)
     if not zones:
         return {"applicable": False, "status": "na", "n_parts": 0, "n_tracks": 0,
                 "n_vias": 0, "items": []}
     items, n_parts, n_tracks, n_vias = [], 0, 0, 0
-    for net, lid, name, outline in zones:
+    for zone, lid in zones:
+        net = zone.GetNetname() or ""
+        outline = zone.Outline()
+        reservation = dict(pour=zone.GetZoneName() or "", pour_net=net,
+                           zone_uuid=zone.m_Uuid.AsString(), layer=board.GetLayerName(lid))
         for fp in board.GetFootprints():
             for pd in fp.Pads():
                 if not pd.IsOnLayer(lid) or pd.GetNetname() == net:
                     continue
                 if outline.Collide(pd.GetEffectiveShape(lid), 0):
                     n_parts += 1
-                    items.append({"kind": "pad", "pour": name,
-                                  "ref": fp.GetReference(), "net": pd.GetNetname()})
+                    items.append(dict(reservation, kind="pad", ref=fp.GetReference(),
+                                      pad=pd.GetNumber(), net=pd.GetNetname(),
+                                      uuid=pd.m_Uuid.AsString()))
         for t in board.GetTracks():
             if t.GetNetname() == net:
                 continue
-            if t.GetClass() == "PCB_TRACK" and t.GetLayer() == lid:
-                # Use KiCad's actual copper shape, including the real track width. The previous
-                # centerline-only test missed a wide track whose edge cut into the reserved pour.
-                if outline.Collide(t.GetEffectiveShape(lid), 0):
-                    n_tracks += 1
-                    items.append({
-                        "kind": "track", "pour": name,
-                        "pour_net": net, "net": t.GetNetname(),
-                        "uuid": t.m_Uuid.AsString(),
-                        "layer": board.GetLayerName(lid),
-                        "locked": bool(t.IsLocked()),
-                    })
-            elif t.GetClass() == "PCB_VIA" and t.IsOnLayer(lid):
-                # GetEffectiveShape reads the actual layer-specific via diameter. Do not assume a
-                # fixed 0.9 mm via when POFV profiles deliberately use other dimensions.
-                if outline.Collide(t.GetEffectiveShape(lid), 0):
-                    n_vias += 1
-                    items.append({
-                        "kind": "via", "pour": name,
-                        "pour_net": net, "net": t.GetNetname(),
-                        "uuid": t.m_Uuid.AsString(),
-                        "layer": board.GetLayerName(lid),
-                        "locked": bool(t.IsLocked()),
-                    })
+            # KiCad supplies the swept arc, track width or layer-specific via land.
+            # Counting by zone and layer preserves two distinct hits by one barrel.
+            if not t.IsOnLayer(lid) or not outline.Collide(t.GetEffectiveShape(lid), 0):
+                continue
+            if isinstance(t, pcbnew.PCB_VIA):
+                n_vias += 1
+                kind = "via"
+            else:
+                n_tracks += 1
+                kind = "arc" if isinstance(t, pcbnew.PCB_ARC) else "track"
+            items.append(dict(reservation, kind=kind, net=t.GetNetname(),
+                              uuid=t.m_Uuid.AsString(), locked=bool(t.IsLocked())))
     visible = items if item_limit is None else items[:int(item_limit)]
     return {"applicable": True, "status": "ok", "n_parts": n_parts,
             "n_tracks": n_tracks, "n_vias": n_vias, "items": visible}
@@ -5690,13 +5698,15 @@ def _chk_laid_pour_incursion(board, path, ctx):
         return None, "no reserved laid signal/power pour on this board"
     if rep.get("status") == "error":
         return False, "laid-pour analysis error: %s" % rep.get("error", "unknown")
-    out = ["%s %s [%s] inside pour %s"
-           % (it["kind"], it.get("ref", ""), it.get("net", ""), it["pour"])
+    out = ["%s %s [%s] on %s inside pour %s"
+           % (it["kind"], it["ref"] + "." + it["pad"] if "ref" in it else it["uuid"],
+              it["net"], it["layer"], it["pour"] or it["pour_net"])
            for it in rep["items"]]
     if out:
         return (False, "; ".join(out[:12]),
                 [{"type": "separate", "target": it.get("ref") or it.get("net"),
-                  "from": it["pour"]} for it in rep["items"][:12]])
+                  "from": it["pour"], "uuid": it["uuid"], "zone_uuid": it["zone_uuid"],
+                  "layer": it["layer"]} for it in rep["items"][:12]])
     return True, "no parts, foreign tracks, or vias inside laid reserved pours"
 
 

@@ -518,14 +518,9 @@ def place_vias(in_path, out_path, vias):
 
 
 def _fill_only(path):
-    """Load a board fresh, UnFill + re-Fill every zone, save in place. Run in its OWN process."""
-    board = pcbnew.LoadBoard(path)
-    board.BuildConnectivity()
-    for z in board.Zones():
-        z.UnFill()
+    """Use the same guarded refill and property-preserving writer in a fresh process."""
     import cec_zone_fill
-    cec_zone_fill.fill(board)
-    pcbnew.SaveBoard(path, board)
+    cec_zone_fill.refill_file(path)
 
 
 def _refill_subprocess(path):

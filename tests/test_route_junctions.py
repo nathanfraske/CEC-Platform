@@ -130,8 +130,11 @@ def test_native_departure_geometry(tmp_path):
         math.degrees(math.atan(1 / 3)), abs=0.00001
     )
     via_exit = next(row for row in detail["departures"] if row["kind"] == "via")
+    assert via_exit["uuid"] == via.m_Uuid.AsString()
+    assert pad_exit["uuid"] == pad.m_Uuid.AsString()
     assert (via_exit["layer"], via_exit["arms"], via_exit["min_departure_deg"]) == ("F.Cu", 2, 180)
     tees = [row for row in detail["departures"] if row["kind"] == "branch"]
+    assert all(row["uuid"] is None for row in tees)
     assert [row["arms"] for row in tees] == [3, 3]
     assert all(row["min_departure_deg"] == 90 for row in tees)
     assert (

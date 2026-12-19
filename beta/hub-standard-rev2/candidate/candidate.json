@@ -1,23 +1,31 @@
 {
  "board": "hub-standard-rev2",
  "candidate_role": "diagnostic-reference",
- "freshness_checked": "2026-12-18T14:24:25",
+ "freshness_checked": "2026-12-18T18:24:50",
  "grade": {
   "diffpair_ok": false,
   "drc": 0,
   "drc_types": {},
-  "foreign": {},
+  "foreign": {
+   "parts": 1,
+   "status": "ok",
+   "tracks": 0,
+   "vias": 0
+  },
+  "foreign_ok": false,
   "gate": false,
+  "incursion_ok": false,
   "kelvin_ok": true,
+  "netclass_geometry_ok": true,
   "rails": {},
   "thermal_ok": null,
   "unconn_critical": [],
   "unconnected": 0
  },
- "live_score_checked": "2026-12-18T14:24:32",
+ "live_score_checked": "2026-12-18T18:24:56",
  "mezzanine_contract_ok": false,
- "receipt": "checkpoints/review-20261105-outline-compaction/receipt.json",
- "receipt_sha256": "c3d2e807be8bfb55ebc7e49b8bf760fa199da9f213aa3b4a4038d58c39c8f4f6",
+ "receipt": "checkpoints/review-20261218-copper-repairs/receipt.json",
+ "receipt_sha256": "a5adad85b762376077a3b59441603fe5c14ca6d5f483962ab343e4244eb4f6b5",
  "release_accepted": false,
  "route_gate_passed": false,
  "routed": true,
@@ -34,9 +42,9 @@
   0,
   1000000.0
  ],
- "source": "checkpoints/review-20261105-outline-compaction/boards/hub-standard-rev2/board.kicad_pcb",
- "source_sha256": "ffeed1bd662243181d2af2b57ce07e9e9a8c16ea019ec8234cd9bb943f96e168",
- "status": "Native DRC review only. Release, thermal and routing qualification remain open.",
+ "source": "checkpoints/review-20261218-copper-repairs/boards/hub-standard-rev2/board.kicad_pcb",
+ "source_sha256": "6063d5feccc23bf312587b0ee864b0bac6b9b193a0f3737c72d515fe51b4afa0",
+ "status": "Manual copper repair for diagnostic review. Automatic trial rejected. See the linked receipt for unresolved checks.",
  "thermal": {},
  "updated": "2026-12-18"
 }
