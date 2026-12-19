@@ -220,6 +220,58 @@ def test_unqualified_atx_ground_vias_still_fail_geometry_conformance():
             assert not via.GetParentGroup()
 
 
+@pytest.mark.parametrize("isolated", [False, True])
+def test_refill_preserves_fab_and_assembly_properties(tmp_path, isolated):
+    import pcbnew
+    import cec_fr
+
+    (source,) = (ROOT / "beta/atx-24pin-rev3/candidate").glob("*.kicad_pcb")
+    layout = tmp_path / source.name
+    for suffix in (".kicad_pcb", ".kicad_pro", ".kicad_dru"):
+        shutil.copy2(source.with_suffix(suffix), tmp_path)
+    def properties(board):
+        return {str(k): str(v) for k, v in board.GetProperties().asdict().items()}
+
+    before = properties(pcbnew.LoadBoard(str(layout)))
+    assert {"CEC_FAB_PROFILE", "CEC_ASSEMBLY_POLICY", "CEC_VIA_PROTECTION"} <= set(before)
+    refill = cec_fr.refill_zones_isolated if isolated else cec_fr.refill_zones
+    assert refill(str(layout))
+    updated = pcbnew.LoadBoard(str(layout))
+    assert properties(updated) == before
+    assert any(z.IsFilled() for z in updated.Zones())
+    for suffix in (".kicad_pro", ".kicad_dru"):
+        assert source.with_suffix(suffix).read_bytes() == layout.with_suffix(suffix).read_bytes()
+
+
+def test_refill_checks_original_fill_and_never_installs_a_failed_save(tmp_path, monkeypatch):
+    import cec_fr
+    import cec_native_save
+    import cec_zone_fill
+
+    (source,) = (ROOT / "beta/eps-8pin-rev3/candidate").glob("*.kicad_pcb")
+    layout = tmp_path / source.name
+    original = source.read_bytes()
+    layout.write_bytes(original)
+    observed = []
+
+    def refuse(board):
+        observed.append(any(z.IsFilled() for z in board.Zones()))
+        raise RuntimeError("unsupported source fill")
+
+    def broken_writer(path, board):
+        Path(path).write_bytes(b"incomplete native save")
+        observed.append(True)
+        raise OSError("failed verification")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(cec_zone_fill, "_assert_unowned_refill_safe", refuse)
+        assert not cec_fr.refill_zones(str(layout))
+    assert observed == [True] and layout.read_bytes() == original
+    monkeypatch.setattr(cec_native_save, "save_private_board", broken_writer)
+    assert not cec_fr.refill_zones(str(layout))
+    assert observed == [True, True] and layout.read_bytes() == original
+
+
 def test_saved_copper_replay_keeps_unresolved_items_visible():
     import cec_copper_review as review
 

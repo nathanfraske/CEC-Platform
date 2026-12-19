@@ -3544,12 +3544,8 @@ def refill_zones(board_path):
     board from 2 violations to 0.
     """
     try:
-        board = pcbnew.LoadBoard(board_path)
-        for z in board.Zones():
-            z.UnFill()
         import cec_zone_fill
-        cec_zone_fill.fill(board)
-        pcbnew.SaveBoard(board_path, board)
+        cec_zone_fill.refill_file(board_path)
         return True
     except Exception as e:                                 # noqa: BLE001 -- fail-safe
         print(f"[cec_fr] refill_zones failed on {board_path}: {e}", file=sys.stderr)

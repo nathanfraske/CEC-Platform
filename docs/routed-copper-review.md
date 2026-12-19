@@ -83,7 +83,10 @@ Temperature rise in K from the unchanged intent profiles, in order of
 All three screens **fail** and report mesh sensitivity. The EPS C2 low-side
 terminal span changed from 33.05 / 22.99 / 22.40 to 12.25 / 10.27 / 9.95 mV.
 PCIe's fine result cannot override the other grids. 12VHPWR also exceeds
-multiple drop limits. Its shared return spans 82.57 mV on the finest grid.
+multiple drop limits. Its shared return spans 82.57 mV on the finest grid
+and accounts for 3.88 W of the modeled 9.79 W copper loss. The peak is
+near J4.5. Review the return bank and the shunt-to-connector sections
+before another full-load evaluation.
 These are steady copper transport screens with assumed current sharing and
 cooling. They do not predict assembled temperatures or certify ampacity.
 The automatic trials provided no thermal assessment for ATX or Hub.
@@ -106,3 +109,9 @@ node scripts/cec-mcp-host.mjs board run board_review --json "$(cat docs/examples
 Use each project's `receive.json` and `thermal-modes.json` for the
 profile-driven engineering checks. The copper command alone does not run
 a thermal solve. A badge for the native checks supplies no release approval.
+
+Both `cec_fr.refill_zones` and its isolated worker now inspect the original
+fill before clearing it, settle the zones and verify all board properties
+on a temporary native save before replacing the destination. The previous
+project-synchronizing save dropped the board-only fabrication, stack and
+via protection settings on an ATX and EPS replay with KiCad 10.0.9.

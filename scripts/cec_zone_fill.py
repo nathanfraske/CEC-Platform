@@ -218,3 +218,27 @@ def fill(board):
     """Boolean-compatible replacement for native Fill(board.Zones())."""
     fill_with_report(board)
     return True
+
+
+def refill_file(path):
+    """Replace a saved board only after a settled refill and verified native save."""
+    import os
+    from pathlib import Path
+    import shutil
+    import tempfile
+
+    import pcbnew
+    from cec_native_save import save_private_board
+
+    path = Path(path).resolve(strict=True)
+    board = pcbnew.LoadBoard(str(path))
+    board.BuildConnectivity()
+    # The guard in fill_with_report needs the original filled polygons.
+    # Clearing them first loses the evidence of an unsupported overlap.
+    report = fill_with_report(board)
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".cec-refill-") as folder:
+        candidate = Path(folder) / path.name
+        save_private_board(candidate, board)
+        shutil.copymode(path, candidate)
+        os.replace(candidate, path)
+    return report
