@@ -131,6 +131,9 @@ def _raw_checks(design, mode, runs, requested):
     if len(runs) != required:
         pending.append("all_requested_grids_and_at_least_three_required")
     for row in runs:
+        for net, field in row.get("fields", {}).items():
+            if field.get("lateral_copper", {}).get("review"):
+                errors.append("unresolved_lateral_copper:" + net)
         if row["rise_K"] > mode["rise_limit_K"]:
             issues.append("rise_limit_exceeded")
         for key, metric in (

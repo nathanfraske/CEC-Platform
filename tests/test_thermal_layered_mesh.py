@@ -78,6 +78,51 @@ def test_linear_fem_uniform_lands_matches_integral_and_temperature_coefficient()
     assert errors[-1] < errors[0] and errors[-1] < 0.002
 
 
+@pytest.mark.parametrize("degrees", [0, 45, 90])
+def test_loaded_diagonal_needs_lateral_copper_even_when_grid_origins_agree(degrees):
+    from shapely.affinity import rotate
+    from cec_thermal_phase import PHASES
+
+    pytest.importorskip("triangle")
+    model, settings = fixture()
+    model["domain"] = sh.box(0, 0, 10, 10)
+
+    def band(start, end):
+        return rotate(sh.box(start, 4.95, end, 5.05), degrees, origin=(5, 5))
+
+    shape = band(0, 10)
+    lands = {"one": band(0, 0.4), "two": band(9.6, 10)}
+    model["sheets"]["N"] = [("F.Cu", shape, {}, lands)]
+    mesh = fem.build(model, "N", 0.04, silent)
+    bc = fem.boundary(mesh, settings, 1)
+    _, _, joule, _, _ = fem.solve(mesh, bc, 18, 20, 20)
+    # A solid opposite foil cannot supply an in-plane link on F.Cu.
+    foils = {"F.Cu": shape, "B.Cu": model["domain"]}
+    step = 10 / 36
+    for phase in PHASES:
+        window = (
+            -np.asarray(phase) * step,
+            (step, step),
+            (0, 0),
+            tuple(36 + int(x > 0) for x in phase),
+        )
+        H = heat.assemble(model, foils, {}, 0.28, 100, 18, silent, window=window, clip_outline=True)
+        planar = H["grid"].planar(mesh["x"])
+        audit = heat.spreading(H, mesh, planar, joule)
+        assert audit["review"] == (degrees == 45)
+        if degrees == 45:
+            assert audit["unresolved_W"] == pytest.approx(joule.sum())
+            assert audit["examples"][0]["layer"] == "F.Cu"
+        else:
+            assert audit["unresolved_W"] == 0
+
+
+def test_two_single_host_islands_cannot_trigger_the_multicell_witness():
+    H = dict(lateral_copper=np.zeros(2, bool), grid=heat.Grid(sh.box(0, 0, 2, 1), ["F.Cu"], 1))
+    m = dict(sheet_ranges=[(0, 0, 2), (1, 2, 4)])
+    assert not heat.spreading(H, m, np.array([0, 0, 1, 1]), np.ones(4))["review"]
+
+
 def test_two_annuli_and_a_barrel_match_closed_form():
     pytest.importorskip("triangle")
     m, settings = fixture()
@@ -285,6 +330,11 @@ def test_an_extra_grid_must_not_be_dropped_or_silently_passed():
         for pitch, rise in zip([0.8, 0.56, 0.4, 0.32], [24.00, 23.01, 22.29, 23.30])
     ]
     assert _results(design, mode, runs[:3])["grid_sensitivity_passed"]
+    runs[0]["fields"] = {"P": {"lateral_copper": {"review": True}}}
+    audit = _results(design, mode, runs[:3])
+    assert "unresolved_lateral_copper:P" in audit["grid_errors"]
+    assert not audit["grid_sensitivity_passed"] and audit["status"] == "review"
+    del runs[0]["fields"]
     local = runs[2].pop("local_refinement")
     replay = _results(design, mode, runs[:3])
     assert replay["raw_grid_sensitivity_passed"] and not replay["grid_sensitivity_passed"]

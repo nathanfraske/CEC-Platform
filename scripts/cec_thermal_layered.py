@@ -268,6 +268,7 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, cl
         cols.append(np.asarray(j[ok], dtype=np.int32))
         values.append(v[ok])
 
+    lateral_copper = np.zeros((len(layers), grid.n), dtype=bool)
     previous = None
     for index, name in enumerate(layers):
         ex, ey, frac = sample(foils[name])
@@ -282,7 +283,10 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, cl
             if (face > back + 1e-8).any():
                 raise ValueError("unsupported_heat_face:" + name)
             g = (K_FR4 * widths[index] * back + (K_CU - K_FR4) * cu[index] * face) * aspect
-            g *= retained & np.roll(retained, -offset)
+            keep = retained & np.roll(retained, -offset)
+            supported = (face > 0) & keep
+            lateral_copper[index] |= supported | np.roll(supported, offset)
+            g *= keep
             add(planar, planar + offset, g)
         if previous is not None:
             # Effective area for a half-foil applies the sampled copper fraction.
@@ -328,6 +332,7 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, cl
     )
     return dict(
         grid=grid,
+        lateral_copper=lateral_copper.ravel(),
         L=L,
         mask=mask,
         area=grid.area * cuts.aggregate(coverage),
@@ -340,6 +345,49 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, cl
         rim=rim,
         contacts=contacts,
         area_errors=errs,
+    )
+
+
+def spreading(H, mesh, planar, joule):
+    """Witness missing in-plane heat paths on a connected, loaded sheet.
+
+    A cell can have active substrate, foil area and positive Joule input
+    but no copper conductance to any in-layer neighbour. A narrow diagonal
+    can do this at every sampled origin. Check the actual retained operator.
+    """
+    grid = H["grid"]
+    unsupported = ~H["lateral_copper"][planar] & (joule > 0)
+    count = 0
+    samples = []
+    watts = []
+    for sheet, start, end in mesh["sheet_ranges"]:
+        sites = planar[start:end]
+        missing = unsupported[start:end]
+        # One isothermal host needs no lateral connection within this
+        # sheet. Never join unrelated islands or borrow another layer.
+        if not missing.any() or np.all(sites == sites[0]):
+            continue
+        cells, inv = np.unique(sites[missing], return_inverse=True)
+        w = np.bincount(inv.ravel(), weights=joule[start:end][missing])
+        count += len(cells)
+        watts.append(float(w.sum()))
+        for i in np.argsort(-w, kind="stable")[:8]:
+            k = int(cells[i])
+            samples.append(
+                dict(
+                    sheet=sheet,
+                    layer=grid.layers[k // grid.n],
+                    cell_mm=grid.point(k),
+                    sheet_loss_W=float(w[i]),
+                )
+            )
+    total = math.fsum(watts)
+    return dict(
+        cells_by_sheet=count,
+        unresolved_W=total,
+        fraction_of_sheet_loss=total / float(joule.sum()) if total else 0.0,
+        examples=sorted(samples, key=lambda x: -x["sheet_loss_W"])[:8],
+        review=total > 1e-12,
     )
 
 
@@ -449,6 +497,7 @@ def coupled(
                 mesh, bc, wall_um, amb + temp[idx], amb + wall_temp, backend=electrical_backend
             )
             row["target_edge_mm"] = target
+            row["lateral_copper"] = spreading(H, mesh, idx, joule)
             if phase_check or refine:
                 losses[name] = mesh, joule, wall
             nets[name] = row

@@ -230,6 +230,10 @@ def test_paired_electrothermal_all_16_origins_and_both_peak_windows(monkeypatch,
         b = r["boards"][s["side"]]
         assert b["rise_K"] == raw[s["side"]]
         assert b["phase_review"]["cases"][0]["replay_error_K"] < 1e-6
+        assert "lateral_copper" in b["fields"]["P"]
+        assert all(
+            "lateral_copper" in c["fields"]["R"] for c in b["phase_review"]["independent_cases"]
+        )
         assert b["local_refinement"]["complete"], b["local_refinement"]
         checks_s = checks.summary(s, [r])
         assert len(checks_s["phase_grid_checks"]) == 16

@@ -8,6 +8,19 @@ and both compiled current ledgers. The `board_thermal_joints` command
 tests all 16 pairs of grid origins per pitch and refines the two coupled
 hot spots independently.
 
+Check `fields[net].lateral_copper` on each full board solve, including
+the paired shifts. A thin diagonal may conduct electrically while none
+of the horizontal or vertical thermal strips span two cell centers.
+Grid origins can then agree for the same wrong reason. On each connected
+sheet whose Joule centroids occupy multiple thermal hosts, the audit
+counts deposition at hosts without **any** in-plane copper face on that
+layer. Over 10⁻¹² W per net puts grid sensitivity under review. The
+report lists the largest contributors in board coordinates. Those watts
+remain in the thermal solve and can spread through the substrate. This
+witness identifies absent direct links. A surviving link could still
+belong to nearby copper in a mixed cell or underestimate a trace width.
+Use a finer or conforming model to resolve the affected region.
+
 ## Heat accounting in related tools
 
 The sheet solver uses the same signed surface law in its nonlinear

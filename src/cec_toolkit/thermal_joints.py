@@ -153,7 +153,7 @@ def _elements(study, row, log, retain):
 
 def _prepare_feedback(study, H, elements, losses):
     import cec_thermal_fem as fem
-    from cec_thermal_layered import wall_projection
+    from cec_thermal_layered import spreading, wall_projection
 
     m, scenario, grid = study["mesh"], study["scenario"], H["grid"]
     fixed = np.zeros(grid.total)
@@ -175,6 +175,7 @@ def _prepare_feedback(study, H, elements, losses):
                 mesh, bc, m["plating_um"], temperature[planar], wall_t
             )
             fields[net] = record
+            record["lateral_copper"] = spreading(H, mesh, planar, joule)
             losses[net] = mesh, joule, wall
             watts += np.bincount(planar, weights=joule, minlength=grid.total)
             for idx in (a, b):
