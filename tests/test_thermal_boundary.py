@@ -244,6 +244,18 @@ class T3CableFin(unittest.TestCase):
         self.assertGreater(res["q_into_joint_W"], 0.0,
                            "far end 40C hotter than the joint -> heat must flow IN")
 
+    def test_ambient_joint_has_finite_tip_transfer_and_long_fin_limit(self):
+        cable = B.CableSpec(length_m=0.01, area_mm2=1.31)
+        for delta in (-10, 0, 10):
+            row = B.cable_fin_conducted_heat(cable, 25, 25 + delta, 25, 10)
+            expected = (B.K_CU * 1.31e-6 * row["m_1_per_m"] * delta /
+                        math.sinh(row["mL"]))
+            self.assertAlmostEqual(row["q_into_joint_W"], expected, places=12)
+        cable.length_m = 1000
+        row = B.cable_fin_conducted_heat(cable, 35, 80, 25, 10)
+        self.assertAlmostEqual(row["q_into_joint_W"], -10 * math.sqrt(
+            row["U_prime_W_mK"] * B.K_CU * 1.31e-6), places=12)
+
     def test_sign_flips_at_the_analytically_predicted_crossover_length(self):
         # q_into_joint(L) = 0 exactly where cosh(mL) = thetaL/thetab, i.e.
         # mL = arccosh(thetaL/thetab) -- an internal-consistency check (not an
