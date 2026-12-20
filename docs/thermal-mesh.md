@@ -29,6 +29,20 @@ Use a finer or conforming model to resolve the affected region.
 
 ## Heat accounting in related tools
 
+The separate `cec_thermal_scenarios` joint screen uses assumed contact
+statistics. Its Monte Carlo pass fraction counts both rise and absolute
+temperature at the specified ambient distribution. It is a simulated
+fraction without a population confidence bound. Contact spread can move
+current away from a hot joint. The CV search scans by 0.05 by default,
+then refines the first observed crossing bracket. Partial-seat thresholds
+use 128 logarithmic intervals and follow the same ambient and contact
+specification as the sweep. A blank threshold means no sampled crossing.
+Narrower excursions, common resistance shifts and overloaded neighbours
+need separate checks. The adiabatic pulse estimate integrates linear
+resistivity between the specified starting temperature and solidus using
+the same 20 °C reference at both ends. It cannot establish protection
+clearing, arc energy, or fault safety.
+
 The sheet solver uses the same signed surface law in its nonlinear
 iteration and energy ledger. Natural convection scales with
 `(T − Ta) |T − Ta|^0.25` and radiation uses absolute temperatures.
