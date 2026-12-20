@@ -35,7 +35,8 @@ use their declared combined coefficient independently of these helpers.
 
 For the buck source estimator, use `efficiency_U3` with
 `efficiency_basis_U3 = "total_input"` for a loaded output-to-total-input
-power ratio that includes quiescent draw. The default `"excluding_iq"`
+power ratio that includes quiescent draw. Supply matching `vout_U3_V`
+and `i_load_U3_A` at that operating point. The default `"excluding_iq"`
 keeps the existing conversion estimate plus typical quiescent loss.
 Use the actual component reference in each key. Reconcile input pins,
 inductor, copper, shunts and other losses inside the measurement boundary
