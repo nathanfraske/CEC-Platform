@@ -98,9 +98,7 @@ def _deposit(g, box, mesh, joule):
         i += lo[pick[row], 0]
         j += lo[pick[row], 1]
         dest = j * nx + i
-        x, y = g.origin
-        dx, dy = g.step
-        squares = sh.box(x + i * dx, y + j * dy, x + (i + 1) * dx, y + (j + 1) * dy)
+        squares = g.boxes(i, j)
         portions = sh.area(sh.intersection(triangles[row], squares))
         assigned = g.cuts.assigned[dest] if g.cuts is not None else np.zeros(len(dest), bool)
         src = pick[row]
@@ -125,13 +123,13 @@ def _deposit(g, box, mesh, joule):
     return total, expected
 
 
-def _interpolate(field, start, n, offset, factor):
+def _interpolate(field, start, n, offset, factor, *, clip_outline=False):
     """Bilinear guard temperatures at child centers, excluding parent voids."""
     xy = (
         np.asarray(start)[:, None] + np.asarray(offset)[:, None] + np.arange(n) + 0.5
     ) / factor - 0.5
     base = np.floor(xy).astype(int)
-    if np.any(base < 0) or np.any(base[:, -1] + 1 >= field.shape[:0:-1]):
+    if not clip_outline and (np.any(base < 0) or np.any(base[:, -1] + 1 >= field.shape[:0:-1])):
         raise ValueError("local_guard_outside_parent")
     x, y = base
     u, v = xy - base
@@ -139,9 +137,11 @@ def _interpolate(field, start, n, offset, factor):
     den = np.zeros_like(num)
     for i, wx in enumerate((1 - u, u)):
         for j, wy in enumerate((1 - v, v)):
-            values = field[:, y[:, None] + j, x + i]
+            u0, v0 = x + i, y[:, None] + j
+            rows, cols = field.shape[1:]
+            values = field[:, v0.clip(0, rows - 1), u0.clip(0, cols - 1)]
             weights = wy[:, None] * wx
-            valid = np.isfinite(values)
+            valid = np.isfinite(values) & (u0 >= 0) & (u0 < cols) & (v0 >= 0) & (v0 < rows)
             num += np.where(valid, values, 0.0) * weights
             den += valid * weights
     return np.divide(num, den, where=den > 0, out=np.full_like(num, np.nan)).ravel()
@@ -178,19 +178,34 @@ def _measure(
     offset,
     factor,
     layer,
+    *,
+    clip_outline=False,
+    min_rise_K=0.0,
 ):
     wall = scenario["t_plating_um"]
     H, box, drilled = phase._operator(
-        model, local, holes, frame, step, start, n, RAYS, wall, guard=GUARD
+        model,
+        local,
+        holes,
+        frame,
+        step,
+        start,
+        n,
+        RAYS,
+        wall,
+        guard=GUARD,
+        clip_outline=clip_outline,
     )
     g = H["grid"]
     inside = np.zeros((len(field), n, n), bool)
     inside[:, GUARD:-GUARD, GUARD:-GUARD] = True
     free = H["mask"] & inside.ravel()
-    guard = _interpolate(field, start, n, offset, factor)
+    guard = _interpolate(field, start, n, offset, factor, clip_outline=clip_outline)
     loads = scenario.get("component_power", {})
     power, sheet = phase._project(H, box, sources, loads, losses, deposit=_deposit)
-    temp, energy = phase._solve(H, power, guard, free, scenario["h_eff"], fraction)
+    temp, energy = phase._solve(
+        H, power, guard, free, scenario["h_eff"], fraction, min_rise_K=min_rise_K
+    )
     peak = int(np.argmax(np.where(free, temp, -np.inf)))
     case = dict(
         offset_cells=offset,
@@ -204,7 +219,9 @@ def _measure(
     # Change only the transfer rule in one paired solve.
     if factor == FACTORS[-1] and offset == (0, 0):
         reference, _ = phase._project(H, box, sources, loads, losses)
-        alternate, e = phase._solve(H, reference, guard, free, scenario["h_eff"], fraction)
+        alternate, e = phase._solve(
+            H, reference, guard, free, scenario["h_eff"], fraction, min_rise_K=min_rise_K
+        )
         centroid = float(alternate[free].max())
         case["centroid_control"] = dict(
             rise_K=centroid, energy=e, change_K=centroid - case["rise_K"]
@@ -212,7 +229,20 @@ def _measure(
     return case
 
 
-def refine_peak(model, foils, sources, scenario, grid, field, losses, fraction, log):
+def refine_peak(
+    model,
+    foils,
+    sources,
+    scenario,
+    grid,
+    field,
+    losses,
+    fraction,
+    log,
+    *,
+    allow_edge=False,
+    min_rise_K=0.0,
+):
     """Resolve the hottest cell using the final coupled iteration's electrical field."""
     center = int(np.nanargmax(field))
     raw = float(field.ravel()[center])
@@ -235,8 +265,13 @@ def refine_peak(model, foils, sources, scenario, grid, field, losses, fraction, 
             + grid.origin
         )
         region = sh.box(*(lo - 0.01), *(hi + 0.01))
-        if not model["domain"].covers(region):
+        edge = not model["domain"].covers(region)
+        if edge and not allow_edge:
             raise ValueError("local_window_at_board_edge")
+        options = {}
+        if allow_edge:
+            result["clipped_to_outline"] = edge
+            options = dict(clip_outline=edge, min_rise_K=min_rise_K)
         holes = [h for h in model["holes"] if region.intersects(h.bore)]
         local = {name: g.intersection(region) for name, g in foils.items()}
         frozen = _local_losses(losses, region, holes)
@@ -263,6 +298,7 @@ def refine_peak(model, foils, sources, scenario, grid, field, losses, fraction, 
                     offset,
                     factor,
                     layer,
+                    **options,
                 )
                 level["cases"].append(case)
                 if case["peak_layer"] != layer:

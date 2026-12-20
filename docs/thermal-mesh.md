@@ -2,6 +2,33 @@
 
 Use `board_thermal_mesh` to study a declared closed DC path through saved, drilled copper and to estimate steady board temperature. It is a diagnostic. Keep native DRC, independent refill, [pour checks](pcb-review.md), isolation cuts, ordinary thermal receiving and device qualification in force. A completed run may exceed limits. Every result has `release_authority=false`.
 
+For two PCBs joined by removable contacts, use the separate
+[joint coupling API](thermal-joints.md) with a reviewed mating register
+and both compiled current ledgers. The `board_thermal_joints` command
+tests all 16 pairs of grid origins per pitch and refines the two coupled
+hot spots independently.
+
+## Heat accounting in related tools
+
+The sheet solver uses the same signed surface law in its nonlinear
+iteration and energy ledger. Natural convection scales with
+`(T − Ta) |T − Ta|^0.25` and radiation uses absolute temperatures.
+A cold fixture can draw heat from ambient air. This symmetric extension
+uses the same convection coefficient in both directions. Orientation,
+condensation and radiative surroundings other than ambient need separate
+evidence. The cable fin helper also allows exchange when the base is
+at ambient and the far end is hotter or colder. The layered studies
+use their declared combined coefficient independently of these helpers.
+
+For the buck source estimator, use `efficiency_U3` with
+`efficiency_basis_U3 = "total_input"` for a loaded output-to-total-input
+power ratio that includes quiescent draw. The default `"excluding_iq"`
+keeps the existing conversion estimate plus typical quiescent loss.
+Use the actual component reference in each key. Reconcile input pins,
+inductor, copper, shunts and other losses inside the measurement boundary
+before assigning watts to individual parts. A measured total alone
+cannot locate those losses on the board.
+
 ## Run a study
 
 1. Run `board_intent`, `board_thermal` or `bulk_receive` on the project. Keep the exact checked PCB and its compiled `design-intent.json` together. Recompile after any change. A failed supported mode lists these inputs in `thermal.mesh_follow_up`.

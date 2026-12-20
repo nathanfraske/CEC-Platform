@@ -86,9 +86,7 @@ def _validate(design, identity, args):
     return mode, options, grids
 
 
-def _results(design, mode, runs, requested=3):
-    from cec_thermal_phase import PHASES
-    from cec_thermal_refine import FACTORS
+def _raw_checks(design, mode, runs, requested):
     from cec_thermal_validation import compare
     from .circuit_results import evaluate
 
@@ -144,6 +142,16 @@ def _results(design, mode, runs, requested=3):
                 if row[metric][net] > x:
                     issues.append(key + ":" + net)
     raw_stable = bool(len(runs) == required and not errors)
+    return errors, issues, pending, deltas, circuits, raw_stable
+
+
+def _results(design, mode, runs, requested=3):
+    from cec_thermal_phase import PHASES
+    from cec_thermal_refine import FACTORS
+
+    errors, issues, pending, deltas, circuits, raw_stable = _raw_checks(
+        design, mode, runs, requested
+    )
     phase_peaks = []
     previous = None
     for index, row in enumerate(runs):
