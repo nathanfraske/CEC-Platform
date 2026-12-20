@@ -237,12 +237,15 @@ def test_paired_electrothermal_all_16_origins_and_both_peak_windows(monkeypatch,
         assert b["local_refinement"]["complete"], b["local_refinement"]
         checks_s = checks.summary(s, [r])
         assert len(checks_s["phase_grid_checks"]) == 16
+        assert checks_s["within_pitch_checks"][0]["comparisons"] == 136
         assert (
             not checks_s["grid_sensitivity_passed"]
             and "all_requested_grids_and_at_least_three_required" in checks_s["unassessed_limits"]
         )
     # A limit breach exclusively in the last independent offset must survive.
     r["boards"]["a"]["phase_review"]["independent_cases"][-1]["rise_K"] = 99
+    r["boards"]["a"]["phase_review"]["independent_cases"][-1]["copper_bins_W"] = {"8,8": 0.02}
+    assert "within_pitch:regional_loss_changed" in checks.summary(studies[0], [r])["grid_errors"]
     assert "paired_phase:rise_limit_exceeded" in checks.summary(studies[0], [r])["limit_findings"]
     json.dumps(r, allow_nan=False)
 

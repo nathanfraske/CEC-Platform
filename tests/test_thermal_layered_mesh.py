@@ -109,12 +109,44 @@ def test_loaded_diagonal_needs_lateral_copper_even_when_grid_origins_agree(degre
         H = heat.assemble(model, foils, {}, 0.28, 100, 18, silent, window=window, clip_outline=True)
         planar = H["grid"].planar(mesh["x"])
         audit = heat.spreading(H, mesh, planar, joule)
-        assert audit["review"] == (degrees == 45)
+        # An axial strip on a cell boundary splits into parallel rows
+        # without transverse copper. A half-cell shift restores that path.
+        split = degrees == 45 or phase[int(degrees == 0)] == 0
+        assert audit["review"] == split
+        assert audit["split_sheets"] == int(split)
         if degrees == 45:
             assert audit["unresolved_W"] == pytest.approx(joule.sum())
             assert audit["examples"][0]["layer"] == "F.Cu"
         else:
             assert audit["unresolved_W"] == 0
+            if split:
+                assert audit["split_examples"][0]["loaded_components"] == 2
+
+
+@pytest.mark.parametrize("rays", [16, 32, 64])
+def test_a_connected_step_can_split_even_when_each_host_has_a_neighbour(rays):
+    m, _ = fixture()
+    m["domain"] = sh.box(0, 0, 6, 3)
+    foil = sh.union_all(
+        [
+            sh.box(1, 1, 2.875, 1.375),
+            sh.box(2.75, 1.1875, 3.25, 1.8125),
+            sh.box(3.125, 1.625, 5, 2),
+        ]
+    )
+    assert foil.geom_type == "Polygon" and foil.area == 1.671875
+    H = heat.assemble(m, {"F.Cu": foil, "B.Cu": m["domain"]}, {}, 1, rays, 18, silent)
+    sites = np.arange(7, 11)
+    assert H["lateral_copper"][sites].all()
+    mesh = dict(sheet_ranges=[(0, 0, 4)])
+    w = np.array([0.001, 0.002, 0.002, 0.001])
+    audit = heat.spreading(H, mesh, sites, w)
+    assert audit["unresolved_W"] == 0 and audit["review"]
+    assert audit["outside_largest_W"] == pytest.approx(0.003)
+    assert audit["split_examples"][0]["loaded_components"] == 2
+    assert not heat.spreading(H, mesh, sites + H["grid"].n, w)["review"]
+    mesh["sheet_ranges"] = [(0, 0, 2), (1, 2, 4)]
+    assert not heat.spreading(H, mesh, sites, w)["review"]
 
 
 def test_two_single_host_islands_cannot_trigger_the_multicell_witness():
@@ -341,6 +373,12 @@ def test_an_extra_grid_must_not_be_dropped_or_silently_passed():
     assert replay["grid_errors"] == ["local_refinement_unassessed"]
     runs[2]["local_refinement"] = local
     last = local["levels"][-1]["cases"]
+    last[0]["centroid_control"] = dict(rise_K=30.4)
+    control = _results(design, mode, runs[:3])
+    assert control["limit_findings"] == ["centroid_control_rise_limit_exceeded"]
+    assert control["worst_centroid_control_rise_K"] == 30.4
+    assert control["status"] == "limits_exceeded"
+    del last[0]["centroid_control"]
     saved = last.pop()
     last[0]["rise_K"] = 31.0
     replay = _results(design, mode, runs[:3])

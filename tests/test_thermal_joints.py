@@ -116,6 +116,9 @@ def test_actual_overlap_weights_reciprocal_and_sparse_equivalence():
     row = report["contacts"]["joint"]
     assert row["a"]["area_mm2"] == pytest.approx(2)
     assert row["Ta_C"] == pytest.approx(30)
+    assert row["a"]["span_K"] == 35
+    assert row["a"]["opposed_area_fraction"] == pytest.approx(0.5)
+    assert row["b"]["opposed_area_fraction"] == 0
     assert qa == pytest.approx(-6.5 * np.array([0.25, 0.25, 0.5]))
     assert qb == pytest.approx([7.5])
     assert report["loss_W"] == 1 and not report["release_authority"]
@@ -379,6 +382,9 @@ def test_feedback_and_signed_heat_with_two_different_ambients():
     assert result["iterations"][0]["frozen"] and not result["iterations"][-1]["frozen"]
     plates[0]["currents"]["R"] = 11.0
     with pytest.raises(ValueError, match="unmapped_branch"):
+        tool._interface(plates)
+    plates[0]["side"].evidence["r"]["net"] = "P"
+    with pytest.raises(ValueError, match="opposing_roles_on_net"):
         tool._interface(plates)
 
 

@@ -52,7 +52,7 @@ def _local_losses(losses, region, holes):
     return result
 
 
-def _deposit(g, box, mesh, joule):
+def _deposit(g, box, mesh, joule, *, components=None, splits=None):
     """Transfer a constant P1 element loss density by physical overlap in mm²."""
     p = mesh["elements"]
     layer = mesh["layer"].astype(int) * g.n
@@ -103,18 +103,38 @@ def _deposit(g, box, mesh, joule):
         assigned = g.cuts.assigned[dest] if g.cuts is not None else np.zeros(len(dest), bool)
         src = pick[row]
         direct = ~assigned & (portions > 0)
-        np.add.at(
-            total,
-            dest[direct] + layer[src[direct]],
-            joule[src[direct]] * portions[direct] / area[row[direct]],
-        )
+        cells = dest[direct] + layer[src[direct]]
+        watts = joule[src[direct]] * portions[direct] / area[row[direct]]
+        np.add.at(total, cells, watts)
+        if components is not None:
+            # Intersection of a triangle with this rectangular window
+            # is connected. Never assume the same of an entire clipped net.
+            low_id = np.full(len(pick), g.total)
+            high_id = np.full(len(pick), -1)
+            loaded = watts > 1e-12
+            labels = components[cells[loaded]]
+            np.minimum.at(low_id, row[direct][loaded], labels)
+            np.maximum.at(high_id, row[direct][loaded], labels)
         for k in np.flatnonzero(assigned & (portions > 0)):
             w = 0.0
             for host, part in g.cuts.groups[dest[k]]:
                 shared = part.intersection(triangles[row[k]]).area
                 w += shared
-                total[host + layer[src[k]]] += joule[src[k]] * shared / area[row[k]]
+                cell = host + layer[src[k]]
+                power = joule[src[k]] * shared / area[row[k]]
+                total[cell] += power
+                if components is not None and power > 1e-12:
+                    low_id[row[k]] = min(low_id[row[k]], components[cell])
+                    high_id[row[k]] = max(high_id[row[k]], components[cell])
             portions[k] = w
+        if components is not None:
+            split = high_id > low_id
+            splits["elements"] += int(split.sum())
+            splits["loaded_W"] += float(joule[pick[split]] @ (clipped[split] / area[split]))
+            for i in pick[split][: max(0, 4 - len(splits["examples"]))]:
+                splits["examples"].append(
+                    dict(centroid_mm=mesh["x"][i].tolist(), layer=g.layers[int(mesh["layer"][i])])
+                )
         received = np.bincount(row, weights=portions, minlength=len(pick))
         if not np.allclose(received, clipped, rtol=1e-7, atol=1e-14):
             raise ValueError("local_element_area_mismatch")
@@ -202,7 +222,12 @@ def _measure(
     free = H["mask"] & inside.ravel()
     guard = _interpolate(field, start, n, offset, factor, clip_outline=clip_outline)
     loads = scenario.get("component_power", {})
-    power, sheet = phase._project(H, box, sources, loads, losses, deposit=_deposit)
+    splits = dict(elements=0, loaded_W=0.0, examples=[])
+
+    def deposit(grid, window, mesh, joule):
+        return _deposit(grid, window, mesh, joule, components=H["copper_components"], splits=splits)
+
+    power, sheet = phase._project(H, box, sources, loads, losses, deposit=deposit)
     temp, energy = phase._solve(
         H, power, guard, free, scenario["h_eff"], fraction, min_rise_K=min_rise_K
     )
@@ -213,19 +238,25 @@ def _measure(
         peak_layer=g.layers[peak // g.n],
         rise_K=float(temp[peak]),
         energy=energy,
+        split_lateral_elements=splits,
         thermal_cut_cells=H["cut_cells"],
         mixed_wall_cells=phase._mixed(H, drilled, model["z"], wall, sheet, temp, free, layer),
     )
     # Change only the transfer rule in one paired solve.
     if factor == FACTORS[-1] and offset == (0, 0):
-        reference, _ = phase._project(H, box, sources, loads, losses)
-        alternate, e = phase._solve(
-            H, reference, guard, free, scenario["h_eff"], fraction, min_rise_K=min_rise_K
-        )
-        centroid = float(alternate[free].max())
-        case["centroid_control"] = dict(
-            rise_K=centroid, energy=e, change_K=centroid - case["rise_K"]
-        )
+        try:
+            reference, _ = phase._project(H, box, sources, loads, losses)
+            alternate, e = phase._solve(
+                H, reference, guard, free, scenario["h_eff"], fraction, min_rise_K=min_rise_K
+            )
+            centroid = float(alternate[free].max())
+            case["centroid_control"] = dict(
+                rise_K=centroid, energy=e, change_K=centroid - case["rise_K"]
+            )
+        except (ValueError, ArithmeticError, ImportError, sh.errors.GEOSException) as exc:
+            # The overlap solve already succeeded. Preserve that peak, and
+            # continue the other phases even if this control was refused.
+            case["centroid_refusal"] = f"{type(exc).__name__}: {exc}"
     return case
 
 
@@ -301,6 +332,11 @@ def refine_peak(
                     **options,
                 )
                 level["cases"].append(case)
+                if case["split_lateral_elements"]["elements"]:
+                    findings.add("local_lateral_copper_fragmented")
+                if "centroid_refusal" in case:
+                    result["reason"] = case["centroid_refusal"]
+                    findings.update(("centroid_control_unassessed", "local_refinement_unassessed"))
                 if case["peak_layer"] != layer:
                     findings.add("local_peak_layer_changed")
                 if math.dist(case["peak_mm"], grid.point(center)) > max(1.0, 2 * max(grid.step)):
@@ -319,7 +355,7 @@ def refine_peak(
         result["finest_change_from_raw_K"] = float(previous[0]) - raw
         if np.max(np.abs(previous - raw)) > 1:
             findings.add("local_peak_differs_from_board")
-        result["complete"] = True
+        result["complete"] = "centroid_control_unassessed" not in findings
     except (ValueError, ArithmeticError, ImportError, sh.errors.GEOSException) as exc:
         result["reason"] = f"{type(exc).__name__}: {exc}"
         findings.add("local_refinement_unassessed")

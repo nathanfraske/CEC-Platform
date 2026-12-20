@@ -379,6 +379,18 @@ def evaluate(a, b, loads, Ta_C, Tb_C):
         np.add.at(qa, ia, wa * row["qa_W"])
         np.add.at(qb, ib, wb * row["qb_W"])
         rows[key] = dict(row, net=mate.net, a=x.copy(), b=y.copy())
+        for name, temp, w in (("a", fields[0][ia], wa), ("b", fields[1][ib], wb)):
+            # A coupled mean can export heat from a cell colder than the
+            # joint. Report this approximation without clamping signed heat.
+            delta = row["Tjoint_C"] - temp
+            flux = row["q" + name + "_W"]
+            conflict = (delta < -1e-8) if flux > 1e-12 else (delta > 1e-8) & (flux < -1e-12)
+            rows[key][name].update(
+                min_C=float(temp.min()),
+                max_C=float(temp.max()),
+                span_K=float(np.ptp(temp)),
+                opposed_area_fraction=float(w[conflict].sum()),
+            )
     power = math.fsum(row["loss_W"] for row in rows.values())
     for field, label in [(qa, "qa_W"), (qb, "qb_W")]:
         _balanced(

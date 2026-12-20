@@ -229,6 +229,10 @@ def _interface(plates):
             totals[key] = totals.get(key, 0.0) + bank["current_A"]
         for (net, role), current in totals.items():
             _require(
+                (net, "sink" if role == "src" else "src") not in totals,
+                "joint_opposing_roles_on_net:" + net,
+            )
+            _require(
                 math.isclose(current, p["currents"][net], rel_tol=1e-10),
                 "joint_unmapped_branch:" + net,
             )

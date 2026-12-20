@@ -2,6 +2,7 @@
 
 import hashlib
 import math
+import operator
 import time
 from pathlib import Path
 
@@ -133,10 +134,19 @@ def observe(result):
 
 def compare(a, b, *, relative_loss=0.05, delta_K=1.0, regional_fraction=0.15):
     """Sensitivity thresholds for design screening only. No production authority."""
+    return _compare(a, b, operator.lt, relative_loss, delta_K, regional_fraction)
+
+
+def compare_origins(a, b):
+    """Check the same load and pitch at different thermal origins."""
+    return _compare(a, b, operator.eq, 0.05, 1.0, 0.15)
+
+
+def _compare(a, b, pitch_ok, relative_loss, delta_K, regional_fraction):
     errors = []
     if not a["usable"] or not b["usable"]:
         return ["incomplete_or_unbalanced_field"]
-    if b["pitch_mm"] >= a["pitch_mm"] or a["currents_A"] != b["currents_A"]:
+    if not pitch_ok(b["pitch_mm"], a["pitch_mm"]) or a["currents_A"] != b["currents_A"]:
         errors.append("mesh_or_load_identity")
     if b.get("split_cells", 0):
         errors.append("unresolved_split_copper_cells")

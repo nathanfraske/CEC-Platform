@@ -269,6 +269,7 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, cl
         values.append(v[ok])
 
     lateral_copper = np.zeros((len(layers), grid.n), dtype=bool)
+    components = np.empty(lateral_copper.shape, dtype=np.int32)
     previous = None
     for index, name in enumerate(layers):
         ex, ey, frac = sample(foils[name])
@@ -276,6 +277,7 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, cl
             frac[recovered] = sh.area(sh.intersection(foils[name], fragments)) / (grid.area * 1e6)
         check_area(name, foils[name], frac)
         planar = base + index * grid.n
+        links = []
         for offset, back, face, aspect in [
             (1, sx, ex, step[1] / step[0]),
             (nx, sy, ey, step[0] / step[1]),
@@ -286,8 +288,17 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, cl
             keep = retained & np.roll(retained, -offset)
             supported = (face > 0) & keep
             lateral_copper[index] |= supported | np.roll(supported, offset)
+            src = np.flatnonzero(supported)
+            links.append((src, src + offset))
             g *= keep
             add(planar, planar + offset, g)
+        # Each foil separately. Do not let dielectric or barrel conduction
+        # reconnect a sheet split by the transverse strip quadrature.
+        i, j = (np.concatenate(group) for group in zip(*links))
+        graph = sp.csr_matrix((np.ones(len(i), bool), (i, j)), shape=(grid.n, grid.n))
+        _, components[index] = sp.csgraph.connected_components(graph, directed=False)
+        components[index] += index * grid.n
+        del graph, links, i, j
         if previous is not None:
             # Effective area for a half-foil applies the sampled copper fraction.
             gap = model["gaps"][layers[index - 1], name] * 1e-3
@@ -333,6 +344,7 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, cl
     return dict(
         grid=grid,
         lateral_copper=lateral_copper.ravel(),
+        copper_components=components.ravel(),
         L=L,
         mask=mask,
         area=grid.area * cuts.aggregate(coverage),
@@ -358,6 +370,7 @@ def spreading(H, mesh, planar, joule):
     grid = H["grid"]
     unsupported = ~H["lateral_copper"][planar] & (joule > 0)
     count = 0
+    splits = []
     samples = []
     watts = []
     for sheet, start, end in mesh["sheet_ranges"]:
@@ -365,7 +378,29 @@ def spreading(H, mesh, planar, joule):
         missing = unsupported[start:end]
         # One isothermal host needs no lateral connection within this
         # sheet. Never join unrelated islands or borrow another layer.
-        if not missing.any() or np.all(sites == sites[0]):
+        if not len(sites) or np.all(sites == sites[0]):
+            continue
+        # Even if every loaded cell has a neighbour, the thermal stencil
+        # may represent a single electrical sheet as several disjoint runs.
+        active = joule[start:end] > 0
+        labels = H["copper_components"][sites[active]]
+        if labels.size and labels.min() != labels.max():
+            ids, first, inv = np.unique(labels, return_index=True, return_inverse=True)
+            power = np.bincount(inv.ravel(), weights=joule[start:end][active])
+            largest = np.argsort(-power, kind="stable")
+            splits.append(
+                dict(
+                    sheet=sheet,
+                    layer=grid.layers[int(sites[0]) // grid.n],
+                    loaded_components=len(ids),
+                    outside_largest_W=float(power[largest[1:]].sum()),
+                    examples=[
+                        dict(cell_mm=grid.point(int(k)), component_W=float(power[t]))
+                        for t, k in zip(largest[:3], sites[active][first[largest[:3]]])
+                    ],
+                )
+            )
+        if not missing.any():
             continue
         cells, inv = np.unique(sites[missing], return_inverse=True)
         w = np.bincount(inv.ravel(), weights=joule[start:end][missing])
@@ -382,12 +417,16 @@ def spreading(H, mesh, planar, joule):
                 )
             )
     total = math.fsum(watts)
+    split = math.fsum(row["outside_largest_W"] for row in splits)
     return dict(
         cells_by_sheet=count,
         unresolved_W=total,
         fraction_of_sheet_loss=total / float(joule.sum()) if total else 0.0,
         examples=sorted(samples, key=lambda x: -x["sheet_loss_W"])[:8],
-        review=total > 1e-12,
+        split_sheets=len(splits),
+        outside_largest_W=split,
+        split_examples=sorted(splits, key=lambda x: -x["outside_largest_W"])[:8],
+        review=max(total, split) > 1e-12,
     )
 
 

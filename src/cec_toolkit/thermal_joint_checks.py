@@ -1,6 +1,7 @@
 """Full paired electrothermal phase challenges and fixed-flux local peak checks."""
 
 import math
+from itertools import combinations
 
 import numpy as np
 import shapely as sh
@@ -181,10 +182,30 @@ def review(result, plates, studies, register, loads, index, log, save):
 
 def summary(study, runs):
     """Apply the same circuit and per-net limits to every resolved phase, including partial runs."""
+    from cec_thermal_validation import compare_origins
+
     design, mode = study["design"], study["mesh"]["source_mode"]
     rows = [r["boards"][study["side"]] for r in runs]
     n = len(study["mesh"]["requested_grids_mm"])
     result = _results(design, mode, rows, n)
+    result["within_pitch_checks"] = []
+    for raw in rows:
+        review = raw["phase_review"]
+        group = [raw, *review["cases"], *review["independent_cases"]]
+        witnesses = {}
+        for a, b in combinations(group, 2):
+            for finding in compare_origins(a, b):
+                witnesses.setdefault(finding, [a.get("pair_offsets"), b.get("pair_offsets")])
+        result["within_pitch_checks"].append(
+            dict(
+                pitch_mm=raw["pitch_mm"],
+                comparisons=math.comb(len(group), 2),
+                first_pairs=witnesses,
+            )
+        )
+        result["grid_errors"] = sorted(
+            set(result["grid_errors"]).union("within_pitch:" + k for k in witnesses)
+        )
     result["phase_grid_checks"] = []
     for pair in PAIRS:
         group = [
@@ -240,6 +261,15 @@ def joint_summary(runs):
             s: [trial["ledger"]["contacts"][key]["q" + s + "_W"] for trial in rows] for s in "ab"
         }
         contacts[key] = dict(
+            land_review={
+                s: dict(
+                    max_span_K=max(r["ledger"]["contacts"][key][s]["span_K"] for r in rows),
+                    max_opposed_area_fraction=max(
+                        r["ledger"]["contacts"][key][s]["opposed_area_fraction"] for r in rows
+                    ),
+                )
+                for s in "ab"
+            },
             min_C=min(temperatures),
             max_C=max(temperatures),
             max_within_pitch_spread_K=max(max(row) - min(row) for row in by_grid),
@@ -251,6 +281,11 @@ def joint_summary(runs):
         )
     return dict(
         contacts=contacts,
+        mean_flux_conflicts=[
+            key
+            for key, row in contacts.items()
+            if any(side["max_opposed_area_fraction"] > 0 for side in row["land_review"].values())
+        ],
         worst_joint_C=max(row["peak_joint_C"] for row in rows),
         phase_complete=all(
             b["phase_review"]["complete"] for r in runs for b in r["boards"].values()

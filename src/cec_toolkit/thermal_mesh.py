@@ -182,6 +182,14 @@ def _results(design, mode, runs, requested=3):
     local = runs[-1].get("local_refinement", {}) if runs else {}
     levels = local.get("levels", [])
     refined = [c["rise_K"] for level in levels for c in level["cases"]]
+    controls = [
+        c["centroid_control"]["rise_K"]
+        for level in levels
+        for c in level["cases"]
+        if "centroid_control" in c
+    ]
+    if any(rise > mode["rise_limit_K"] for rise in controls):
+        issues.append("centroid_control_rise_limit_exceeded")
     if any(rise > mode["rise_limit_K"] for rise in refined):
         issues.append("refined_rise_limit_exceeded")
     measured = (
@@ -205,6 +213,7 @@ def _results(design, mode, runs, requested=3):
         raw_grid_sensitivity_passed=raw_stable,
         worst_local_phase_rise_K=max(phase_peaks, default=None),
         worst_refined_rise_K=max(refined, default=None),
+        worst_centroid_control_rise_K=max(controls, default=None),
         local_refinement_complete=measured,
         local_sensitivity_passed=measured and not local.get("findings"),
         grid_errors=sorted(set(errors)),

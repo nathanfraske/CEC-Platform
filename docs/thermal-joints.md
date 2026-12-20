@@ -32,7 +32,8 @@ hashes, all actual contacts, the mode ID, current allocations and
 hot electrical and thermal parameters. The two sides must use matching
 net names. Use a distinct key per blade even on a common return. The
 command checks every branch in each selected directional bank and
-requires balanced outgoing and return current. The contact inventory
+requires balanced outgoing and return current on distinct nets. Opposing
+roles on one net cannot satisfy that balance. The contact inventory
 and its physical registration remain user-supplied evidence.
 
 ```json
@@ -106,7 +107,11 @@ solves on the final pitch. One pitch alone cannot establish convergence.
    intact and the review incomplete. Watch for movement, layer changes,
    more than 1 K variation, and limit findings on **any** origin.
    `coupled_checks` includes the usual pitch and circuit tests at each
-   origin. `joint_checks` reports each mate's observed range and any
+   origin. `within_pitch_checks` also compares the raw run and every
+   shifted case with one another (136 comparisons when complete). It
+   records the first pair per finding. A null offset denotes the raw run.
+   A change in 5 mm loss bins can reflect rebinning across a boundary.
+   Inspect the physical locations. `joint_checks` reports each mate's observed range and any
    reversal of heat flow. Its 1 K spread screen is a sensitivity flag.
 4. On the last raw coupled grid, each board gets a separate window around
    its own maximum, at 2×, 3× and 4× resolution with four origins per level.
@@ -119,7 +124,13 @@ solves on the final pitch. One pitch alone cannot establish convergence.
    leaves the local result unassessed. These windows cannot test new
    electrical paths, redistribution between blades, a moved peak outside
    the window or changes in the opposite board. Read the full paired
-   results alongside them.
+   results alongside them. A second, centroid-based projection at the
+   aligned finest window has its own peak and rise-limit finding. A
+   failed control leaves all computed overlap peaks intact and marks
+   the review incomplete. A single clipped triangle heating disjoint
+   in-plane copper groups by over 10⁻¹² W each triggers a local review
+   (tested per host). The reported watts count the affected elements
+   once. This witness can miss breaks between separate elements.
 
 Neither the shifted grids nor the finer windows replace the raw peaks.
 The observed ranges describe the cases actually run. A grid convergence
@@ -227,6 +238,15 @@ qa + qb = P
 Positive watts enter the board. A hot board can export heat through a
 contact even at zero current. Clamping a negative flux destroys this
 balance. The joint has no separate heat sink or thermal mass.
+
+The mean-land approximation distributes the same flux sign across a
+bank even when its feet have very different temperatures. Check
+`land_review` for the largest span and fraction of land area receiving
+heat opposite the local joint-to-cell gradient. `mean_flux_conflicts`
+lists affected mates across all grids and origins. The diagnostic ignores
+bank flows up to 10⁻¹² W and temperature differences up to 10⁻⁸ K.
+An affected mate warrants a model with individual foot conductances or
+measured heat paths. The check does not alter energy or apply a rating.
 
 For steady linear board operators the exact elimination of each joint
 gives conductance `g = ga gb / (ga + gb)` between the means. Row k of

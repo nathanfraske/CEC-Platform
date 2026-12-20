@@ -14,8 +14,14 @@ of the horizontal or vertical thermal strips span two cell centers.
 Grid origins can then agree for the same wrong reason. On each connected
 sheet whose Joule centroids occupy multiple thermal hosts, the audit
 counts deposition at hosts without **any** in-plane copper face on that
-layer. Over 10⁻¹² W per net puts grid sensitivity under review. The
-report lists the largest contributors in board coordinates. Those watts
+layer. It also labels the connected components of that foil's retained
+copper links. A stepped trace can break between two internally connected
+groups. Even a straight trace on a cell boundary can split into parallel
+rows without transverse links. `outside_largest_W` sums the loss outside
+each sheet's most heavily loaded group. It can overlap `unresolved_W`.
+Never add these two numbers or interpret either as a temperature error.
+Over 10⁻¹² W per net on either test puts grid sensitivity under review.
+The report lists example locations in board coordinates. Those watts
 remain in the thermal solve and can spread through the substrate. This
 witness identifies absent direct links. A surviving link could still
 belong to nearby copper in a mixed cell or underestimate a trace width.
