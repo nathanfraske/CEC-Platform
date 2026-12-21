@@ -16,7 +16,7 @@ from cec_thermal2d import ALPHA_CU, OZ_M, RHO_CU
 MAX_TRIANGLES = 7000000
 
 
-def triangulate(part, size, budget):
+def triangulate(part, size, budget, *, seeds=None):
     import triangle as tri
 
     if not part.is_valid or part.geom_type != "Polygon" or part.area <= 0:
@@ -51,6 +51,10 @@ def triangulate(part, size, budget):
     dest = np.arange(n, dtype=np.int32) + 1
     dest[np.r_[first[1:], n] - 1] = first
     geom = dict(vertices=xy, segments=np.column_stack([np.arange(n, dtype=np.int32), dest]))
+    if seeds is not None and len(seeds):
+        if not sh.contains_xy(part, *seeds.T).all():
+            raise ValueError("refinement_seed_outside_copper")
+        geom["vertices"] = np.vstack([xy, seeds])
     if len(rings) > 1:
         inner = sh.polygons(rings[1:])
         seeds = sh.point_on_surface(inner)
@@ -59,10 +63,13 @@ def triangulate(part, size, budget):
         geom["holes"] = sh.get_coordinates(seeds)
     # Preserve all input segments (including the complete perimeter of each
     # electrical port). Bound Steiner points even on very small edge features.
-    room = max(0, (budget - n - 2 * len(rings)) // 2)
+    extra = len(geom["vertices"]) - n
+    room = max(0, (budget - n - 2 * len(rings)) // 2 - extra)
+    if room == 0:
+        raise ValueError("sheet_triangle_budget")
     result = tri.triangulate(geom, f"pQYYq12a{size * size / 2:.12f}S{room}")
     points, faces = result["vertices"], result["triangles"]
-    if len(faces) > budget or len(points) >= n + room:
+    if len(faces) > budget or len(points) >= n + extra + room:
         raise ValueError("sheet_triangle_budget")
     if not np.array_equal(points[:n], xy) or len(result["segments"]) != n:
         raise ValueError(
@@ -316,18 +323,22 @@ def solve_spd(A, b, *, start=None, rtol=1e-9, backend="auto", pre=None):
     return v, pre
 
 
-def solve(mesh, bc, wall_um, temp, wall_temp, *, previous=None, pre=None, backend="auto"):
+def system(mesh, wall_um, temp, wall_temp):
+    """The same physical DC operator for prescribed and shared interface currents."""
     if not math.isfinite(wall_um) or not 0 < wall_um <= 100:
         raise ValueError("invalid_plated_wall")
-    rhs, banks = bc
-    f = mesh["faces"]
     t = mesh["foil_m"][mesh["layer"]]
     rho = RHO_CU * (1 + ALPHA_CU * (temp - 20.0))
     ratio = np.asarray([w[4] for w in mesh["walls"]])
     wr = RHO_CU * (1 + ALPHA_CU * (wall_temp - 20.0)) * ratio / (wall_um * 1e-6)
     if np.any(rho <= 0) or np.any(wr <= 0):
         raise ValueError("invalid_resistivity")
-    A = matrix(mesh, t / rho, 1 / wr)
+    return matrix(mesh, t / rho, 1 / wr), rho, wr
+
+
+def solve(mesh, bc, wall_um, temp, wall_temp, *, previous=None, pre=None, backend="auto"):
+    rhs, _ = bc
+    A, rho, wr = system(mesh, wall_um, temp, wall_temp)
     ref = int(np.flatnonzero(rhs < 0)[0])
     keep = np.arange(len(rhs)) != ref
     v = np.zeros(len(rhs))
@@ -338,6 +349,14 @@ def solve(mesh, bc, wall_um, temp, wall_temp, *, previous=None, pre=None, backen
         backend=backend,
         pre=pre,
     )
+    return account(mesh, bc, A, rho, wr, v, pre)
+
+
+def account(mesh, bc, A, rho, wr, v, pre=None):
+    """Recover losses using the actual currents delivered to these electrodes."""
+    rhs, banks = bc
+    f = mesh["faces"]
+    t = mesh["foil_m"][mesh["layer"]]
     residual = float(np.linalg.norm(A @ v - rhs))
     delta = v[f[:, 1:]] - v[f[:, 0:1]]
     a, b, c = mesh["coef"].T

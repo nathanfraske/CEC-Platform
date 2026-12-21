@@ -5,8 +5,9 @@ Use `board_thermal_mesh` to study a declared closed DC path through saved, drill
 For two PCBs joined by removable contacts, use the separate
 [joint coupling API](thermal-joints.md) with a reviewed mating register
 and both compiled current ledgers. The `board_thermal_joints` command
-tests all 16 pairs of grid origins per pitch and refines the two coupled
-hot spots independently.
+tests all 16 pairs of grid origins per pitch. It follows the separate
+frozen-flux windows with [passive sharing and fully coupled metal
+refinement](thermal-feedback.md) on both boards.
 
 Check `fields[net].lateral_copper` on each full board solve, including
 the paired shifts. A thin diagonal may conduct electrically while none

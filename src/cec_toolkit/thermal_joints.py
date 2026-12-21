@@ -27,7 +27,8 @@ def _inputs(profile):
     import cec_thermal_joints as joint
 
     _require(
-        set(profile) == {"format", "mode", "board_sha256", "register", "loads"}
+        set(profile) - {"passive_open_contacts", "passive_resistance"}
+        == {"format", "mode", "board_sha256", "register", "loads"}
         and profile["format"] == "cec.thermal-joints.v1"
         and set(profile["board_sha256"]) == {"a", "b"},
         "joint_profile_fields",
@@ -35,6 +36,17 @@ def _inputs(profile):
     register = {k: joint.Mate(**v) for k, v in profile["register"].items()}
     joint._register(register)
     _require(profile["loads"].keys() == register.keys(), "joint_load_set_mismatch")
+    opened = profile.get("passive_open_contacts", [])
+    _require(
+        isinstance(opened, list)
+        and all(isinstance(k, str) and k in register for k in opened)
+        and len(set(opened)) == len(opened),
+        "joint_passive_open_set",
+    )
+    if "passive_resistance" in profile:
+        from cec_thermal_passive import validate_curves
+
+        validate_curves(profile["passive_resistance"], profile["loads"])
     return register
 
 
@@ -166,6 +178,21 @@ def _prepare_feedback(study, H, elements, losses):
         _require(H["mask"][planar].all(), "joint_inactive_electrical_site:" + net)
         states[net] = mesh, bc, planar, wall_projection(grid, H["rim"], mesh)
 
+    def system(net, temperature):
+        mesh, bc, planar, (a, b, weights, links) = states[net]
+        wall_t = np.bincount(links, weights=weights * (temperature[a] + temperature[b]) / 2)
+        A, rho, wr = fem.system(mesh, m["plating_um"], temperature[planar], wall_t)
+
+        def finish(v, boundary, watts):
+            record, _, joule, wall, _ = fem.account(mesh, boundary, A, rho, wr, v)
+            record["lateral_copper"] = spreading(H, mesh, planar, joule)
+            np.add.at(watts, planar, joule)
+            for idx in (a, b):
+                np.add.at(watts, idx, wall[links] * weights / 2)
+            return record
+
+        return A, bc, finish
+
     def update(temperature):
         watts = fixed.copy()
         fields = {}
@@ -188,7 +215,7 @@ def _prepare_feedback(study, H, elements, losses):
         )
         return watts[H["mask"]], fields
 
-    return update, fixed[H["mask"]]
+    return update, fixed[H["mask"]], system
 
 
 def _electrical(p, field):
@@ -331,12 +358,13 @@ def _plate(study, register, index, log, *, parent=None, offset=(0, 0)):
         else _elements(study, row, log, index == len(m["runs"]) - 1)
     )
     losses = {}
-    update, fixed = _prepare_feedback(study, H, elements, losses)
+    update, fixed, system = _prepare_feedback(study, H, elements, losses)
     return dict(
         elements=elements,
         losses=losses,
         cut_cells=H["cut_cells"],
         update=update,
+        system=system,
         fixed=fixed,
         currents=s["net_currents"],
         pitch=row["pitch_mm"],
@@ -488,7 +516,7 @@ def run(workspace, args, out):
         mode=profile["mode"],
         release_authority=False,
         qualified=False,
-        scope="Steady contact sensitivity. Copper losses updated, fixed prescribed branches and hot joint resistance. "
+        scope="Prescribed steady controls plus a passive electrothermal comparison. "
         "All original grid, limit and release holds remain in force.",
         status="incomplete",
         sources={},
@@ -545,6 +573,11 @@ def run(workspace, args, out):
             data["runs"].append(result)
             save()
             checks.review(result, plates, studies, register, profile["loads"], index, log, save)
+            if index == len(grids) - 1:
+                from .thermal_joint_feedback import review
+
+                data["feedback"] = {}
+                review(data["feedback"], studies, plates, result, profile, log, save, verify)
             del plates
             verify()
             data.pop("current_grid_mm")
@@ -556,8 +589,11 @@ def run(workspace, args, out):
             for name in ("a", "b")
             if data["coupled_checks"][name]["limit_findings"]
             or data["sources"][name]["summary"]["status"] == "limits_exceeded"
+            or data["feedback"]["limit_findings"][name]
         ]
         data["status"] = "limits_exceeded" if data["limits_exceeded"] else "review_required"
+        if not data["feedback"]["complete"] and not data["limits_exceeded"]:
+            data["status"] = "incomplete"
         verify()
         save()
     except Exception as exc:
@@ -572,5 +608,9 @@ def run(workspace, args, out):
         review_required=True,
         release_authority=False,
         completed_grids=len(grids),
-        worst_joint_C=data["joint_checks"]["worst_joint_C"],
+        feedback_complete=data["feedback"]["complete"],
+        feedback_findings=data["feedback"]["findings"],
+        worst_joint_C=max(
+            data["joint_checks"]["worst_joint_C"], data["feedback"]["worst_joint_C"] or -273.15
+        ),
     )
