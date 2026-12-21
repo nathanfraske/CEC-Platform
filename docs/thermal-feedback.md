@@ -12,10 +12,11 @@ required. All results are steady DC sensitivity estimates.
 | `runs`, `coupled_checks`, `joint_checks` | What happens at the specified branch loads? | Existing whole-board grid and independent phase controls, then fixed-loss, fixed-flux hotspot windows |
 | `feedback.passive_sheet` | Are those allocations plausible for passive contacts? | Solve for current sharing on the finest full sheets, retaining the mean-land thermal model |
 | `feedback.levels` | Do fitted planes, finite wall spreading and individual land temperatures change the result? | Solve both whole boards with fitted copper, distributed land conductances and the passive model, first at the base resolution and then with local factors 2, 3 and 4 |
-| `feedback.gap_control` | Does the dielectric grid still matter? | Keep the last metal mesh and reduce the target in-plane gap spacing by a factor of 1.5 on both boards |
+| `feedback.gap_control` | Does the in-plane dielectric grid still matter? | Keep the last metal mesh and depth sections, and reduce the target in-plane gap spacing by a factor of 1.5 on both boards |
+| `feedback.depth_control` | Can heat spread sideways soon enough below a narrow trace? | Keep the last metal mesh and original in-plane spacing, and double the number of sections through every gap |
 
 Read `feedback.complete`, `failures`, `findings`, `limit_findings`,
-`worst_rise_K` and `worst_joint_C`. Completion means all six cases ran.
+`worst_rise_K` and `worst_joint_C`. Completion means all seven cases ran.
 A partial run retains earlier results. An out-of-limit result stays
 blocking, including an exceedance unique to an added case. An incomplete
 comparison with an existing exceedance preserves `limits_exceeded` and
@@ -132,13 +133,19 @@ cross-section is nominal perimeter times plating thickness. Ring
 registration, layer depths, volume and connectivity must agree.
 Unflashed layers acquire no electrode. Through drills are required.
 
-One finite-volume plane represents each dielectric gap. Drilled area and
+Each dielectric gap initially has enough equal finite-volume sections
+to keep the depth step at or below the finest requested board pitch.
+Read `mesh.gap_sections` and `gap_depths_mm` in stack order. A single
+temperature halfway through a thick slab can force all the heat from a
+narrow land through a long column before it spreads laterally. Check
+both dielectric controls even when the copper results agree. Drilled area and
 the integrated triangular basis on every rectangular host partition
-foil-to-resin exchange. Each half-gap link uses kA divided by half the gap
-thickness. Uncovered regions conduct through the resin occupying the
+foil-to-resin exchange. Each link uses kA divided by the center distance,
+including a half step to the first dielectric cell. Uncovered regions conduct through the resin occupying the
 missing foil. Each gap also spreads heat laterally through supported
 substrate strips. The projected cooling split applies once across the
-exposed metal and remaining projected substrate. The model omits resin
+exposed metal and remaining projected substrate, with the remaining outer
+resin thickness in series with the ambient film. The model omits resin
 sidewall exchange, lateral spreading within resin replacing missing foil,
 bore fill, plating curvature corrections, separate mask and solder solids,
 and detailed airflow. Dielectric and copper conductivities retain the
@@ -194,3 +201,11 @@ operation. For a wall of uniform section A and length L with both ends
 held cold, compare R = ρL/A and the center rise I²RL/(8kA). This test
 uses full end electrodes and insulated wall sides. It does not validate
 the contact geometry of any real connector.
+
+The dielectric regression drives a spatial cosine at the upper surface
+of a slab with insulated sides. For spatial wavenumber s, slab thickness
+d, conductivity k and bottom heat transfer coefficient H, set
+β = H/(ks). The surface temperature amplitude per unit flux amplitude
+is (1 + β tanh(sd)) / [ks (tanh(sd) + β)]. Compare this value as depth
+spacing decreases while holding the in-plane grid fixed. This control
+detects a spreading error even when the integrated heat residual is small.

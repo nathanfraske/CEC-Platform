@@ -153,6 +153,10 @@ def test_fitted_local_feedback_is_global_and_retains_prior_results(tmp_path, mon
     for name in "ab":
         before = report["levels"][-1]["boards"][name]["mesh"]
         after = report["gap_control"]["boards"][name]["mesh"]
+        depth = report["depth_control"]["boards"][name]["mesh"]
+        assert depth["gap_nodes"] == 2 * before["gap_nodes"]
+        assert after["gap_sections"] == before["gap_sections"]
+        assert depth["metal_nodes"] == before["metal_nodes"]
         assert (
             after["gap_nodes"] > before["gap_nodes"]
             and after["metal_nodes"] == before["metal_nodes"]

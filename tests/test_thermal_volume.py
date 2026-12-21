@@ -183,12 +183,13 @@ def test_through_foil_gradient_and_distributed_gap_match_series_resistance():
     v = metal(m, [("top", foil, {}, {})])
     A, cooling, g, cells = assemble(m, [v], [0], 0.4, 20.0, 0.0, lambda *x: None)
     area = foil.area * 1e-6
-    assert cooling.sum() == pytest.approx(area * 20)
+    assert g.gap_sections == [2]
+    assert cooling.sum() == pytest.approx(area / (1 / 20 + (0.000125 + 2 * OZ_M) / K_FR4))
     x = v.xyz[:, 2]
     q = np.zeros(A.shape[0])
     q[v.i] = v.g * OZ_M / area
     t = spsolve(A, q)
-    expected = (1 / 20 + 0.00025 / K_FR4 + OZ_M / K_CU) / area
+    expected = (1 / 20 + (0.0005 + 2 * OZ_M) / K_FR4 + OZ_M / K_CU) / area
     np.testing.assert_allclose(t[: v.n][x < 1e-9], expected, rtol=1e-8)
     assert t[: v.n].max() - t[: v.n].min() == pytest.approx(OZ_M / (area * K_CU), rel=5e-7)
     assert t @ cooling == pytest.approx(1)
@@ -253,3 +254,30 @@ def test_finite_rim_spreading_and_hotter_wall_change_the_solved_loss():
         assert q[v.foil_nodes :].sum() > 0
         results.append(row["total_W"])
     assert results[1] > results[0]
+
+
+def test_lateral_spreading_in_thick_resin_converges_to_separated_solution():
+    # Insulated sides. Apply a spatial Fourier mode to the top of a
+    # 1 mm dielectric, with a Robin boundary on the lower resin surface.
+    # A single plane can balance perfectly while missing this mode.
+    m = model(gap=1.0)
+    m["domain"] = sh.box(0, 0, 4, 0.03125)
+    k = 4 * math.pi / 0.004
+    h = 3000.0
+    H = 1 / (1 / h + 2 * OZ_M / K_FR4)
+    ratio = H / (K_FR4 * k)
+    exact = (1 + ratio * math.tanh(k * 0.001)) / (K_FR4 * k * (math.tanh(k * 0.001) + ratio))
+    errors = []
+    for n in (1, 2, 4, 8, 16, 32):
+        A, _, g, cells = assemble(m, [], [], 0.015625, h, 0.0, lambda *a: None, z_pitch=1 / n)
+        assert g.gap_sections == [n]
+        wave = np.cos(k * np.array([g.point(int(i))[0] for i in cells]) * 1e-3)
+        q = np.zeros(A.shape[0])
+        q[: len(wave)] = wave * g.area
+        t = spsolve(A, q)
+        # From the first control volume center to the loaded surface.
+        gain = wave @ t[: len(wave)] / (wave @ wave) + 0.001 / (2 * n * K_FR4)
+        errors.append(abs(gain / exact - 1))
+        assert np.linalg.norm(A @ t - q) < 1e-14
+    assert errors[0] > 0.8 and errors[-1] < 0.002
+    assert all(b < a for a, b in zip(errors, errors[1:]))

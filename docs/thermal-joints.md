@@ -81,7 +81,8 @@ voltage loss per interface, signed flux, iterations and residuals.
 tests to the updated fields. Each board circuit drop still ends at
 its terminals. Report the separate mating drops in the appropriate
 external circuit. The prescribed runs retain the declared blade currents.
-Read `feedback.passive_sheet`, `feedback.levels` and `feedback.gap_control`
+Read `feedback.passive_sheet`, `feedback.levels`, `feedback.gap_control`
+and `feedback.depth_control`
 for the separately solved currents. Check `feedback.complete`, `failures`,
 `findings` and `limit_findings` even when the original runs completed.
 
@@ -94,7 +95,7 @@ operation can report `limits_exceeded`. Every result requires review.
 
 The command runs the following prescribed checks automatically. Allow time for
 **17 paired solves per pitch** including the raw run, followed by local
-solves on the final pitch and six more coupled sensitivity cases. One
+solves on the final pitch and seven more coupled sensitivity cases. One
 pitch alone cannot establish convergence.
 
 1. Each board uses four grid origins displaced toward decreasing X or Y by

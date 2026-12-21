@@ -129,8 +129,8 @@ def substrate(model, size):
     return g, host, cells, area, edges
 
 
-def assemble(model, solids, offsets, size, h, top, log):
-    """One dielectric midplane per gap, no parallel copy of foil or wall metal."""
+def assemble(model, solids, offsets, size, h, top, log, *, z_pitch=None, depth_factor=1):
+    """Drilled finite volumes in each gap. Keep XY and depth controls independent."""
     layers = list(model["z"])
     gaps = np.array([model["gaps"][a, b] for a, b in zip(layers, layers[1:])]) * 1e-3
     cu = np.array([model["oz"][layer] * OZ_M for layer in layers])
@@ -146,18 +146,43 @@ def assemble(model, solids, offsets, size, h, top, log):
     )
     grid, host, cells, area, edges = substrate(model, size)
     metal = sum(s.n for s in solids)
-    resin = len(cells) * len(gaps)
+    # Bound the normal distance to the surface before attaching narrow
+    # copper. A single cell through a thick gap forces all heat to travel
+    # half the board thickness before it can spread sideways.
+    dz_target = size if z_pitch is None else z_pitch
+    _check(
+        math.isfinite(dz_target) and dz_target > 0 and depth_factor in (1, 2),
+        "volume_depth_resolution",
+    )
+    ratio = gaps * 1000 / dz_target
+    _check(ratio.max() <= 256, "volume_depth_budget")
+    counts = np.maximum(1, np.ceil(ratio - 1e-12).astype(int)) * depth_factor
+    resin = len(cells) * int(counts.sum())
+    _check(metal + resin <= 2400000, "volume_dielectric_node_budget")
+    first = np.cumsum(counts) - counts
+    last = first + counts - 1
+    dz = gaps / counts
+    grid.gap_sections = counts.tolist()
+    grid.gap_depths_mm = (dz * 1000).tolist()
+    grid.z_planes = [
+        (k, model["z"][layers[k]] + cu[k] / 2 + (j + 0.5) * dz[k])
+        for k, count in enumerate(counts)
+        for j in range(count)
+    ]
+    series_reduction = 0.0
     cooling = np.zeros(metal + resin)
     missing = np.tile(area, (len(layers), 1))
-    by_gap = metal + np.arange(resin, dtype=np.int32).reshape(len(gaps), len(cells))
+    by_gap = metal + np.arange(resin, dtype=np.int32).reshape(-1, len(cells))
     links = []
 
     def connect(i, j, g):
         links.append((i.astype(np.int32, copy=False), j.astype(np.int32, copy=False), g))
 
-    for i, gap in enumerate(gaps):
+    for i, (k, _) in enumerate(grid.z_planes):
         for x, y, v in edges:
-            connect(by_gap[i, x], by_gap[i, y], K_FR4 * gap * v)
+            connect(by_gap[i, x], by_gap[i, y], K_FR4 * dz[k] * v)
+        if i > first[k]:
+            connect(by_gap[i - 1], by_gap[i], K_FR4 * area / dz[k])
     # Compress repeated vertex/host links before assembling the global matrix.
     for index, layer in enumerate(layers):
         rows = []
@@ -189,20 +214,31 @@ def assemble(model, solids, offsets, size, h, top, log):
                         (weights, (ids, nodes)), shape=(len(area), metal)
                     ).tocoo()
                     connect(
-                        by_gap[gap, contact.row],
+                        by_gap[first[gap] if gap == index else last[gap], contact.row],
                         contact.col,
-                        contact.data * (2 * K_FR4 / gaps[gap]),
+                        contact.data * (2 * K_FR4 / dz[gap]),
                     )
                 else:
                     np.add.at(cooling, nodes, weights * side_h)
         # Only the uncovered projected area crosses a resin-filled foil
         # level. No fictitious z link between unflashed copper layers.
         if index in (0, len(layers) - 1):
-            cooling[by_gap[0 if index == 0 else -1]] += missing[index] * side_h
+            surface = 0 if index == 0 else -1
+            # Eliminate the free outer resin surface between the outer
+            # control volume and the specified ambient film.
+            distance = dz[surface] / 2 + cu[index]
+            eff = side_h / (1 + side_h * distance / K_FR4)
+            cooling[by_gap[surface]] += missing[index] * eff
+            series_reduction += missing[index].sum() * (side_h - eff)
         else:
-            distance = (gaps[index - 1] + gaps[index]) / 2 + cu[index]
-            connect(by_gap[index - 1], by_gap[index], missing[index] * K_FR4 / distance)
-    _check(math.isclose(cooling.sum(), h * area.sum(), rel_tol=1e-8), "volume_cooling_area")
+            distance = (dz[index - 1] + dz[index]) / 2 + cu[index]
+            connect(
+                by_gap[last[index - 1]], by_gap[first[index]], missing[index] * K_FR4 / distance
+            )
+    _check(
+        math.isclose(cooling.sum() + series_reduction, h * area.sum(), rel_tol=1e-8),
+        "volume_cooling_area",
+    )
     i, j, v = [np.concatenate(group) for group in zip(*links)]
     L = laplacian(len(cooling), i, j, v)
     blocks = [s.L for s in solids] + [sp.csr_matrix((resin, resin))]

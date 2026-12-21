@@ -57,12 +57,20 @@ def _assess(studies, report, stage, case):
                 changes = compare_origins(last, row)
                 if last["peak_layer"] != row["peak_layer"]:
                     changes.append("peak_layer_changed")
-                if stage == "gap_control":
+                if stage in ("gap_control", "depth_control"):
                     if any(
                         row["mesh"][k] != last["mesh"][k]
                         for k in ("prisms", "metal_nodes", "wall_nodes", "centers_mm", "factor")
                     ):
                         raise ValueError("gap_control_metal_changed:" + side)
+                    prev = last["mesh"]
+                    if stage == "depth_control":
+                        if row["mesh"]["gap_spacing_mm"] != prev["gap_spacing_mm"] or row["mesh"][
+                            "gap_sections"
+                        ] != [2 * n for n in prev["gap_sections"]]:
+                            raise ValueError("depth_control_registration:" + side)
+                    elif row["mesh"]["gap_sections"] != prev["gap_sections"]:
+                        raise ValueError("gap_control_depth_changed:" + side)
                     if row["mesh"]["gap_nodes"] <= last["mesh"]["gap_nodes"]:
                         changes.append("gap_resolution_not_increased")
                 elif row["mesh"]["local_prisms"] <= last["mesh"]["local_prisms"]:
@@ -102,14 +110,10 @@ def review(report, studies, parents, raw, profile, log, save, verify):
         scope="Fixed external loads. Full temperature feedback on both boards at each local metal refinement. Open contacts retain thermal conductance.",
     )
     centers = [[raw["boards"][name]["peak_mm"]] for name in "ab"]
-    for step in (0, 1, *FACTORS, None):
-        control = step is None
+    for step in (0, 1, *FACTORS, "gap_control", "depth_control"):
+        control = isinstance(step, str)
         factor = FACTORS[-1] if control else step
-        stage = (
-            "gap_control"
-            if control
-            else ("passive_sheet" if not factor else "fitted_" + str(factor))
-        )
+        stage = step if control else ("passive_sheet" if not factor else "fitted_" + str(factor))
         report["current_stage"] = stage
         verify()
         save()
@@ -125,7 +129,8 @@ def review(report, studies, parents, raw, profile, log, save, verify):
                         factor,
                         report["levels"][-1]["boards"][s["side"]]["mesh"]["centers_mm"],
                         log,
-                        gap_factor=1.5,
+                        gap_factor=1.5 if stage == "gap_control" else 1,
+                        depth_factor=2 if stage == "depth_control" else 1,
                     )
                     for s, p in zip(studies, parents, strict=True)
                 ]
@@ -146,7 +151,7 @@ def review(report, studies, parents, raw, profile, log, save, verify):
             )
             _assess(studies, report, stage, case)
             if control:
-                report["gap_control"] = case
+                report[stage] = case
             elif factor:
                 report["levels"].append(dict(factor=factor, **case))
             else:

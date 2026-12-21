@@ -102,7 +102,7 @@ def _fixed(study, solids, offsets, n):
     return fixed
 
 
-def plate(study, parent, factor, centers, log, *, gap_factor=1):
+def plate(study, parent, factor, centers, log, *, gap_factor=1, depth_factor=1):
     model, m = study["model"], study["mesh"]
     pitch = parent["pitch"]
     size = min(pitch, 0.4)
@@ -128,7 +128,15 @@ def plate(study, parent, factor, centers, log, *, gap_factor=1):
         n += volume.n
     log("volume copper", study["side"], factor, n, "nodes")
     A, cooling, g, cells = assemble(
-        model, solids, offsets, pitch / gap_factor, m["combined_h"], m["top_fraction"], log
+        model,
+        solids,
+        offsets,
+        pitch / gap_factor,
+        m["combined_h"],
+        m["top_fraction"],
+        log,
+        z_pitch=pitch,
+        depth_factor=depth_factor,
     )
     total = A.shape[0]
     fixed = _fixed(study, solids, offsets, total)
@@ -147,6 +155,9 @@ def plate(study, parent, factor, centers, log, *, gap_factor=1):
     rise = np.full(total, parent["solution"].mean())
     info = dict(
         gap_factor=gap_factor,
+        depth_factor=depth_factor,
+        gap_sections=g.gap_sections,
+        gap_depths_mm=g.gap_depths_mm,
         prisms=sum(s.triangles for s in solids),
         metal_nodes=n,
         wall_nodes=sum(s.n - s.foil_nodes for s in solids),
@@ -185,10 +196,11 @@ def plate(study, parent, factor, centers, log, *, gap_factor=1):
             material = "wall" if j >= v.foil_nodes else "foil"
             layer = v.layers[np.argmin(abs(layer_z - z))]
         else:
-            depth, cell = divmod(peak - n, len(cells))
+            plane, cell = divmod(peak - n, len(cells))
             x, y = g.point(int(cells[cell]))
+            depth, z_m = g.z_planes[plane]
             a, b = list(model["z"])[depth : depth + 2]
-            z = layer_z[depth] + model["oz"][a] * fem.OZ_M * 500 + model["gaps"][a, b] / 2
+            z = z_m * 1000
             material, layer = "dielectric", a + "/" + b
         bins = defaultdict(float)
         wall_peaks = []
