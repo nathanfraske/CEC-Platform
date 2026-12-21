@@ -50,7 +50,7 @@ def intervals(shape, origin, spacing, ns, rays, axis, offset=(0, 0)):
     )
 
 
-def strips(shape, origin, spacing, dims, rays, axis, offset=(0, 0)):
+def strips(shape, origin, spacing, dims, rays, axis, offset=(0, 0), *, exterior=None):
     nx, ny = dims[axis], dims[1 - axis]
     rows, lo, hi = intervals(shape, origin, spacing, ny, rays, axis, offset)
     lo, hi = lo.clip(0, nx), hi.clip(0, nx)
@@ -68,6 +68,21 @@ def strips(shape, origin, spacing, dims, rays, axis, offset=(0, 0)):
     # Strict interior support at both ends. Point-only contacts carry no strip.
     a = np.floor(lo + 0.5).astype(int)
     b = np.maximum(a, np.ceil(hi - 1.5).astype(int))
+    if exterior is not None:
+        # A half-cell phase can put a centre exactly on the physical
+        # outside edge. Use its one-sided interior trace only there. The
+        # entire centre-to-centre strip must still be in one interval.
+        # Never extend an interval ending at a slot, void or foil gap.
+        for edge, coord in enumerate(exterior):
+            x = (coord - origin[axis]) / spacing[axis] - offset[axis]
+            i = round(x - 0.5)
+            if not 0 <= i < nx or abs(x - i - 0.5) > 1e-10:
+                continue
+            if edge == 0:
+                a[(lo == x) & (hi > i + 1.5)] = i
+            else:
+                b[(hi == x) & (lo < i - 0.5)] = i
+        b = np.maximum(a, b)
     faces = integrate(a, b, False)
     frac = integrate(lo.astype(int), hi.astype(int), True)
     if (faces > 1 + 1e-9).any() or (frac > 1 + 1e-9).any() or (frac < -1e-9).any():
@@ -76,7 +91,7 @@ def strips(shape, origin, spacing, dims, rays, axis, offset=(0, 0)):
 
 
 class Grid:
-    def __init__(self, domain, order, size, *, window=None):
+    def __init__(self, domain, order, size, *, window=None, clip_outline=False):
         self.cuts = None
         x, y, u, v = domain.bounds
         self.origin = (x, y)
@@ -89,7 +104,13 @@ class Grid:
             self.frame, self.step, self.offset, self.dims = window
             lo = self.frame + np.asarray(self.step) * self.offset
             hi = lo + np.asarray(self.step) * self.dims
-            if not np.allclose([*lo, *hi], domain.bounds, rtol=0, atol=1e-12):
+            if clip_outline:
+                # Keep the original material boundary on a padded lattice.
+                # Only the computational window may extend beyond the PCB.
+                if (lo > np.array([x, y]) + 1e-12).any() or (hi < np.array([u, v]) - 1e-12).any():
+                    raise ValueError("phase_window_truncates_domain")
+                self.origin = tuple(lo)
+            elif not np.allclose([*lo, *hi], domain.bounds, rtol=0, atol=1e-12):
                 raise ValueError("phase_window_bounds_changed")
         self.area = self.step[0] * self.step[1] * 1e-6
         self.n = self.dims[0] * self.dims[1]
@@ -115,6 +136,13 @@ class Grid:
             self.origin[0] + (x + 0.5) * self.step[0],
             self.origin[1] + (y + 0.5) * self.step[1],
         ]
+
+    def boxes(self, i, j):
+        """Adjacent cells share identical vertices in the parent scanline frame."""
+        x, y = self.frame
+        dx, dy = self.step
+        u, v = i + self.offset[0], j + self.offset[1]
+        return sh.box(x + u * dx, y + v * dy, x + (u + 1) * dx, y + (v + 1) * dy)
 
 
 def rim_cells(grid, h, mask):
@@ -160,8 +188,7 @@ def contact(grid, shape, layer, active):
         np.arange(max(0, math.floor((y - y0) / dy)), min(ny, math.ceil((t - y0) / dy))),
     )
     cells = (j * nx + i).ravel()
-    xp, yp = x0 + i.ravel() * dx, y0 + j.ravel() * dy
-    boxes = sh.box(xp, yp, xp + dx, yp + dy)
+    boxes = grid.boxes(i.ravel(), j.ravel())
     area = sh.area(sh.intersection(boxes, shape))
     used = area > 0
     cells, area = cells[used], area[used]
@@ -172,12 +199,12 @@ def contact(grid, shape, layer, active):
     return cells + grid.layers.index(layer) * grid.n, area / area.sum()
 
 
-def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
+def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None, clip_outline=False):
     from cec_thermal_cut_cells import CutCells, recover_unsampled
     from cec_thermal_planes import pierce
 
     layers = list(model["z"])
-    grid = Grid(model["domain"], layers, size, window=window)
+    grid = Grid(model["domain"], layers, size, window=window, clip_outline=clip_outline)
     nx, ny = grid.dims
     step = grid.step
     holes = model["holes"]
@@ -186,8 +213,27 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
     substrate, _ = pierce(model["domain"], holes, layers[0])
 
     def sample(shape):
-        ex, fx = strips(shape, grid.frame, step, grid.dims, rays, 0, grid.offset)
-        ey, fy = strips(shape, grid.frame, step, grid.dims, rays, 1, grid.offset)
+        bounds = model["domain"].bounds if clip_outline else None
+        ex, fx = strips(
+            shape,
+            grid.frame,
+            step,
+            grid.dims,
+            rays,
+            0,
+            grid.offset,
+            exterior=bounds[::2] if bounds else None,
+        )
+        ey, fy = strips(
+            shape,
+            grid.frame,
+            step,
+            grid.dims,
+            rays,
+            1,
+            grid.offset,
+            exterior=bounds[1::2] if bounds else None,
+        )
         return ex.ravel(), ey.ravel(), ((fx + fy) * 0.5).ravel().clip(0, 1)
 
     sx, sy, coverage = sample(substrate)
@@ -222,6 +268,8 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
         cols.append(np.asarray(j[ok], dtype=np.int32))
         values.append(v[ok])
 
+    lateral_copper = np.zeros((len(layers), grid.n), dtype=bool)
+    components = np.empty(lateral_copper.shape, dtype=np.int32)
     previous = None
     for index, name in enumerate(layers):
         ex, ey, frac = sample(foils[name])
@@ -229,6 +277,7 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
             frac[recovered] = sh.area(sh.intersection(foils[name], fragments)) / (grid.area * 1e6)
         check_area(name, foils[name], frac)
         planar = base + index * grid.n
+        links = []
         for offset, back, face, aspect in [
             (1, sx, ex, step[1] / step[0]),
             (nx, sy, ey, step[0] / step[1]),
@@ -236,8 +285,20 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
             if (face > back + 1e-8).any():
                 raise ValueError("unsupported_heat_face:" + name)
             g = (K_FR4 * widths[index] * back + (K_CU - K_FR4) * cu[index] * face) * aspect
-            g *= retained & np.roll(retained, -offset)
+            keep = retained & np.roll(retained, -offset)
+            supported = (face > 0) & keep
+            lateral_copper[index] |= supported | np.roll(supported, offset)
+            src = np.flatnonzero(supported)
+            links.append((src, src + offset))
+            g *= keep
             add(planar, planar + offset, g)
+        # Each foil separately. Do not let dielectric or barrel conduction
+        # reconnect a sheet split by the transverse strip quadrature.
+        i, j = (np.concatenate(group) for group in zip(*links))
+        graph = sp.csr_matrix((np.ones(len(i), bool), (i, j)), shape=(grid.n, grid.n))
+        _, components[index] = sp.csgraph.connected_components(graph, directed=False)
+        components[index] += index * grid.n
+        del graph, links, i, j
         if previous is not None:
             # Effective area for a half-foil applies the sampled copper fraction.
             gap = model["gaps"][layers[index - 1], name] * 1e-3
@@ -282,6 +343,8 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
     )
     return dict(
         grid=grid,
+        lateral_copper=lateral_copper.ravel(),
+        copper_components=components.ravel(),
         L=L,
         mask=mask,
         area=grid.area * cuts.aggregate(coverage),
@@ -294,6 +357,76 @@ def assemble(model, foils, sources, size, rays, wall_um, log, *, window=None):
         rim=rim,
         contacts=contacts,
         area_errors=errs,
+    )
+
+
+def spreading(H, mesh, planar, joule):
+    """Witness missing in-plane heat paths on a connected, loaded sheet.
+
+    A cell can have active substrate, foil area and positive Joule input
+    but no copper conductance to any in-layer neighbour. A narrow diagonal
+    can do this at every sampled origin. Check the actual retained operator.
+    """
+    grid = H["grid"]
+    unsupported = ~H["lateral_copper"][planar] & (joule > 0)
+    count = 0
+    splits = []
+    samples = []
+    watts = []
+    for sheet, start, end in mesh["sheet_ranges"]:
+        sites = planar[start:end]
+        missing = unsupported[start:end]
+        # One isothermal host needs no lateral connection within this
+        # sheet. Never join unrelated islands or borrow another layer.
+        if not len(sites) or np.all(sites == sites[0]):
+            continue
+        # Even if every loaded cell has a neighbour, the thermal stencil
+        # may represent a single electrical sheet as several disjoint runs.
+        active = joule[start:end] > 0
+        labels = H["copper_components"][sites[active]]
+        if labels.size and labels.min() != labels.max():
+            ids, first, inv = np.unique(labels, return_index=True, return_inverse=True)
+            power = np.bincount(inv.ravel(), weights=joule[start:end][active])
+            largest = np.argsort(-power, kind="stable")
+            splits.append(
+                dict(
+                    sheet=sheet,
+                    layer=grid.layers[int(sites[0]) // grid.n],
+                    loaded_components=len(ids),
+                    outside_largest_W=float(power[largest[1:]].sum()),
+                    examples=[
+                        dict(cell_mm=grid.point(int(k)), component_W=float(power[t]))
+                        for t, k in zip(largest[:3], sites[active][first[largest[:3]]])
+                    ],
+                )
+            )
+        if not missing.any():
+            continue
+        cells, inv = np.unique(sites[missing], return_inverse=True)
+        w = np.bincount(inv.ravel(), weights=joule[start:end][missing])
+        count += len(cells)
+        watts.append(float(w.sum()))
+        for i in np.argsort(-w, kind="stable")[:8]:
+            k = int(cells[i])
+            samples.append(
+                dict(
+                    sheet=sheet,
+                    layer=grid.layers[k // grid.n],
+                    cell_mm=grid.point(k),
+                    sheet_loss_W=float(w[i]),
+                )
+            )
+    total = math.fsum(watts)
+    split = math.fsum(row["outside_largest_W"] for row in splits)
+    return dict(
+        cells_by_sheet=count,
+        unresolved_W=total,
+        fraction_of_sheet_loss=total / float(joule.sum()) if total else 0.0,
+        examples=sorted(samples, key=lambda x: -x["sheet_loss_W"])[:8],
+        split_sheets=len(splits),
+        outside_largest_W=split,
+        split_examples=sorted(splits, key=lambda x: -x["outside_largest_W"])[:8],
+        review=max(total, split) > 1e-12,
     )
 
 
@@ -403,6 +536,7 @@ def coupled(
                 mesh, bc, wall_um, amb + temp[idx], amb + wall_temp, backend=electrical_backend
             )
             row["target_edge_mm"] = target
+            row["lateral_copper"] = spreading(H, mesh, idx, joule)
             if phase_check or refine:
                 losses[name] = mesh, joule, wall
             nets[name] = row

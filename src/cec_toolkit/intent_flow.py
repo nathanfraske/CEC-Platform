@@ -55,7 +55,7 @@ def _topology(data, paths):
     require(isinstance(loops, dict) and loops, "Transport requires named, closed circuits")
     used, devices, links, sources = set(), {}, {}, {}
     for name, loop in loops.items():
-        fields(loop, "out back max_A external_load max_loop_drop_mV", name)
+        fields(loop, "out back max_A external_load external_source max_loop_drop_mV", name)
         if "max_loop_drop_mV" in loop:
             number(loop["max_loop_drop_mV"], name + ".max_loop_drop_mV")
         number(loop.get("max_A"), name + ".max_A", positive=True)
@@ -82,6 +82,13 @@ def _topology(data, paths):
                 expected = names(loop["external_load"], name + ".external_load")
                 require(
                     expected == [ref, _device(start)], f"Wrong external load terminals at {name}"
+                )
+            elif i == len(legs) - 1 and "external_source" in loop:
+                # Name both external pairs positive first. At the source the
+                # walk arrives on the return leg and leaves on the positive.
+                expected = names(loop["external_source"], name + ".external_source")
+                require(
+                    expected == [_device(start), ref], f"Wrong external source terminals at {name}"
                 )
             else:
                 require(ref == _device(start), f"Open equipment chain at {name}/{key}")

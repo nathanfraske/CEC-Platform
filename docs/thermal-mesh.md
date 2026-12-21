@@ -2,6 +2,67 @@
 
 Use `board_thermal_mesh` to study a declared closed DC path through saved, drilled copper and to estimate steady board temperature. It is a diagnostic. Keep native DRC, independent refill, [pour checks](pcb-review.md), isolation cuts, ordinary thermal receiving and device qualification in force. A completed run may exceed limits. Every result has `release_authority=false`.
 
+For two PCBs joined by removable contacts, use the separate
+[joint coupling API](thermal-joints.md) with a reviewed mating register
+and both compiled current ledgers. The `board_thermal_joints` command
+tests all 16 pairs of grid origins per pitch and refines the two coupled
+hot spots independently.
+
+Check `fields[net].lateral_copper` on each full board solve, including
+the paired shifts. A thin diagonal may conduct electrically while none
+of the horizontal or vertical thermal strips span two cell centers.
+Grid origins can then agree for the same wrong reason. On each connected
+sheet whose Joule centroids occupy multiple thermal hosts, the audit
+counts deposition at hosts without **any** in-plane copper face on that
+layer. It also labels the connected components of that foil's retained
+copper links. A stepped trace can break between two internally connected
+groups. Even a straight trace on a cell boundary can split into parallel
+rows without transverse links. `outside_largest_W` sums the loss outside
+each sheet's most heavily loaded group. It can overlap `unresolved_W`.
+Never add these two numbers or interpret either as a temperature error.
+Over 10⁻¹² W per net on either test puts grid sensitivity under review.
+The report lists example locations in board coordinates. Those watts
+remain in the thermal solve and can spread through the substrate. This
+witness identifies absent direct links. A surviving link could still
+belong to nearby copper in a mixed cell or underestimate a trace width.
+Use a finer or conforming model to resolve the affected region.
+
+## Heat accounting in related tools
+
+The separate `cec_thermal_scenarios` joint screen uses assumed contact
+statistics. Its Monte Carlo pass fraction counts both rise and absolute
+temperature at the specified ambient distribution. It is a simulated
+fraction without a population confidence bound. Contact spread can move
+current away from a hot joint. The CV search scans by 0.05 by default,
+then refines the first observed crossing bracket. Partial-seat thresholds
+use 128 logarithmic intervals and follow the same ambient and contact
+specification as the sweep. A blank threshold means no sampled crossing.
+Narrower excursions, common resistance shifts and overloaded neighbours
+need separate checks. The adiabatic pulse estimate integrates linear
+resistivity between the specified starting temperature and solidus using
+the same 20 °C reference at both ends. It cannot establish protection
+clearing, arc energy, or fault safety.
+
+The sheet solver uses the same signed surface law in its nonlinear
+iteration and energy ledger. Natural convection scales with
+`(T − Ta) |T − Ta|^0.25` and radiation uses absolute temperatures.
+A cold fixture can draw heat from ambient air. This symmetric extension
+uses the same convection coefficient in both directions. Orientation,
+condensation and radiative surroundings other than ambient need separate
+evidence. The cable fin helper also allows exchange when the base is
+at ambient and the far end is hotter or colder. The layered studies
+use their declared combined coefficient independently of these helpers.
+
+For the buck source estimator, use `efficiency_U3` with
+`efficiency_basis_U3 = "total_input"` for a loaded output-to-total-input
+power ratio that includes quiescent draw. Supply matching `vout_U3_V`
+and `i_load_U3_A` at that operating point. The default `"excluding_iq"`
+keeps the existing conversion estimate plus typical quiescent loss.
+Use the actual component reference in each key. Reconcile input pins,
+inductor, copper, shunts and other losses inside the measurement boundary
+before assigning watts to individual parts. A measured total alone
+cannot locate those losses on the board.
+
 ## Run a study
 
 1. Run `board_intent`, `board_thermal` or `bulk_receive` on the project. Keep the exact checked PCB and its compiled `design-intent.json` together. Recompile after any change. A failed supported mode lists these inputs in `thermal.mesh_follow_up`.

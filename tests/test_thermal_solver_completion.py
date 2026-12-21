@@ -36,6 +36,34 @@ def test_uniform_nonlinear_known_root():
     np.testing.assert_allclose(result, 45.0, atol=1e-6)
 
 
+@pytest.mark.parametrize("nonlinear", [True, False])
+@pytest.mark.parametrize("ambient,chassis", [(25., 10.), (25., 25.), (25., 50.)])
+def test_signed_cooling_matches_uniform_surface_balance(nonlinear, ambient, chassis):
+    from scipy.optimize import brentq
+    from cec_thermal_domain import ledger
+
+    grid = thermal.Grid(0, 0, 100, 100, 50)
+    power = np.full((2, 2), 20.)
+    case = np.full_like(power, .05)
+    def balance(t):
+        d = t - ambient
+        face = (1.4 * abs(d) ** .25 * d + .9 * 5.67e-8 *
+                ((t + 273.15)**4 - (ambient + 273.15)**4)) if nonlinear else 15*d
+        return (face + 2*d - 20) * .01 + .2 * (t - chassis)
+
+    T = thermal._thermal_solve(np.full_like(power, .01), power, grid, ambient,
+        nonlinear=nonlinear, t_chassis=chassis, contact_G=case,
+        additional_h_W_m2K=2, backend="cpu", tol=1e-9)
+    np.testing.assert_allclose(T, brentq(balance, 0, 80), atol=1e-7)
+    result = ledger(T, grid, np.ones_like(power, bool), ambient, nonlinear=nonlinear,
+        h_eff=15, c_nat=1.4, eps_rad=.9, sigma=5.67e-8, extra_h=2, case_G=case,
+        case_T=chassis, mount_cells=[], mount_G=0, copper_W=.2, component_W=0)
+    loss = thermal._total_loss_W(T, grid, ambient, nonlinear=nonlinear, additional_h_W_m2K=2)
+    assert loss == pytest.approx(result["convection_W"] + result["radiation_W"])
+    assert abs(result["residual_W"]) < 1e-8 and result["balanced"]
+    assert (loss < 0) == (chassis < ambient)
+
+
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
 def test_nonfinite_solver_output_never_becomes_ambient(value):
     grid, k, q = inputs()

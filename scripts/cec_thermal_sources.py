@@ -358,7 +358,8 @@ LDO_SPECS = {
 # ---- Buck converters ---------------------------------------------------------------
 # TLV62569 efficiency is operating-point dependent and the datasheet curves are
 # typical, not guaranteed minima.  Use an explicit conservative 85% design floor for
-# heat injection; callers can override it with a measured efficiency.  The floor is
+# heat injection. For measured Pout/Pin use efficiency_basis_<ref>=total_input.
+# The legacy estimate treats efficiency as excluding controller Iq. The floor is
 # deliberately marked unverified so it cannot be mistaken for a manufacturer limit.
 BUCK_SPECS = {
     "TLV62569": {
@@ -692,15 +693,33 @@ def _buck_power(comp, part, cfg):
     i_load = cfg.get("i_load_%s_A" % comp.ref,
                      cfg.get("i_3v3_logic_total_A", cfg.get("i_3v3_logic_misc_A")))
     efficiency = cfg.get("efficiency_%s" % comp.ref, spec["efficiency_floor"])
+    if not all(isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v)
+               for v in (vin, vout, i_load, efficiency)):
+        raise ValueError("finite numeric buck operating point required")
+    if vin <= 0 or vout <= 0 or i_load < 0:
+        raise ValueError("positive buck voltages and nonnegative load required")
     if not 0.0 < efficiency <= 1.0:
         raise ValueError("buck efficiency must be in (0,1]")
+    boundary = cfg.get("efficiency_basis_%s" % comp.ref, "excluding_iq")
     pout = vout * i_load
-    loss = pout * (1.0 / efficiency - 1.0) + vin * spec["iq_typ_A"]
-    basis = ("Pout*(1/eta-1)+Vin*Iq = %.2fV*%.6fA*(1/%.3f-1) + "
-             "%.2fV*%.2eA" % (vout, i_load, efficiency, vin, spec["iq_typ_A"]))
+    loss = pout * (1.0 / efficiency - 1.0)
+    basis = "Pout*(1/eta-1) = %.2fV*%.6fA*(1/%.3f-1)" % (vout, i_load, efficiency)
+    if boundary == "total_input":
+        required = ("efficiency_%s", "vout_%s_V", "i_load_%s_A")
+        if any(cfg.get(k % comp.ref) is None for k in required) or pout <= 0:
+            raise ValueError("total input efficiency requires an explicit loaded operating point")
+        note = "Total input efficiency includes Iq. Reconcile all losses inside the measured boundary before placing heat."
+    elif boundary == "excluding_iq":
+        loss += vin * spec["iq_typ_A"]
+        basis += " plus Vin*Iq = %.2fV*%.2eA" % (vin, spec["iq_typ_A"])
+        note = "Assumes conversion efficiency excludes Iq. Use total_input for inclusive input power."
+    else:
+        raise ValueError("unknown buck efficiency basis")
+    if not math.isfinite(pout) or not math.isfinite(loss):
+        raise ValueError("nonfinite buck power")
     return HeatSource(comp.ref, "buck", part, round(loss, 6), basis,
                       spec["citation"], unverified=True,
-                      note="85% efficiency floor is a conservative design assumption; replace with measured loss")
+                      note=note)
 
 
 def _led_power(refs, cfg):

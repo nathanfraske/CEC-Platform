@@ -1001,7 +1001,7 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
     """Steady screened-Poisson with NONLINEAR vertical loss:
         -div(klat grad T) + q_loss(T) = Qareal
     Linear face: kface dT.  Vertical loss per cell (area A):
-      nonlinear:  q_loss = [ c_nat*dT^1.25 + eps_rad*sigma*(T^4 - Ta^4) ] * A
+      nonlinear:  q_loss = [ c_nat*abs(dT)^0.25*dT + eps_rad*sigma*(T^4 - Ta^4) ] * A
       linear:     q_loss = h_eff * dT * A         (legacy fallback)
     Picard-linearize the nonlinear loss: g_eff(T) = q_loss/dT (W/m^2K), refresh,
     re-solve until T converges.
@@ -1030,7 +1030,7 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
     L_lat = _build_lateral(klat, grid, copper_links)
     q = Q_areal.ravel()
     Ta = ambient
-    TaK = Ta + 273.15
+    from cec_thermal_domain import surface_coefficients
     Tch = Ta if t_chassis is None else t_chassis
 
     loss_mask = None
@@ -1056,18 +1056,8 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
     # Excluded cells are isolated numerical placeholders pinned to ambient.
     outside = 0. if board_mask is None else (~board_mask).ravel().astype(float)
     def g_of_T(Tcell):
-        dT = np.maximum(Tcell - Ta, 0.0)
-        if not nonlinear:
-            g = np.full_like(Tcell, h_eff)
-        else:
-            # effective linear coeff so g*dT == true nonlinear loss; guard dT->0
-            TK = Tcell + 273.15
-            conv = c_nat * np.power(dT, 1.25)                         # W/m^2
-            rad = eps_rad * SIGMA_SB * (np.power(TK, 4) - TaK ** 4)   # W/m^2
-            loss = conv + rad
-            g = np.where(dT > 1e-6, loss / np.maximum(dT, 1e-6),
-                         c_nat * 1e-3 + 4 * eps_rad * SIGMA_SB * TaK ** 3)
-        g = g + extra_h
+        conv, rad = surface_coefficients(Tcell, Ta, nonlinear, h_eff, c_nat, eps_rad, SIGMA_SB)
+        g = conv + rad + extra_h
         if loss_mask is not None:
             g = g * loss_mask
         return g
@@ -1146,16 +1136,10 @@ def _thermal_solve(klat, Q_areal, grid: Grid, ambient, h_eff=15.0,
 def _total_loss_W(T, grid: Grid, ambient, h_eff=15.0, nonlinear=True,
                   c_nat=C_NAT, eps_rad=EPS_RAD, additional_h_W_m2K=0.0):
     """Integrate the true (nonlinear) vertical loss over the board [W]."""
-    dT = np.maximum(T - ambient, 0.0)
-    A = grid.cell_area_m2
-    extra = np.asarray(additional_h_W_m2K) * dT
-    if not nonlinear:
-        return float(((h_eff * dT + extra) * A).sum())
-    TK = T + 273.15
-    TaK = ambient + 273.15
-    conv = c_nat * np.power(dT, 1.25)
-    rad = eps_rad * SIGMA_SB * (np.power(TK, 4) - TaK ** 4)
-    return float(((conv + rad + extra) * A).sum())
+    from cec_thermal_domain import surface_coefficients
+    conv, rad = surface_coefficients(T, ambient, nonlinear, h_eff, c_nat, eps_rad, SIGMA_SB)
+    flux = (conv + rad + np.asarray(additional_h_W_m2K)) * (T - ambient)
+    return float(flux.sum() * grid.cell_area_m2)
 
 
 # ============================ top-level board solve =========================

@@ -800,8 +800,8 @@ def cable_fin_conducted_heat(cable, T_joint_C, T_far_C, T_ambient_C, h_outer_W_m
     Uses the fin-with-prescribed-tip-temperature solution (Incropera Table 3.4 Case
     C) with base=joint (x=0, theta_b=T_joint-T_amb) and tip=far end (x=L,
     theta_L=T_far-T_amb):
-        q_into_joint = M*(theta_L/theta_b - cosh(mL)) / sinh(mL)
-        M = sqrt(U'*k*Ac)*theta_b ,  m = sqrt(U'/(k*Ac))
+        q_into_joint = k*Ac*m*(theta_L - theta_b*cosh(mL)) / sinh(mL)
+        m = sqrt(U'/(k*Ac))
     Returns dict(q_into_joint_W, m_1_per_m, mL, U_prime_W_mK, h_outer_W_m2K,
     conductor_area_mm2, T_joint_C, T_far_C, T_ambient_C)."""
     Ac = cable.conductor_area_m2()
@@ -820,14 +820,10 @@ def cable_fin_conducted_heat(cable, T_joint_C, T_far_C, T_ambient_C, h_outer_W_m
     m = math.sqrt(max(Uprime / (k * Ac), 1e-30))
     L = max(cable.length_m, 1e-6)
     mL = m * L
-    if abs(theta_b) < 1e-9:
-        q_into_joint = 0.0
-    else:
-        M = math.sqrt(Uprime * k * Ac) * theta_b
-        sh = math.sinh(mL)
-        ch = math.cosh(mL)
-        q_into_joint = M * (theta_L / theta_b - ch) / sh if sh > 1e-12 else \
-            k * Ac * (theta_L - theta_b) / L                    # mL~0 short-cable limit
+    # csch(mL)*(theta_L-theta_b) - tanh(mL/2)*theta_b.
+    # The decaying exponential handles long fins and a base at ambient.
+    csch = 2 * math.exp(-mL) / -math.expm1(-2 * mL)
+    q_into_joint = k * Ac * m * ((theta_L - theta_b) * csch - theta_b * math.tanh(0.5 * mL))
     return {"q_into_joint_W": q_into_joint, "m_1_per_m": m, "mL": mL,
             "U_prime_W_mK": Uprime, "h_outer_W_m2K": h_outer_W_m2K,
             "conductor_area_mm2": Ac * 1e6, "T_joint_C": T_joint_C,

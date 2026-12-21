@@ -89,6 +89,26 @@ class T1bBuckAnchor(unittest.TestCase):
         with self.assertRaises(ValueError):
             TS._buck_power(comp, "TLV62569", TS._cfg({"efficiency_U3": 0.0}))
 
+    def test_total_input_efficiency_includes_controller_current(self):
+        comp = TS.SourceComp(ref="U3", value="TLV62569DBVR")
+        cfg = dict(efficiency_U3=0.8, efficiency_basis_U3="total_input",
+                   vout_U3_V=3, i_load_U3_A=1)
+        hs = TS._buck_power(comp, "TLV62569", TS._cfg(cfg))
+        self.assertEqual(hs.watts, 0.75)
+        self.assertTrue(hs.unverified)
+        for bad in [dict(i_load_U3_A=0), dict(efficiency_basis_U3="unknown"),
+                    dict(efficiency_U3=True), dict(i_load_U3_A=-1),
+                    dict(i_load_U3_A=True), dict(vout_U3_V=-3, i_load_U3_A=-1),
+                    dict(efficiency_U3=5e-324), dict(vout_U3_V=float("nan")),
+                    dict(vout_U3_V=1e300, i_load_U3_A=1e300)]:
+            with self.assertRaises(ValueError):
+                TS._buck_power(comp, "TLV62569", TS._cfg(dict(cfg, **bad)))
+        for key in ("efficiency_U3", "i_load_U3_A", "vout_U3_V"):
+            incomplete = cfg.copy()
+            del incomplete[key]
+            with self.assertRaises(ValueError):
+                TS._buck_power(comp, "TLV62569", TS._cfg(incomplete))
+
 
 class T2LedPlatformAnchor(unittest.TestCase):
     """ANCHOR (hard rule): the LED budget number must reconcile with the

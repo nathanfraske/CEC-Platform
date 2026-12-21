@@ -124,6 +124,43 @@ def test_all_nested_phases_conserve_uniform_plate_heat():
     json.dumps(result, allow_nan=False)
 
 
+def test_local_sheet_split_counts_only_footprints_crossing_components():
+    box = sh.box(0, 0, 4, 1)
+    g = heat.Grid(box, ["F"], 1)
+    mesh = elements(
+        [
+            [(1, 0), (3, 0), (1, 1)],
+            [(0, 0), (2, 0), (0, 1)],
+            [(2, 0), (4, 0), (4, 1)],
+        ]
+    )
+    splits = dict(elements=0, loaded_W=0, examples=[])
+    q, total = ref._deposit(
+        g, box, mesh, np.array([0.2, 0.5, 0.6]), components=np.array([0, 0, 1, 1]), splits=splits
+    )
+    assert q.sum() == pytest.approx(total) == pytest.approx(1.3)
+    assert splits["elements"] == 1 and splits["loaded_W"] == pytest.approx(0.2)
+
+
+def test_centroid_control_refusal_keeps_peak_and_other_shifts(monkeypatch):
+    pytest.importorskip("cvxopt")
+    project = phase._project
+
+    def refuse(*args, deposit=None):
+        if deposit is None:
+            raise ValueError("bad_centroid")
+        return project(*args, deposit=deposit)
+
+    monkeypatch.setattr(phase, "_project", refuse)
+    result = check(uniform())
+    assert not result["complete"] and "bad_centroid" in result["reason"]
+    assert "centroid_control_unassessed" in result["findings"]
+    assert [len(r["cases"]) for r in result["levels"]] == [4, 4, 4]
+    saved = result["levels"][-1]["cases"][0]
+    assert saved["rise_K"] == pytest.approx(7.0)
+    assert "bad_centroid" in saved["centroid_refusal"]
+
+
 def test_no_peak_claim_when_geometry_or_one_shift_is_unavailable(monkeypatch):
     args = uniform()
     args[5][0, 0, 0] = 9.0

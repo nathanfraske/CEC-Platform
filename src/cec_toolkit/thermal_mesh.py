@@ -86,9 +86,7 @@ def _validate(design, identity, args):
     return mode, options, grids
 
 
-def _results(design, mode, runs, requested=3):
-    from cec_thermal_phase import PHASES
-    from cec_thermal_refine import FACTORS
+def _raw_checks(design, mode, runs, requested):
     from cec_thermal_validation import compare
     from .circuit_results import evaluate
 
@@ -133,6 +131,9 @@ def _results(design, mode, runs, requested=3):
     if len(runs) != required:
         pending.append("all_requested_grids_and_at_least_three_required")
     for row in runs:
+        for net, field in row.get("fields", {}).items():
+            if field.get("lateral_copper", {}).get("review"):
+                errors.append("unresolved_lateral_copper:" + net)
         if row["rise_K"] > mode["rise_limit_K"]:
             issues.append("rise_limit_exceeded")
         for key, metric in (
@@ -144,6 +145,16 @@ def _results(design, mode, runs, requested=3):
                 if row[metric][net] > x:
                     issues.append(key + ":" + net)
     raw_stable = bool(len(runs) == required and not errors)
+    return errors, issues, pending, deltas, circuits, raw_stable
+
+
+def _results(design, mode, runs, requested=3):
+    from cec_thermal_phase import PHASES
+    from cec_thermal_refine import FACTORS
+
+    errors, issues, pending, deltas, circuits, raw_stable = _raw_checks(
+        design, mode, runs, requested
+    )
     phase_peaks = []
     previous = None
     for index, row in enumerate(runs):
@@ -171,6 +182,14 @@ def _results(design, mode, runs, requested=3):
     local = runs[-1].get("local_refinement", {}) if runs else {}
     levels = local.get("levels", [])
     refined = [c["rise_K"] for level in levels for c in level["cases"]]
+    controls = [
+        c["centroid_control"]["rise_K"]
+        for level in levels
+        for c in level["cases"]
+        if "centroid_control" in c
+    ]
+    if any(rise > mode["rise_limit_K"] for rise in controls):
+        issues.append("centroid_control_rise_limit_exceeded")
     if any(rise > mode["rise_limit_K"] for rise in refined):
         issues.append("refined_rise_limit_exceeded")
     measured = (
@@ -194,6 +213,7 @@ def _results(design, mode, runs, requested=3):
         raw_grid_sensitivity_passed=raw_stable,
         worst_local_phase_rise_K=max(phase_peaks, default=None),
         worst_refined_rise_K=max(refined, default=None),
+        worst_centroid_control_rise_K=max(controls, default=None),
         local_refinement_complete=measured,
         local_sensitivity_passed=measured and not local.get("findings"),
         grid_errors=sorted(set(errors)),

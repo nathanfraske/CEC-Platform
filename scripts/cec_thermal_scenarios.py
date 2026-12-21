@@ -40,10 +40,8 @@
 # anywhere in this file. Every stochastic function takes an explicit `seed`
 # (or `rng`) parameter; DEFAULT_SEED below is the single documented default a
 # caller gets if it omits the argument, so a bare call is still 100%
-# reproducible. Bisection searches (E3's CV threshold, E2's R threshold) reuse
-# ONE fixed seed per search so every candidate point in the search is evaluated
-# against the IDENTICAL underlying random draw sequence -- this is what makes
-# the threshold-finding monotonic and stable (see the E3 section docstring).
+# reproducible. Common random numbers make the CV scan repeatable.
+# Current redistribution can still make the response nonmonotonic.
 #
 # UNVERIFIED / assumption markers used throughout (grep for "UNVERIFIED"):
 #   - the fault-current envelope in the E4 section (no real PSU/GPU OCP
@@ -324,8 +322,7 @@ def unequal_sharing_worst_at_cv(family, rail, cv, *, seed=DEFAULT_SEED, n_trials
     not the single worst-of-all-time outlier, which a small n_trials cannot
     estimate reliably anyway). Fully deterministic for a fixed seed: a fresh
     Random(seed) is created here, so repeated calls at different `cv` values
-    replay the IDENTICAL underlying draw sequence (this is what keeps the
-    threshold search in find_unequal_sharing_threshold() monotonic)."""
+    replay the same underlying random draws for positive CV."""
     rng = random.Random(seed)
     dts = sorted(unequal_sharing_trial(family, rail, cv, rng, ambient=ambient)["dT"]
                 for _ in range(n_trials))
@@ -335,32 +332,43 @@ def unequal_sharing_worst_at_cv(family, rail, cv, *, seed=DEFAULT_SEED, n_trials
 
 def find_unequal_sharing_threshold(family, rail, *, seed=DEFAULT_SEED, n_trials=300,
                                    percentile=0.95, dt_max=DT_MAX_C, cv_max=2.0,
-                                   tol=0.005, ambient=AMBIENT_C):
-    """Bisect for the contact-R spread (sigma/mu) at which the worst joint in
-    this rail's group FIRST crosses the dt_max policy gate. This is the
-    bench-measurable acceptance criterion the task calls out explicitly: after
-    the OQ-86 sample run, measure the assembled lot's per-joint contact-R
-    spread and compare it against this number. Returns None if no crossing is
-    found up to cv_max (a healthy-margin rail with no realistic-range
-    failure)."""
-    lo, hi = 0.0, cv_max
-    if unequal_sharing_worst_at_cv(family, rail, hi, seed=seed, n_trials=n_trials,
-                                   percentile=percentile, ambient=ambient) < dt_max:
-        return None
-    if unequal_sharing_worst_at_cv(family, rail, lo, seed=seed, n_trials=n_trials,
-                                   percentile=percentile, ambient=ambient) >= dt_max:
+                                   tol=0.005, ambient=AMBIENT_C, t_max=T_MAX_C,
+                                   scan_step=0.05):
+    """Find a sampled crossing, then refine its first observed bracket.
+
+    A clear endpoint can follow a failing interval. Narrow excursions between
+    samples remain possible. The result is conditional on the trial model.
+    """
+    if (not all(map(math.isfinite, (cv_max, scan_step, tol, ambient, dt_max, t_max)))
+            or cv_max < 0 or min(scan_step, tol) <= 0 or cv_max / scan_step > 10000
+            or not 0 <= percentile <= 1 or n_trials < 1):
+        raise ValueError("invalid_sharing_scan")
+    limit = min(dt_max, t_max - ambient)
+
+    def reached(cv):
+        return unequal_sharing_worst_at_cv(
+            family, rail, cv, seed=seed, n_trials=n_trials,
+            percentile=percentile, ambient=ambient) >= limit
+
+    lo = 0.0
+    if reached(lo):
         return 0.0
+    for i in range(1, math.ceil(cv_max / scan_step) + 1):
+        hi = min(i * scan_step, cv_max)
+        if reached(hi):
+            break
+        lo = hi
+    else:
+        return None
     for _ in range(40):
         mid = 0.5 * (lo + hi)
-        v = unequal_sharing_worst_at_cv(family, rail, mid, seed=seed, n_trials=n_trials,
-                                        percentile=percentile, ambient=ambient)
-        if v >= dt_max:
+        if reached(mid):
             hi = mid
         else:
             lo = mid
         if hi - lo < tol:
             break
-    return round(0.5 * (lo + hi), 4)
+    return hi
 
 
 def unequal_sharing_report(families=ALL_FAMILIES, **kw):
@@ -373,12 +381,10 @@ def unequal_sharing_report(families=ALL_FAMILIES, **kw):
             "I_per_joint_nominal_A": round(I_nom, 2),
             "margin_pct_nominal": round(rail_margin_pct(I_nom), 1),
             "cv_threshold_sigma_over_mu": thr,
-            "bench_acceptance": (
-                "measure the assembled lot's per-joint contact-R spread; a "
-                "sigma/mu at or above this value can drive the worst joint "
-                "past the 30C-rise policy" if thr is not None else
-                "no crossing found up to the search ceiling -- healthy margin "
-                "against realistic assembly variance"),
+            "cv_scan_step": kw.get("scan_step", 0.05),
+            "cv_max": kw.get("cv_max", 2.0),
+            "bench_acceptance": "Unassessed. The sampled response can reverse or miss "
+                                "an excursion. Measure individual hot resistances and currents.",
         })
     return out
 
@@ -424,8 +430,7 @@ def _bisect_R_for_dT(family, rail, target_dt, *, ambient=AMBIENT_C, spec=None,
     """Find the DEGRADED joint's own contact R (ohms) at which its own dT first
     reaches target_dt, holding the rest of the group nominal. Used for both the
     policy (30C) and fusing-class (125C absolute -> dT = FUSING_CLASS_T_C -
-    ambient) thresholds. Returns None if never reached within [lo_ohm, hi_ohm]
-    (the self-limiting redundant-group case)."""
+    ambient) thresholds. None means no crossing observed on the log scan."""
     grp = next(g for g in _rails(family) if g["rail"] == rail)
     n = grp["n"]
     spec = spec or _BASE_SPEC
@@ -435,10 +440,17 @@ def _bisect_R_for_dT(family, rail, target_dt, *, ambient=AMBIENT_C, spec=None,
         _, recs = group_solve(family, rail, contact_Rs=Rs, spec=spec, ambient=ambient)
         return recs[-1]["dT"]
 
-    if dt_at(hi_ohm) < target_dt:
-        return None
+    # The degraded path can shed current after an interior maximum.
     if dt_at(lo_ohm) >= target_dt:
         return lo_ohm
+    floor, ceiling = lo_ohm, hi_ohm
+    for i in range(1, 129):
+        hi_ohm = floor * (ceiling / floor) ** (i / 128)
+        if dt_at(hi_ohm) >= target_dt:
+            break
+        lo_ohm = hi_ohm
+    else:
+        return None
     for _ in range(60):
         mid = 0.5 * (lo_ohm + hi_ohm)
         if dt_at(mid) >= target_dt:
@@ -450,18 +462,13 @@ def _bisect_R_for_dT(family, rail, target_dt, *, ambient=AMBIENT_C, spec=None,
     return 0.5 * (lo_ohm + hi_ohm)
 
 
-def partial_seat_threshold(family, rail, *, ambient=AMBIENT_C):
-    """The two R thresholds (policy-fail, fusing-class) for the DEGRADED
-    joint's own temperature, plus the redundancy verdict: for a rail with n>1
-    joints the degraded joint is thermally SELF-LIMITING (a current divider
-    sheds current away from a high-R element -- P = I^2*R falls as R -> inf
-    because I falls faster), so the genuine localized-hotspot risk from a
-    partial seat exists ONLY on a rail with NO redundancy (n==1), where the
-    full nominal current has nowhere else to go."""
+def partial_seat_threshold(family, rail, *, ambient=AMBIENT_C, spec=None):
+    """Sample the degraded joint's own crossings. Also inspect all survivors."""
     grp = next(g for g in _rails(family) if g["rail"] == rail)
     fusing_dt = FUSING_CLASS_T_C - ambient
-    r_policy = _bisect_R_for_dT(family, rail, DT_MAX_C, ambient=ambient)
-    r_fusing = _bisect_R_for_dT(family, rail, fusing_dt, ambient=ambient)
+    r_policy = _bisect_R_for_dT(family, rail, min(DT_MAX_C, T_MAX_C - ambient),
+                                 ambient=ambient, spec=spec)
+    r_fusing = _bisect_R_for_dT(family, rail, fusing_dt, ambient=ambient, spec=spec)
     return {
         "family": family, "rail": rail, "n_joints": grp["n"], "redundant": grp["n"] > 1,
         "policy_fail_R_mohm": round(r_policy * 1e3, 3) if r_policy else None,
@@ -483,7 +490,8 @@ def partial_seat_report(families=ALL_FAMILIES, **kw):
     out = []
     for fam, grp in _iter_rails(families):
         sweep = partial_seat_sweep(fam, grp["rail"], **kw)
-        thr = partial_seat_threshold(fam, grp["rail"])
+        thr = partial_seat_threshold(fam, grp["rail"], ambient=kw.get("ambient", AMBIENT_C),
+                                     spec=kw.get("spec"))
         out.append({"sweep": sweep, "thresholds": thr})
     return out
 
@@ -501,7 +509,7 @@ def partial_seat_report(families=ALL_FAMILIES, **kw):
 #
 # integrated from Ta to Tm with rho(T) = rho20*(1+alpha*(T-20)) linear in T:
 #
-#   I^2*t = A^2 * [density*cp / (rho20*alpha)] * ln(1 + alpha*(Tm-Ta))
+#   I^2*t = A^2 * [density*cp / (rho20*alpha)] * ln(rho(Tm)/rho(Ta))
 #
 # CROSS-VALIDATED (see tests.test_thermal_scenarios.TE4Onderdonk) against this
 # repo's OWN anchored/tested Onderdonk curve for copper
@@ -541,7 +549,11 @@ def adiabatic_fuse_current_density(t_s, *, material="copper", ambient_C=20.0):
     this is the same physics)."""
     m = _MATERIALS[material]
     tcap = m["density_kg_m3"] * m["cp_J_kgK"]
-    num = tcap * math.log(1.0 + m["alpha"] * (m["Tm_C"] - ambient_C))
+    start = 1.0 + m["alpha"] * (ambient_C - 20.0)
+    if (not math.isfinite(t_s) or t_s <= 0 or not math.isfinite(ambient_C)
+            or ambient_C >= m["Tm_C"] or start <= 0):
+        raise ValueError("invalid_adiabatic_range")
+    num = tcap * math.log1p(m["alpha"] * (m["Tm_C"] - ambient_C) / start)
     den = m["rho20"] * m["alpha"]
     i_over_a_m2 = math.sqrt(num / den / t_s)
     return i_over_a_m2 / 1e6                   # A/m^2 -> A/mm^2
@@ -688,16 +700,17 @@ def _mc_trial(family, rail, rng, sigmas, *, ambient_mean=AMBIENT_C):
     Rs = _lognormal_samples(rng, n, _BASE_SPEC.contact_R_ohm, sigmas["contact_cv"])
     _, recs = group_solve(family, rail, contact_Rs=Rs, spec=trial_spec, ambient=ambient)
     worst = max(recs, key=lambda r: r["dT"])
-    return worst["dT"], {"ambient_C": ambient, "copper_thickness_factor": cu,
+    return worst["dT"], {"ambient_C": ambient, "worst_T_C": max(r["T"] for r in recs),
+                         "copper_thickness_factor": cu,
                          "via_plating_factor": plate, "contact_Rs_ohm": Rs}
 
 
 def monte_carlo_margin(family, rail, *, n_trials=1000, seed=DEFAULT_SEED,
-                       sigmas=None, dt_max=DT_MAX_C, ambient_mean=AMBIENT_C):
+                       sigmas=None, dt_max=DT_MAX_C, ambient_mean=AMBIENT_C, t_max=T_MAX_C):
     """Seeded Monte Carlo over {contact R, copper thickness, via/plating,
     ambient} through the analytic joint solve. Returns the margin distribution
-    (dt_max - worst_joint_dT; positive = pass) and the fraction of trials
-    inside the 30C-rise policy gate (`confidence_pass`).
+    using the tighter of rise and absolute temperature, and the empirical
+    fraction of trials meeting both limits (`confidence_pass`).
 
     TEETH (asserted in tests.test_thermal_scenarios): (1) all sigmas at 0
     reproduces the deterministic nominal joint_solve result EXACTLY, every
@@ -706,10 +719,12 @@ def monte_carlo_margin(family, rail, *, n_trials=1000, seed=DEFAULT_SEED,
     default spread."""
     sigmas = dict(MC_DEFAULT_SIGMAS, **(sigmas or {}))
     rng = random.Random(seed)
-    dts = [_mc_trial(family, rail, rng, sigmas, ambient_mean=ambient_mean)[0]
-          for _ in range(n_trials)]
-    margins = [dt_max - dt for dt in dts]
-    passes = sum(1 for dt in dts if dt <= dt_max)
+    dts, margins = [], []
+    for _ in range(n_trials):
+        dt, evidence = _mc_trial(family, rail, rng, sigmas, ambient_mean=ambient_mean)
+        dts.append(dt)
+        margins.append(min(dt_max - dt, t_max - evidence["worst_T_C"]))
+    passes = sum(m >= 0 for m in margins)
     dts_sorted = sorted(dts)
 
     def pct(p):
@@ -722,7 +737,8 @@ def monte_carlo_margin(family, rail, *, n_trials=1000, seed=DEFAULT_SEED,
         "dT_p05_C": round(pct(0.05), 2), "dT_p50_C": round(pct(0.50), 2),
         "dT_p95_C": round(pct(0.95), 2), "dT_worst_C": round(max(dts), 2),
         "margin_mean_C": round(sum(margins) / len(margins), 2),
-        "confidence_pass": round(passes / len(dts), 4),
+        "ambient_mean_C": ambient_mean, "limits_C": {"rise": dt_max, "absolute": t_max},
+        "confidence_pass": passes / len(dts),
     }
 
 
@@ -764,7 +780,8 @@ def monte_carlo_report(families=ALL_FAMILIES, *, seed=DEFAULT_SEED, n_trials=100
     out = []
     for fam, grp in _iter_rails(families):
         mc = monte_carlo_margin(fam, grp["rail"], seed=seed, n_trials=n_trials, **kw)
-        sens = sensitivity_ranking(fam, grp["rail"], seed=seed, n_trials=max(50, n_trials // 10))
+        sens = sensitivity_ranking(fam, grp["rail"], seed=seed, n_trials=max(50, n_trials // 10),
+                                   sigmas=mc["sigmas"], ambient_mean=mc["ambient_mean_C"])
         out.append({"monte_carlo": mc, "sensitivity": sens,
                    "confidence_gate_0_90": mc_passes_confidence_gate(mc, min_confidence=0.90)})
     return out

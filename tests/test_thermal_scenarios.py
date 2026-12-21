@@ -358,6 +358,44 @@ class TMonteCarlo(unittest.TestCase):
 
 
 # ============================================================ overall determinism
+class TIndependentThermalControls(unittest.TestCase):
+    def test_falling_endpoint_does_not_hide_an_interior_crossing(self):
+        kw = dict(seed=15, n_trials=300)
+        self.assertGreater(T.unequal_sharing_worst_at_cv("atx24", "+5V", 1.5, **kw), 30)
+        self.assertLess(T.unequal_sharing_worst_at_cv("atx24", "+5V", 2.0, **kw), 30)
+        threshold = T.find_unequal_sharing_threshold("atx24", "+5V", **kw)
+        self.assertLessEqual(threshold, 1.5)
+        self.assertGreaterEqual(T.unequal_sharing_worst_at_cv("atx24", "+5V", threshold, **kw), 30)
+
+    def test_hot_ambient_with_zero_spread_uses_absolute_limit(self):
+        zero = dict.fromkeys(T.MC_DEFAULT_SIGMAS, 0)
+        studies = T.monte_carlo_report(("atx24",), n_trials=5, sigmas=zero, ambient_mean=90)
+        study = next(s for s in studies if s["monte_carlo"]["rail"] == "GND")
+        mc = study["monte_carlo"]
+        self.assertEqual(study["sensitivity"]["baseline_dT_C"], mc["dT_mean_C"])
+        self.assertFalse(any(study["sensitivity"]["deltas_C"].values()))
+        self.assertLess(mc["dT_worst_C"], 30)
+        self.assertEqual(mc["confidence_pass"], 0)
+        self.assertLess(mc["margin_mean_C"], 0)
+        self.assertEqual(T.find_unequal_sharing_threshold("atx24", "GND", ambient=90), 0)
+        report = T.partial_seat_report(("atx24",), ambient=90)
+        hot = next(r["thresholds"] for r in report if r["sweep"]["rail"] == "+5VSB")
+        self.assertEqual(hot, T.partial_seat_threshold("atx24", "+5VSB", ambient=90))
+        self.assertLess(hot["policy_fail_R_mohm"], 11)
+
+    def test_hot_start_matches_independent_midpoint_integral(self):
+        for name, m in T._MATERIALS.items():
+            for start in (20, 50, 105):
+                step = (m["Tm_C"] - start) / 4096
+                temps = (start + step * (i + 0.5) for i in range(4096))
+                integral = sum(step / (1 + m["alpha"] * (t - 20)) for t in temps)
+                expected = m["density_kg_m3"] * m["cp_J_kgK"] * integral / m["rho20"]
+                j = T.adiabatic_fuse_current_density(0.1, material=name, ambient_C=start)
+                self.assertAlmostEqual((j * 1e6)**2 * 0.1 / expected, 1, places=7)
+            with self.assertRaises(ValueError):
+                T.adiabatic_fuse_current_density(0.1, material=name, ambient_C=m["Tm_C"])
+
+
 class TDeterminism(unittest.TestCase):
     def test_run_all_scenarios_is_reproducible(self):
         a = T.run_all_scenarios(("atx24",), seed=5)

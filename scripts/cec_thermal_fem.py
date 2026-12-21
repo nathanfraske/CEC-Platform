@@ -138,6 +138,7 @@ def build(model, net, size, log, *, keep_elements=False):
     removals = []
     probes = {}
     on_wall = []
+    sheet_ranges = []
     for j, (layer, part, rings, lands) in enumerate(model["sheets"][net]):
         taps = model.get("probes", {}).get(net, {}).get(j, {})
         if len(rings) == 1 and not lands:
@@ -165,6 +166,7 @@ def build(model, net, size, log, *, keep_elements=False):
         for name, (uid, land) in taps.items():
             probes[name] = uid, layer, "land", land_load(p, det, faces, land)
         n += len(unique)
+        sheet_ranges.append((j, count, count + len(f)))
         count += len(f)
         # Cotangent form. Store local quadratic coefficients separately
         # to recover positive element energy and Joule heating after solve.
@@ -208,6 +210,7 @@ def build(model, net, size, log, *, keep_elements=False):
     log(net, "triangles", count, "nodes", n, "barrel intervals", len(walls))
     mesh = {k: np.concatenate(v) for k, v in data.items()}
     mesh.update(
+        sheet_ranges=sheet_ranges,
         terminals=terminals,
         probes=probes,
         removals=removals,

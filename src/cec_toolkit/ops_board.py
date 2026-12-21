@@ -31,6 +31,15 @@ TOOLS = [
              Param("tap_pads", "strings", "Optional single-face REF.PAD voltage probes on solved nets. Relative to same-net current banks only.", True),
              Param("combined_h", "number", "Optional combined projected heat transfer coefficient in W/m²K for sensitivity.", True, minimum=0.),
              Param("top_fraction", "number", "Fraction of combined heat transfer on the top face. Default 0.5.", True, minimum=0.))),
+    Tool("board_thermal_joints", "board",
+         "Couple two layered studies through removable contacts. Update board losses and signed heat transfer. Diagnostic only.",
+         "@thermal_joints.run", params=(
+             board, file("design_report", "Compiled design-intent.json for board A."),
+             file("mesh_report", "Board A thermal-mesh.json beside its original fields."),
+             file("mate_board", "Saved native KiCad board B."),
+             file("mate_design_report", "Compiled design-intent.json for board B."),
+             file("mate_mesh_report", "Board B thermal-mesh.json beside its original fields."),
+             file("profile", "Reviewed joint register, operating mode, board hashes and contact loads."))),
     Tool("elmer_coupon", "board",
          "Solve a board-bound ATX TB2 local sensitivity using ElmerSolver and check emitted energy and geometry.",
          "@thermal.coupon", params=(

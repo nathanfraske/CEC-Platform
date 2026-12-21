@@ -71,6 +71,21 @@ def contact_map(board, grid, refs, conductance, mask):
     return result
 
 
+def surface_coefficients(T, ambient, nonlinear, h_eff, c_nat, eps_rad, sigma):
+    """Return air and radiation secants in W/m²K, including the zero-rise limit."""
+    if not nonlinear:
+        return h_eff, 0.0
+    absolute, air = T + 273.15, ambient + 273.15
+    if air <= 0 or np.any(absolute <= 0):
+        raise ValueError("nonpositive_boundary_temperature_K")
+    # The symmetric magnitude law retains the sign of heat exchanged
+    # with a colder chassis. Factor T^4-Ta^4 to avoid a division at Ta.
+    return (
+        c_nat * np.abs(T - ambient) ** 0.25,
+        eps_rad * sigma * (absolute + air) * (absolute**2 + air**2),
+    )
+
+
 def ledger(
     T,
     grid,
@@ -92,13 +107,9 @@ def ledger(
 ):
     """Positive losses leave the physical board. Keep signed boundary exchange."""
     delta = T - ambient
-    if nonlinear:
-        base = c_nat * np.maximum(delta, 0.0) ** 1.25
-        radiation = eps_rad * sigma * ((T + 273.15) ** 4 - (ambient + 273.15) ** 4)
-    else:
-        base, radiation = h_eff * delta, np.zeros_like(T)
-    air = float((base + extra_h * delta)[mask].sum() * grid.cell_area_m2)
-    rad = float(radiation[mask].sum() * grid.cell_area_m2)
+    base, radiation = surface_coefficients(T, ambient, nonlinear, h_eff, c_nat, eps_rad, sigma)
+    air = float(((base + extra_h) * delta)[mask].sum() * grid.cell_area_m2)
+    rad = float((radiation * delta)[mask].sum() * grid.cell_area_m2)
     difference = T - (ambient if case_T is None else case_T)
     chassis = float((difference * case_G).sum())
     mounts = float(sum(difference.flat[i] * mount_G for i in mount_cells))

@@ -75,10 +75,16 @@ def _window(model, foils, grid, center):
     return n, start, holes, local
 
 
-def _operator(model, local, holes, frame, step, start, n, rays, wall_um, *, guard=GUARD):
+def _operator(
+    model, local, holes, frame, step, start, n, rays, wall_um, *, guard=GUARD, clip_outline=False
+):
     lo = frame + start * step
     hi = lo + step * n
     box = domain = sh.box(*lo, *hi)
+    if clip_outline:
+        domain = model["domain"].intersection(box)
+        if domain.is_empty or not domain.is_valid or domain.area == 0:
+            raise ValueError("invalid_clipped_outline")
     inner = sh.box(*(lo + step * guard), *(hi - step * guard))
     included = []
     for hole in holes:
@@ -89,12 +95,22 @@ def _operator(model, local, holes, frame, step, start, n, rays, wall_um, *, guar
             if len(hole.contacts) >= 2 and inner.intersects(hole.bore):
                 raise ValueError("phase_wall_crosses_guard:" + hole.uuid)
             domain = domain.difference(hole.bore)
-    if domain.bounds != box.bounds:
+    if not clip_outline and domain.bounds != box.bounds:
         raise ValueError("phase_window_bounds_changed")
     foils = {name: foil.intersection(box) for name, foil in local.items()}
     sub = dict(model, holes=included, domain=domain)
     window = (frame, step, start, (n, n))
-    H = heat.assemble(sub, foils, {}, max(step), rays, wall_um, lambda *args: None, window=window)
+    H = heat.assemble(
+        sub,
+        foils,
+        {},
+        max(step),
+        rays,
+        wall_um,
+        lambda *args: None,
+        window=window,
+        clip_outline=clip_outline,
+    )
     return H, box, included
 
 
@@ -138,7 +154,7 @@ def _project(H, box, sources, loads, losses, *, deposit=None):
     return watts, sheet
 
 
-def _solve(H, watts, guard, free, h, fraction):
+def _solve(H, watts, guard, free, h, fraction, *, min_rise_K=0.0):
     mask = H["mask"]
     A, cooling = heat.cooling_operator(H, h, fraction)
     interior = free[mask]
@@ -158,9 +174,9 @@ def _solve(H, watts, guard, free, h, fraction):
     balance = supplied - cooled - export
     if (
         not np.isfinite(t).all()
-        or t.min() < -1e-7
+        or t.min() < min_rise_K - 1e-7
         or residual > 1e-8
-        or abs(balance) > 1e-8 * max(1, supplied)
+        or abs(balance) > 1e-8 * max(1, abs(supplied))
     ):
         raise ValueError("phase_balance_error")
     result = np.full(mask.shape, np.nan)
