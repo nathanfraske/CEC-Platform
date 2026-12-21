@@ -21,7 +21,7 @@ Read the [coverage sweep](pcb-check-coverage.md) to compare the native terminal 
 
 Follow [repeatable PCB review](pcb-review.md) to attach return, pour, route and operating-mode constraints. Use `bulk_receive` at intake and before handoff. Read `review_state` and `review_scope` alongside the native result. The repair queue supports `bulk_trim_stub` for an explicitly selected exposed tip and `bulk_trial` for a proposed native route. Each compares two private refills. Use `board_thermal` to run the same field checks independently.
 
-For removable power contacts between boards, run [a layered study](thermal-mesh.md) on each native PCB, then [`board_thermal_joints`](thermal-joints.md) with the mating register. Check both board limits, signed contact heat, current allocation, independent grid shifts and local peak sensitivity before using a result.
+For removable power contacts between boards, run [a layered study](thermal-mesh.md) on each native PCB, then [`board_thermal_joints`](thermal-joints.md) with the mating register. Check both board limits, signed contact heat, independent shifts and [passive current sharing, fitted walls and local feedback](thermal-feedback.md). Inspect the prescribed and redistributed results separately.
 
 ## Set up a checkout
 

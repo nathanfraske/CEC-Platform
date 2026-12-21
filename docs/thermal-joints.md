@@ -57,6 +57,11 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python scripts/cec_board.py \
   --workspace /path/to/study run board_thermal_joints --request /path/to/study/request.json
 ```
 
+The same command automatically runs the [passive sharing and fitted
+copper study](thermal-feedback.md) after saving the prescribed controls.
+The optional `passive_open_contacts` and `passive_resistance` fields apply
+only to that additional comparison. Read both sets of results.
+
 The command checks each field against the registered PCB and mesh,
 including its hash, active mask, energy and uncoupled heat equation.
 The first coupled iteration uses the original board watts, including
@@ -75,7 +80,10 @@ voltage loss per interface, signed flux, iterations and residuals.
 `coupled_checks` applies the ordinary per-board limit and sensitivity
 tests to the updated fields. Each board circuit drop still ends at
 its terminals. Report the separate mating drops in the appropriate
-external circuit. The tool does not reassign current between blades.
+external circuit. The prescribed runs retain the declared blade currents.
+Read `feedback.passive_sheet`, `feedback.levels` and `feedback.gap_control`
+for the separately solved currents. Check `feedback.complete`, `failures`,
+`findings` and `limit_findings` even when the original runs completed.
 
 Incomplete source studies are refused. A failure partway through the
 replay retains earlier grids and identifies the failed pitch. Exceeded
@@ -84,9 +92,10 @@ operation can report `limits_exceeded`. Every result requires review.
 
 ## Read the numerical checks
 
-The command runs the following checks automatically. Allow time for
+The command runs the following prescribed checks automatically. Allow time for
 **17 paired solves per pitch** including the raw run, followed by local
-solves on the final pitch. One pitch alone cannot establish convergence.
+solves on the final pitch and six more coupled sensitivity cases. One
+pitch alone cannot establish convergence.
 
 1. Each board uses four grid origins displaced toward decreasing X or Y by
    zero or half its actual cell spacing. All **16 combinations** use the
@@ -210,8 +219,8 @@ wrong net, incomplete bank or reversed role raises an error.
 
 The scenario binds each current magnitude to the compiled electrode
 ledger on that board. Omitting a scenario permits prescribed-current
-experiments and sets `branch_currents_verified=false`. There is no
-inference of parallel current sharing. Use nonnegative DC current magnitudes
+experiments and sets `branch_currents_verified=false`. The standalone
+`evaluate` function uses supplied currents. Use nonnegative DC current magnitudes
 in amperes, hot resistance in ohms per **complete mating pair**, and
 strictly positive thermal conductances in W/K from the joint to each
 land. A milliohm is 0.001 Ω. Keep contact resistance separate from solder,
@@ -284,7 +293,8 @@ rating, seating, thermal calibration, degradation or safety.
 ## Replay
 
 ```sh
-PYTHONPATH=scripts:src python -m pytest -q -rs tests/test_thermal_joint*.py
+PYTHONPATH=scripts:src python -m pytest -q -rs tests/test_thermal_joint*.py \
+    tests/test_thermal_passive.py tests/test_thermal_volume.py
 ```
 
 The tests compare an independent explicit joint node with the eliminated

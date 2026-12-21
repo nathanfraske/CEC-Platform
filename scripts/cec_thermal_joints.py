@@ -339,7 +339,7 @@ def bind_side(path, sha256, model, H, register, side, *, component_power, scenar
     return result
 
 
-def evaluate(a, b, loads, Ta_C, Tb_C):
+def evaluate(a, b, loads, Ta_C, Tb_C, *, distributed=False):
     """Return full-grid incremental watts for each board and the signed ledger."""
     _check(
         (a.name, b.name) == ("a", "b") and a.register == b.register and a.sha256 != b.sha256,
@@ -376,8 +376,14 @@ def evaluate(a, b, loads, Ta_C, Tb_C):
                     math.isclose(row["current_A"], bank["current_A"], rel_tol=1e-10),
                     "joint_branch_current:" + key,
                 )
-        np.add.at(qa, ia, wa * row["qa_W"])
-        np.add.at(qb, ib, wb * row["qb_W"])
+        fa, fb = wa * row["qa_W"], wb * row["qb_W"]
+        if distributed:
+            # One isothermal joint with separate area-weighted feet. The
+            # equal and opposite corrections within each land sum to zero.
+            fa += wa * row["ga_W_K"] * (row["Ta_C"] - fields[0][ia])
+            fb += wb * row["gb_W_K"] * (row["Tb_C"] - fields[1][ib])
+        np.add.at(qa, ia, fa)
+        np.add.at(qb, ib, fb)
         rows[key] = dict(row, net=mate.net, a=x.copy(), b=y.copy())
         for name, temp, w in (("a", fields[0][ia], wa), ("b", fields[1][ib], wb)):
             # A coupled mean can export heat from a cell colder than the
@@ -391,6 +397,14 @@ def evaluate(a, b, loads, Ta_C, Tb_C):
                 span_K=float(np.ptp(temp)),
                 opposed_area_fraction=float(w[conflict].sum()),
             )
+            if distributed:
+                local = fa if name == "a" else fb
+                rows[key][name].update(
+                    into_land_W=float(local[local > 0].sum()),
+                    from_land_W=float(-local[local < 0].sum()),
+                    mean_model_opposed_area_fraction=float(w[conflict].sum()),
+                    opposed_area_fraction=0.0,
+                )
     power = math.fsum(row["loss_W"] for row in rows.values())
     for field, label in [(qa, "qa_W"), (qb, "qb_W")]:
         _balanced(
@@ -416,7 +430,9 @@ def evaluate(a, b, loads, Ta_C, Tb_C):
             residual_W=residual,
             release_authority=False,
             qualified=False,
-            scope="prescribed branch currents and two-land steady coupling only",
+            scope="distributed land conductances"
+            if distributed
+            else "prescribed branch currents and two-land steady coupling only",
         ),
     )
 
